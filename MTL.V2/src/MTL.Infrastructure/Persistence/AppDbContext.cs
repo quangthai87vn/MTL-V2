@@ -11,6 +11,7 @@ using MTL.Domain.Integrations;
 using MTL.Domain.Inventory;
 using MTL.Domain.Purchasing;
 using MTL.Domain.Sales;
+using MTL.Domain.TradeIns;
 using MTL.Infrastructure.Identity;
 
 namespace MTL.Infrastructure.Persistence;
@@ -44,6 +45,8 @@ public sealed class AppDbContext(
     public DbSet<PurchaseInvoice> PurchaseInvoices => Set<PurchaseInvoice>();
     public DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines => Set<PurchaseInvoiceLine>();
     public DbSet<PurchasePayment> PurchasePayments => Set<PurchasePayment>();
+    public DbSet<TradeInReceipt> TradeInReceipts => Set<TradeInReceipt>();
+    public DbSet<TradeInReceiptLine> TradeInReceiptLines => Set<TradeInReceiptLine>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<ProductSerial> ProductSerials => Set<ProductSerial>();
     public DbSet<WooCommerceConnection> WooCommerceConnections => Set<WooCommerceConnection>();
@@ -139,6 +142,7 @@ public sealed class AppDbContext(
         ConfigureCompanyOwned(builder.Entity<Supplier>(), x => x.Code, 50);
         ConfigureCompanyOwned(builder.Entity<SalesInvoice>(), x => x.Number, 80);
         ConfigureCompanyOwned(builder.Entity<PurchaseInvoice>(), x => x.Number, 80);
+        ConfigureCompanyOwned(builder.Entity<TradeInReceipt>(), x => x.Number, 80);
 
         builder.Entity<SalesInvoice>(entity =>
         {
@@ -334,6 +338,30 @@ public sealed class AppDbContext(
             entity.HasOne(x => x.PaymentAccount).WithMany().HasForeignKey(x => x.PaymentAccountId).OnDelete(DeleteBehavior.SetNull);
         });
 
+        builder.Entity<TradeInReceipt>(entity =>
+        {
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
+            entity.Property(x => x.Notes).HasMaxLength(2000);
+            entity.HasIndex(x => new { x.CompanyId, x.ReceivedAtUtc });
+            entity.HasIndex(x => new { x.CompanyId, x.UpdatedAtUtc });
+            entity.HasOne(x => x.Customer).WithMany().HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<TradeInReceiptLine>(entity =>
+        {
+            entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
+            entity.HasIndex(x => new { x.CompanyId, x.TradeInReceiptId });
+            entity.Property(x => x.Category).HasMaxLength(50);
+            entity.Property(x => x.ProductName).HasMaxLength(500);
+            entity.Property(x => x.Quantity).HasPrecision(18, 3);
+            entity.Property(x => x.UnitName).HasMaxLength(30);
+            entity.Property(x => x.UnitPrice).HasPrecision(18, 2);
+            entity.Property(x => x.LineTotal).HasPrecision(18, 2);
+            entity.Property(x => x.Notes).HasMaxLength(1000);
+            entity.HasOne(x => x.TradeInReceipt).WithMany(x => x.Lines).HasForeignKey(x => x.TradeInReceiptId);
+        });
+
         builder.Entity<StockMovement>(entity =>
         {
             entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
@@ -464,6 +492,8 @@ public sealed class AppDbContext(
         propertyName.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Secret", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase) ||
+        propertyName.Contains("CitizenId", StringComparison.OrdinalIgnoreCase) ||
+        propertyName.Contains("ImageDataUrl", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("SecurityStamp", StringComparison.OrdinalIgnoreCase);
 
     private void ConfigureCompanyOwned<TEntity>(

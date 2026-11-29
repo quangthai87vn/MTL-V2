@@ -11,6 +11,8 @@ public static class Permissions
     public const string WooCommerceManage = "woocommerce.manage";
     public const string SalesRead = "sales.read";
     public const string SalesManage = "sales.manage";
+    public const string TradeInsRead = "tradeins.read";
+    public const string TradeInsManage = "tradeins.manage";
     public const string PurchasesRead = "purchases.read";
     public const string PurchasesManage = "purchases.manage";
     public const string CustomersRead = "customers.read";
@@ -32,6 +34,8 @@ public static class Permissions
         WooCommerceManage,
         SalesRead,
         SalesManage,
+        TradeInsRead,
+        TradeInsManage,
         PurchasesRead,
         PurchasesManage,
         CustomersRead,

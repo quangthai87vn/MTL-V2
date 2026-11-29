@@ -21,6 +21,7 @@ public sealed class PermissionsTests
     {
         Assert.Contains(Permissions.ProductsManage, Permissions.All);
         Assert.Contains(Permissions.SalesManage, Permissions.All);
+        Assert.Contains(Permissions.TradeInsManage, Permissions.All);
         Assert.Contains(Permissions.PurchasesManage, Permissions.All);
         Assert.Contains(Permissions.InventoryManage, Permissions.All);
         Assert.Contains(Permissions.SettingsManage, Permissions.All);

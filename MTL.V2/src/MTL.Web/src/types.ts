@@ -368,6 +368,68 @@ export type PaymentAccount = {
 
 export type PurchaseStatus = 'InProgress' | 'Processed' | 'Cancelled'
 
+export type TradeInStatus = 'InProgress' | 'Completed' | 'Cancelled'
+
+export type TradeInSummary = {
+  completedValue: number
+  todayValue: number
+  inProgressCount: number
+  completedCount: number
+}
+
+export type TradeInReceipt = {
+  id: string
+  number: string
+  customerId: string
+  customerName: string
+  customerPhone?: string
+  citizenId?: string
+  receivedAtUtc: string
+  status: TradeInStatus
+  totalAmount: number
+  lineCount: number
+  totalQuantity: number
+  productNames: string[]
+  createdByName: string
+  updatedAtUtc: string
+  notes?: string
+}
+
+export type TradeInCustomer = {
+  id: string
+  code: string
+  fullName: string
+  phone?: string
+  address?: string
+  citizenId?: string
+}
+
+export type TradeInLine = {
+  id: string
+  category: string
+  productName: string
+  quantity: number
+  unitName: string
+  unitPrice: number
+  lineTotal: number
+  notes?: string
+}
+
+export type TradeInDetails = {
+  id: string
+  number: string
+  customer: TradeInCustomer
+  receivedAtUtc: string
+  status: TradeInStatus
+  totalAmount: number
+  notes?: string
+  citizenIdFrontImageDataUrl?: string
+  citizenIdBackImageDataUrl?: string
+  createdByName: string
+  updatedAtUtc: string
+  lines: TradeInLine[]
+}
+
 export type Supplier = {
   id: string
   code: string

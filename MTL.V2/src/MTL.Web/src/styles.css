@@ -1960,3 +1960,127 @@ a { color: inherit; text-decoration: none; }
   .pagination-summary { align-items: flex-start; flex-direction: column; gap: 10px; }
 }
 
+/* Trade-in receipts */
+.sr-only { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; white-space: nowrap !important; border: 0 !important; }
+.tradein-metrics { margin-bottom: 20px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.tradein-metrics article { min-height: 126px; padding: 20px; display: flex; gap: 14px; background: #fff; border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 8px 25px #171b230d; }
+.tradein-metrics article > div { min-width: 0; }
+.tradein-metrics small, .tradein-metrics strong, .tradein-metrics p { display: block; }
+.tradein-metrics small { color: #747b86; font-size: 10px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.tradein-metrics strong { margin: 7px 0 5px; overflow: hidden; color: var(--red-dark); font-size: 22px; font-weight: 900; letter-spacing: -.025em; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tradein-metrics p { margin: 0; color: #858b95; font-size: 11px; line-height: 1.45; }
+.tradein-metric-icon { width: 42px; height: 42px; flex: 0 0 42px; display: grid; place-items: center; border-radius: 12px; }
+.tradein-metric-icon.red { color: #d51e26; background: #fff0f0; }
+.tradein-metric-icon.green { color: #13795b; background: #e8f7f1; }
+.tradein-metric-icon.amber { color: #9f6508; background: #fff5dd; }
+.tradein-metric-icon.blue { color: #2864b4; background: #edf4ff; }
+.tradein-browser { overflow: hidden; }
+.tradein-toolbar { min-height: 70px; padding: 12px 16px; display: grid; grid-template-columns: minmax(320px, 1fr) 170px 145px 145px auto; align-items: end; gap: 10px; border-bottom: 1px solid var(--line); }
+.tradein-toolbar .search-box { width: 100%; }
+.tradein-toolbar > select, .tradein-date-filter input { width: 100%; height: 44px; padding: 0 11px; color: #30353d; background: #fff; border: 1px solid #d9dde3; border-radius: 10px; outline: none; }
+.tradein-toolbar > select:focus, .tradein-date-filter input:focus { border-color: #e3242b88; box-shadow: 0 0 0 3px #e3242b12; }
+.tradein-date-filter { display: grid; gap: 5px; }
+.tradein-date-filter span { color: #777e88; font-size: 10px; font-weight: 750; }
+.tradein-toolbar > span { min-height: 44px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; color: #7f858f; font-size: 11px; white-space: nowrap; }
+.tradein-toolbar > span strong { color: #252a31; }
+.tradein-table { min-width: 1480px; }
+.tradein-table td { vertical-align: top; }
+.tradein-table td > strong, .tradein-table td > small { display: block; }
+.tradein-table td > small { max-width: 330px; margin-top: 5px; overflow: hidden; color: #838994; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.tradein-table .money { color: var(--red-dark); text-align: right; white-space: nowrap; font-weight: 900; }
+.tradein-row { cursor: pointer; box-shadow: inset 4px 0 #9ba9ba; }
+.tradein-row.is-inprogress { background: #fffaf0; box-shadow: inset 4px 0 #dc920a; }
+.tradein-row.is-cancelled { opacity: .72; box-shadow: inset 4px 0 #c82b32; }
+.tradein-row:hover { background: #f8f9fa; }
+.tradein-pagination { min-height: 62px; padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; color: #777e89; border-top: 1px solid var(--line); font-size: 11px; }
+.tradein-pagination > div { display: flex; gap: 8px; }
+
+.tradein-editor-backdrop { position: fixed; inset: 0; z-index: 90; padding: 12px; display: grid; place-items: center; background: #1013199e; backdrop-filter: blur(3px); }
+.tradein-editor { width: min(1720px, 99vw); height: min(1040px, 98vh); display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; background: #eef0f3; border-radius: 20px; box-shadow: 0 35px 100px #0b0d1266; }
+.tradein-editor-head { min-height: 82px; padding: 16px 22px; display: flex; align-items: center; justify-content: space-between; gap: 18px; background: #fff; border-bottom: 1px solid var(--line); }
+.tradein-editor-head > div:first-child span { color: var(--red); font-size: 10px; font-weight: 850; letter-spacing: .07em; }
+.tradein-editor-head h2 { margin: 4px 0 0; color: #252a32; font-size: 25px; letter-spacing: -.025em; }
+.tradein-editor-head > div:last-child { display: flex; gap: 9px; }
+.tradein-alert { position: absolute; z-index: 2; top: 88px; left: 28px; right: 28px; }
+.tradein-editor-layout { min-height: 0; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 330px; align-items: start; gap: 15px; overflow-y: auto; }
+.tradein-editor-layout > main { min-width: 0; display: grid; gap: 14px; }
+.tradein-form-card, .tradein-summary-card { background: #fff; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 7px 22px #1418200b; }
+.tradein-form-card { padding: 18px; }
+.tradein-card-title { margin-bottom: 16px; display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 11px; }
+.tradein-card-title.with-action { grid-template-columns: 40px minmax(0, 1fr) auto; }
+.tradein-card-title h3 { margin: 0; color: #242930; font-size: 15px; font-weight: 850; letter-spacing: .01em; }
+.tradein-card-title p { margin: 4px 0 0; color: #858b95; font-size: 10px; }
+.tradein-card-icon { width: 40px; height: 40px; display: grid; place-items: center; color: var(--red); background: #fff0f0; border-radius: 11px; }
+.tradein-customer-grid { display: grid; grid-template-columns: 1.15fr 1fr .7fr; gap: 11px; }
+.tradein-customer-grid label, .tradein-line-grid label, .tradein-summary-card label, .tradein-notes-card label { min-width: 0; display: grid; gap: 6px; }
+.tradein-customer-grid label > span, .tradein-line-grid label > span, .tradein-summary-card label > span, .tradein-notes-card label > span { color: #555c67; font-size: 10px; font-weight: 800; }
+.tradein-customer-grid .full { grid-column: 1 / -1; }
+.tradein-phone-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.tradein-customer-grid input, .tradein-line-grid input, .tradein-line-grid select, .tradein-summary-card input, .tradein-summary-card select, .tradein-notes-card textarea { width: 100%; min-height: 43px; padding: 0 11px; color: #272c33; background: #fff; border: 1px solid #d9dde3; border-radius: 9px; outline: none; font-size: 12px; }
+.tradein-notes-card textarea { padding-block: 10px; resize: vertical; }
+.tradein-customer-grid input:focus, .tradein-line-grid input:focus, .tradein-line-grid select:focus, .tradein-summary-card input:focus, .tradein-summary-card select:focus, .tradein-notes-card textarea:focus { border-color: #e3242b88; box-shadow: 0 0 0 3px #e3242b12; }
+.tradein-customer-found { margin-top: 11px; padding: 9px 11px; display: flex; align-items: center; gap: 7px; color: #11694f; background: #eaf7f2; border: 1px solid #c9eadf; border-radius: 9px; font-size: 10px; }
+.tradein-customer-found > span { width: 18px; height: 18px; display: grid; place-items: center; color: #fff; background: #168060; border-radius: 99px; font-weight: 900; }
+.identity-capture-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.identity-capture { min-width: 0; overflow: hidden; background: #f7f8fa; border: 1px dashed #cfd4dc; border-radius: 12px; }
+.identity-capture > div { min-height: 168px; display: grid; place-content: center; justify-items: center; gap: 6px; color: #8b919b; }
+.identity-capture > div strong { color: #4f5660; font-size: 12px; }
+.identity-capture > div span { font-size: 10px; }
+.identity-capture > img { width: 100%; height: 190px; display: block; object-fit: contain; background: #22262d; }
+.identity-capture footer { min-height: 52px; padding: 7px 9px; display: flex; align-items: center; justify-content: center; gap: 8px; background: #fff; border-top: 1px solid var(--line); }
+.tradein-qr-notice { margin-top: 11px; padding: 10px 12px; display: flex; align-items: flex-start; gap: 8px; color: #59616c; background: #f4f7fb; border-radius: 9px; font-size: 10px; line-height: 1.45; }
+.tradein-qr-notice svg { flex: 0 0 auto; color: #2864b4; }
+.identity-privacy-note { margin: 9px 0 0; color: #8b919b; font-size: 9px; line-height: 1.45; }
+.tradein-lines { display: grid; gap: 10px; }
+.tradein-line-card { overflow: hidden; background: #fafbfc; border: 1px solid #dfe3e8; border-radius: 11px; }
+.tradein-line-card > header { min-height: 43px; padding: 6px 11px; display: flex; align-items: center; justify-content: space-between; color: #4b525d; border-bottom: 1px solid #e3e6ea; font-size: 10px; }
+.tradein-line-grid { padding: 12px; display: grid; grid-template-columns: 125px minmax(260px, 1.5fr) 90px 95px 150px 155px; align-items: end; gap: 10px; }
+.tradein-line-grid .notes { grid-column: 1 / -1; }
+.tradein-line-grid .total output { min-height: 43px; padding: 0 11px; display: flex; align-items: center; justify-content: flex-end; color: var(--red-dark); background: #fff0f0; border-radius: 9px; font-size: 13px; font-weight: 900; white-space: nowrap; }
+.tradein-money-input { color: var(--red-dark) !important; text-align: right; font-weight: 850; font-variant-numeric: tabular-nums; }
+.tradein-summary-card { position: sticky; top: 0; padding: 18px; display: grid; gap: 14px; }
+.tradein-summary-card > span { color: #7c838e; font-size: 10px; font-weight: 850; letter-spacing: .06em; }
+.tradein-summary-code { padding: 10px 11px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #f3f4f6; border-radius: 9px; }
+.tradein-summary-code small { color: #7b828c; font-size: 10px; }
+.tradein-summary-code strong { font-size: 11px; }
+.tradein-summary-line { padding-top: 12px; display: flex; align-items: center; justify-content: space-between; color: #686f7a; border-top: 1px solid var(--line); font-size: 11px; }
+.tradein-summary-line strong { color: #2c3138; }
+.tradein-summary-total { margin-top: 2px; padding: 14px; display: grid; gap: 6px; color: #a71820; background: #fff0f0; border: 1px solid #ffd5d7; border-radius: 11px; }
+.tradein-summary-total span { font-size: 9px; font-weight: 850; letter-spacing: .05em; }
+.tradein-summary-total strong { overflow: hidden; font-size: 24px; font-weight: 950; letter-spacing: -.03em; text-overflow: ellipsis; white-space: nowrap; }
+.tradein-summary-card > p { margin: 0; color: #8a9099; font-size: 9px; line-height: 1.5; }
+
+@media (max-width: 1350px) {
+  .tradein-toolbar { grid-template-columns: minmax(260px, 1fr) 160px 140px 140px; }
+  .tradein-toolbar > span { grid-column: 1 / -1; min-height: 24px; }
+  .tradein-line-grid { grid-template-columns: 115px minmax(230px, 1fr) 90px 95px 145px; }
+  .tradein-line-grid .total { grid-column: 5; }
+}
+@media (max-width: 1100px) {
+  .tradein-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tradein-editor-layout { grid-template-columns: 1fr; }
+  .tradein-summary-card { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tradein-summary-card > span, .tradein-summary-code, .tradein-summary-total, .tradein-summary-card > p { grid-column: 1 / -1; }
+  .tradein-customer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tradein-line-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tradein-line-grid .name { grid-column: span 2; }
+  .tradein-line-grid .total { grid-column: auto; }
+}
+@media (max-width: 760px) {
+  .tradein-metrics { grid-template-columns: 1fr; }
+  .tradein-toolbar { grid-template-columns: 1fr; align-items: stretch; }
+  .tradein-toolbar > span { grid-column: auto; justify-content: flex-start; }
+  .tradein-editor-backdrop { padding: 0; }
+  .tradein-editor { width: 100vw; height: 100vh; border-radius: 0; }
+  .tradein-editor-head { align-items: stretch; flex-direction: column; }
+  .tradein-editor-head > div:last-child button { flex: 1; }
+  .tradein-editor-layout { padding: 10px; }
+  .tradein-form-card { padding: 14px; }
+  .tradein-card-title.with-action { grid-template-columns: 40px minmax(0, 1fr); }
+  .tradein-card-title.with-action > button { grid-column: 1 / -1; }
+  .tradein-customer-grid, .identity-capture-grid, .tradein-line-grid, .tradein-summary-card { grid-template-columns: 1fr; }
+  .tradein-customer-grid .full, .tradein-line-grid .name, .tradein-summary-card > span, .tradein-summary-code, .tradein-summary-total, .tradein-summary-card > p { grid-column: auto; }
+  .tradein-line-grid .notes { grid-column: auto; }
+  .tradein-phone-control { grid-template-columns: 1fr; }
+}
+

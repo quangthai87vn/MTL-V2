@@ -12,6 +12,7 @@ import { PurchasesPage } from './pages/PurchasesPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { SalesPage } from './pages/SalesPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { TradeInsPage } from './pages/TradeInsPage'
 
 function ProtectedLayout() {
   const { user } = useAuth()
@@ -42,6 +43,7 @@ export function App() {
         <Route path="customers" element={<CustomersPage />} />
         <Route path="employees" element={<EmployeesPage />} />
         <Route path="sales" element={<SalesPage />} />
+        <Route path="trade-ins" element={<TradeInsPage />} />
         <Route path="purchases" element={<PurchasesPage />} />
         <Route path="inventory" element={<ModulePlaceholderPage module="inventory" />} />
         <Route path="reports" element={<ReportsPage />} />

@@ -39,6 +39,8 @@ export function PurchaseInvoiceDialog({ invoiceId, onClose, onSaved }: { invoice
   useEffect(() => {
     const invoice = invoiceQuery.data
     if (!invoice) return
+    // Populate the local edit draft once the requested invoice has loaded.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSupplierId(invoice.supplier.id); setStatus(invoice.status)
     setInvoiceDate(toLocal(new Date(invoice.invoiceDateUtc))); setReceivedAt(toLocal(new Date(invoice.receivedAtUtc)))
     setDueDate(invoice.dueDateUtc ? toLocal(new Date(invoice.dueDateUtc)) : '')

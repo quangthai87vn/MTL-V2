@@ -61,9 +61,12 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsRead,
             Permissions.SalesRead,
             Permissions.SalesManage,
+            Permissions.TradeInsRead,
+            Permissions.TradeInsManage,
             Permissions.CustomersRead,
             Permissions.CustomersManage
         ], cancellationToken);
+
         await EnsureRoleAsync(SystemRoles.Warehouse,
         [
             Permissions.DashboardRead,
