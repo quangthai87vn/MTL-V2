@@ -139,10 +139,21 @@ public sealed class TradeInsController(AppDbContext db, ICurrentUser currentUser
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (receipt is null) return NotFound();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+
+        // Persist the soft-deleted lines before rebuilding the collection. Replacing required
+        // children in one tracked graph can leave EF with an orphaned relationship snapshot and
+        // fail when the audit layer converts hard deletes into soft deletes.
         db.TradeInReceiptLines.RemoveRange(receipt.Lines);
-        receipt.Lines.Clear();
+        await db.SaveChangesAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        receipt = await db.TradeInReceipts.Include(x => x.Customer)
+            .SingleAsync(x => x.Id == id, cancellationToken);
+
         var error = await Populate(receipt, request, companyId, cancellationToken);
         if (error is not null) return BadRequest(new { message = error });
+        // Line IDs are application-generated GUIDs. When they are discovered through an existing
+        // receipt navigation EF assumes they already exist, so mark this rebuilt collection as new.
+        db.TradeInReceiptLines.AddRange(receipt.Lines);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Ok(await ToDetails(receipt, cancellationToken));
