@@ -265,7 +265,6 @@ public sealed class AppDbContext(
             entity.HasIndex(x => x.SalesInvoiceId);
             entity.Property(x => x.DeviceModel).HasMaxLength(300);
             entity.Property(x => x.SerialNumber).HasMaxLength(200);
-            entity.Property(x => x.WarrantyPeriod).HasMaxLength(50);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.EstimatedCost).HasPrecision(18, 2);
             entity.HasOne(x => x.SalesInvoice).WithMany(x => x.Repairs).HasForeignKey(x => x.SalesInvoiceId);
@@ -293,6 +292,7 @@ public sealed class AppDbContext(
             entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
             entity.HasIndex(x => new { x.CompanyId, x.RepairOrderId, x.ServiceTypeId }).IsUnique().HasFilter("\"IsDeleted\" = false");
             entity.Property(x => x.Notes).HasMaxLength(500);
+            entity.Property(x => x.WarrantyPeriod).HasMaxLength(50);
             entity.Property(x => x.Amount).HasPrecision(18, 2);
             entity.HasOne(x => x.RepairOrder).WithMany(x => x.ServiceTypes).HasForeignKey(x => x.RepairOrderId);
             entity.HasOne(x => x.ServiceType).WithMany(x => x.RepairOrders).HasForeignKey(x => x.ServiceTypeId).OnDelete(DeleteBehavior.Restrict);

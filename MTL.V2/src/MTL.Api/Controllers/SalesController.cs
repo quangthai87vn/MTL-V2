@@ -425,7 +425,6 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                     SerialNumber = Clean(repairRequest.SerialNumber),
                     Accessories = Clean(repairRequest.Accessories),
                     DeviceCondition = Clean(repairRequest.DeviceCondition) ?? string.Empty,
-                    WarrantyPeriod = Clean(repairRequest.WarrantyPeriod) ?? "3 tháng",
                     CustomerRequest = string.Empty,
                     TechnicianAssessment = null,
                     EstimatedCost = repairTotal,
@@ -434,7 +433,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                     Notes = Clean(repairRequest.Notes)
                 };
                 foreach (var service in repairServices)
-                    repair.ServiceTypes.Add(new RepairOrderServiceType { CompanyId = companyId, ServiceTypeId = service.ServiceTypeId, Notes = Clean(service.Notes), Amount = service.Amount });
+                    repair.ServiceTypes.Add(new RepairOrderServiceType { CompanyId = companyId, ServiceTypeId = service.ServiceTypeId, Notes = Clean(service.Notes), WarrantyPeriod = Clean(service.WarrantyPeriod) ?? "3 tháng", Amount = service.Amount });
                 invoice.Repairs.Add(repair);
                 invoice.Lines.Add(new SalesInvoiceLine
                 {
@@ -443,7 +442,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                     Sku = "DICH-VU-SUA-CHUA",
                     Quantity = 1,
                     UnitName = "Dịch vụ",
-                    WarrantyPeriod = "Theo phiếu sửa chữa",
+                    WarrantyPeriod = "Theo từng dịch vụ",
                     UnitPrice = repairTotal,
                     LineTotal = repairTotal,
                     Notes = Clean(repairRequest.DeviceCondition)
@@ -778,7 +777,6 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                     SerialNumber = Clean(repairRequest.SerialNumber),
                     Accessories = Clean(repairRequest.Accessories),
                     DeviceCondition = Clean(repairRequest.DeviceCondition) ?? string.Empty,
-                    WarrantyPeriod = Clean(repairRequest.WarrantyPeriod) ?? "3 tháng",
                     CustomerRequest = string.Empty,
                     TechnicianAssessment = null,
                     EstimatedCost = repairTotal,
@@ -793,6 +791,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                         RepairOrderId = repair.Id,
                         ServiceTypeId = service.ServiceTypeId,
                         Notes = Clean(service.Notes),
+                        WarrantyPeriod = Clean(service.WarrantyPeriod) ?? "3 tháng",
                         Amount = service.Amount
                     });
                 db.RepairOrders.Add(repair);
@@ -804,7 +803,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                     Sku = "DICH-VU-SUA-CHUA",
                     Quantity = 1,
                     UnitName = "Dịch vụ",
-                    WarrantyPeriod = "Theo phiếu sửa chữa",
+                    WarrantyPeriod = "Theo từng dịch vụ",
                     UnitPrice = repairTotal,
                     LineTotal = repairTotal,
                     Notes = Clean(repairRequest.DeviceCondition)
@@ -1479,11 +1478,12 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                 .Select(group => new CreateRepairServiceRequest(
                     group.Key,
                     group.Sum(x => x.Amount),
-                    group.Select(x => Clean(x.Notes)).FirstOrDefault(x => x is not null)))
+                    group.Select(x => Clean(x.Notes)).FirstOrDefault(x => x is not null),
+                    group.Select(x => Clean(x.WarrantyPeriod)).FirstOrDefault(x => x is not null) ?? "3 tháng"))
                 .ToList();
 
         var legacyIds = request.ServiceTypeIds?.Distinct().ToList() ?? [];
-        return legacyIds.Select((id, index) => new CreateRepairServiceRequest(id, index == 0 ? request.EstimatedCost : 0, null)).ToList();
+        return legacyIds.Select((id, index) => new CreateRepairServiceRequest(id, index == 0 ? request.EstimatedCost : 0, null, "3 tháng")).ToList();
     }
 
     private static bool TryAddServiceTypeIds(
@@ -1807,7 +1807,6 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             repair.SerialNumber,
             repair.Accessories,
             repair.DeviceCondition,
-            repair.WarrantyPeriod,
             repair.CustomerRequest,
             repair.TechnicianAssessment,
             repair.EstimatedCost,
@@ -1819,7 +1818,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             ServiceTypes = repair.ServiceTypes.OrderBy(x => x.ServiceType.DisplayOrder).ThenBy(x => x.ServiceType.Name)
                 .Select(x => new ServiceTypeItem(x.ServiceType.Id, x.ServiceType.Name, x.ServiceType.Code, x.ServiceType.IsActive, x.ServiceType.DisplayOrder)).ToList(),
             Services = repair.ServiceTypes.OrderBy(x => x.ServiceType.DisplayOrder).ThenBy(x => x.ServiceType.Name)
-                .Select(x => new RepairServiceItem(x.ServiceType.Id, x.ServiceType.Name, x.ServiceType.Code, x.Amount, x.Notes)).ToList()
+                .Select(x => new RepairServiceItem(x.ServiceType.Id, x.ServiceType.Name, x.ServiceType.Code, x.Amount, x.Notes, x.WarrantyPeriod)).ToList()
         }).ToList();
 
         return new SalesInvoiceDetails(
@@ -1903,7 +1902,7 @@ public sealed record SalesInvoiceLineItem(Guid Id, Guid? ProductId, string Sku, 
     public string WarrantyPeriod { get; init; } = string.Empty;
 }
 public sealed record SalesPaymentItem(Guid Id, PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled, string? Reference, string? Notes);
-public sealed record RepairOrderItem(string DeviceModel, string? SerialNumber, string? Accessories, string DeviceCondition, string WarrantyPeriod, string CustomerRequest, string? TechnicianAssessment, decimal EstimatedCost, DateTimeOffset? ExpectedReturnAtUtc, RepairStatus Status, string? Notes)
+public sealed record RepairOrderItem(string DeviceModel, string? SerialNumber, string? Accessories, string DeviceCondition, string CustomerRequest, string? TechnicianAssessment, decimal EstimatedCost, DateTimeOffset? ExpectedReturnAtUtc, RepairStatus Status, string? Notes)
 {
     public Guid Id { get; init; }
     public IReadOnlyList<ServiceTypeItem> ServiceTypes { get; init; } = [];
@@ -1931,12 +1930,11 @@ public sealed record CreateSalesDiscountRequest(SalesDiscountSource Source, Guid
 public sealed record CreateSalesPaymentRequest(PaymentMethod Method, Guid? PaymentAccountId, decimal Amount, DateTimeOffset? PaidAtUtc, string? Reference, string? Notes);
 public sealed record CreateRepairOrderRequest(string DeviceModel, string? SerialNumber, string? Accessories, string? DeviceCondition, string? CustomerRequest, string? TechnicianAssessment, decimal EstimatedCost, DateTimeOffset? ExpectedReturnAtUtc, string? Notes)
 {
-    public string? WarrantyPeriod { get; init; }
     public IReadOnlyList<Guid>? ServiceTypeIds { get; init; }
     public IReadOnlyList<CreateRepairServiceRequest>? Services { get; init; }
     public RepairStatus? Status { get; init; }
 }
-public sealed record CreateRepairServiceRequest(Guid ServiceTypeId, decimal Amount, string? Notes);
+public sealed record CreateRepairServiceRequest(Guid ServiceTypeId, decimal Amount, string? Notes, string? WarrantyPeriod);
 public sealed record AddSalesPaymentRequest(PaymentMethod Method, Guid? PaymentAccountId, decimal Amount, DateTimeOffset? PaidAtUtc, string? Reference, string? Notes);
 
 public sealed record PaymentAccountItem(Guid Id, string Name, string BankName, string AccountNumber, string AccountHolder, bool IsActive, int DisplayOrder);
@@ -1949,5 +1947,5 @@ public sealed record VoucherItem(Guid Id, string Code, string Name, DiscountType
 public sealed record SaveVoucherRequest(string Code, string Name, DiscountType DiscountType, decimal Value, decimal MinimumOrderAmount, decimal? MaximumDiscountAmount, DateTimeOffset? StartsAtUtc, DateTimeOffset? EndsAtUtc, int? UsageLimit, bool IsActive = true);
 public sealed record VoucherValidationResult(Guid Id, string Code, string Name, decimal DiscountAmount);
 public sealed record ServiceTypeItem(Guid Id, string Name, string Code, bool IsActive, int DisplayOrder);
-public sealed record RepairServiceItem(Guid Id, string Name, string Code, decimal Amount, string? Notes);
+public sealed record RepairServiceItem(Guid Id, string Name, string Code, decimal Amount, string? Notes, string WarrantyPeriod);
 public sealed record SaveServiceTypeRequest(string Name, string? Code, bool IsActive = true, int DisplayOrder = 0);

@@ -50,8 +50,7 @@ type RepairDeviceDraft = {
   serialNumber: string
   accessories: string
   deviceCondition: string
-  warrantyPeriod: string
-  services: { serviceTypeId: string; notes: string; amount: number }[]
+  services: { serviceTypeId: string; notes: string; warrantyPeriod: string; amount: number }[]
 }
 
 type PaymentMode = 'Cash' | 'BankTransfer' | 'Mixed'
@@ -74,7 +73,7 @@ type DiscountDraft = {
 }
 
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '' })
-const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', warrantyPeriod: '3 tháng', services: [] })
+const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', services: [] })
 
 export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string) => void }) {
   const { user } = useAuth()
@@ -225,10 +224,9 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       serialNumber: repair.serialNumber ?? '',
       accessories: repair.accessories ?? '',
       deviceCondition: repair.deviceCondition,
-      warrantyPeriod: repair.warrantyPeriod || '3 tháng',
       services: repair.services?.length
-        ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', amount: service.amount }))
-        : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', amount: index === 0 ? repair.estimatedCost : 0 })),
+        ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
+        : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
     })) : [newRepairDevice()])
   }, [invoiceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading])
 
@@ -369,7 +367,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
 
   function toggleRepairServiceType(key: string, serviceTypeId: string) {
     setRepairDevices((current) => current.map((device) => device.key === key
-      ? { ...device, services: device.services.some((service) => service.serviceTypeId === serviceTypeId) ? device.services.filter((service) => service.serviceTypeId !== serviceTypeId) : [...device.services, { serviceTypeId, notes: '', amount: 0 }] }
+      ? { ...device, services: device.services.some((service) => service.serviceTypeId === serviceTypeId) ? device.services.filter((service) => service.serviceTypeId !== serviceTypeId) : [...device.services, { serviceTypeId, notes: '', warrantyPeriod: '3 tháng', amount: 0 }] }
       : device))
     setDiscounts((current) => current.filter((item) => item.source !== 'Voucher'))
   }
@@ -384,6 +382,12 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   function updateRepairServiceNotes(key: string, serviceTypeId: string, notes: string) {
     setRepairDevices((current) => current.map((device) => device.key === key
       ? { ...device, services: device.services.map((service) => service.serviceTypeId === serviceTypeId ? { ...service, notes } : service) }
+      : device))
+  }
+
+  function updateRepairServiceWarranty(key: string, serviceTypeId: string, warrantyPeriod: string) {
+    setRepairDevices((current) => current.map((device) => device.key === key
+      ? { ...device, services: device.services.map((service) => service.serviceTypeId === serviceTypeId ? { ...service, warrantyPeriod } : service) }
       : device))
   }
 
@@ -503,7 +507,6 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
         serialNumber: device.serialNumber || null,
         accessories: device.accessories || null,
         deviceCondition: device.deviceCondition || null,
-        warrantyPeriod: device.warrantyPeriod || '3 tháng',
         customerRequest: null,
         technicianAssessment: null,
         estimatedCost: device.services.reduce((sum, service) => sum + service.amount, 0),
@@ -664,7 +667,6 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
                   <label><span>Model máy *</span><input value={device.deviceModel} onChange={(event) => updateRepairDevice(device.key, { deviceModel: event.target.value })} placeholder="Ví dụ: Dell Latitude 7420" required /></label>
                   <label><span>Phụ kiện nhận kèm</span><input value={device.accessories} onChange={(event) => updateRepairDevice(device.key, { accessories: event.target.value })} placeholder="Sạc, túi, chuột…" /></label>
                   <label><span>Tình trạng</span><input value={device.deviceCondition} onChange={(event) => updateRepairDevice(device.key, { deviceCondition: event.target.value })} placeholder="Có thể để trống" /></label>
-                  <label><span>Bảo hành</span><select value={device.warrantyPeriod} onChange={(event) => updateRepairDevice(device.key, { warrantyPeriod: event.target.value })}>{withCurrentOption(warrantyOptions, device.warrantyPeriod).map((warranty) => <option key={warranty}>{warranty}</option>)}</select></label>
                 </div>
                 <div className="repair-service-types">
                   <span>Loại dịch vụ *</span>
@@ -672,11 +674,11 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
                   {!serviceTypesQuery.isLoading && device.services.length === 0 && <small>Chọn ít nhất một dịch vụ, sau đó nhập giá cho từng dịch vụ.</small>}
                 </div>
                 {device.services.length > 0 && <div className="repair-service-prices">
-                  <div className="repair-service-prices-head"><span>Dịch vụ đã chọn</span><span>Ghi chú</span><span>Giá dịch vụ</span></div>
+                  <div className="repair-service-prices-head"><span>Dịch vụ đã chọn</span><span>Ghi chú</span><span>Bảo hành</span><span>Giá dịch vụ</span></div>
                   {device.services.map((service) => {
                     const serviceType = serviceTypesQuery.data?.find((item) => item.id === service.serviceTypeId)
                     const serviceName = serviceType?.name ?? 'Dịch vụ'
-                    return <div className="repair-service-price-row" key={service.serviceTypeId}><strong>{serviceName}</strong><input value={service.notes} onChange={(event) => updateRepairServiceNotes(device.key, service.serviceTypeId, event.target.value)} placeholder="Ví dụ: LCD 15.6 inch, loa trong…" aria-label={`Ghi chú ${serviceName}`} /><MoneyInput ariaLabel={`Giá dịch vụ ${serviceName}`} value={service.amount} onChange={(value) => updateRepairServiceAmount(device.key, service.serviceTypeId, value)} /></div>
+                    return <div className="repair-service-price-row" key={service.serviceTypeId}><strong>{serviceName}</strong><input value={service.notes} onChange={(event) => updateRepairServiceNotes(device.key, service.serviceTypeId, event.target.value)} placeholder="Ví dụ: LCD 15.6 inch, loa trong…" aria-label={`Ghi chú ${serviceName}`} /><select value={service.warrantyPeriod} onChange={(event) => updateRepairServiceWarranty(device.key, service.serviceTypeId, event.target.value)} aria-label={`Bảo hành ${serviceName}`}>{withCurrentOption(warrantyOptions, service.warrantyPeriod).map((warranty) => <option key={warranty}>{warranty}</option>)}</select><MoneyInput ariaLabel={`Giá dịch vụ ${serviceName}`} value={service.amount} onChange={(value) => updateRepairServiceAmount(device.key, service.serviceTypeId, value)} /></div>
                   })}
                   <div className="repair-service-total"><span>Tổng chi phí máy {index + 1}</span><strong>{currency.format(device.services.reduce((sum, service) => sum + service.amount, 0))}</strong></div>
                 </div>}

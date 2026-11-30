@@ -329,7 +329,6 @@ export type RepairOrder = {
   serialNumber?: string
   accessories?: string
   deviceCondition: string
-  warrantyPeriod?: string
   customerRequest: string
   technicianAssessment?: string
   estimatedCost: number
@@ -346,6 +345,7 @@ export type RepairService = {
   code: string
   amount: number
   notes?: string
+  warrantyPeriod: string
 }
 
 export type ServiceType = {
