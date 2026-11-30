@@ -346,8 +346,10 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                 return BadRequest(new { message = "Đơn vị trả góp không tồn tại hoặc đã bị tắt." });
         }
 
+        var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
+        if (customerError is not null) return BadRequest(new { message = customerError });
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var customer = await db.Customers.SingleOrDefaultAsync(x => x.Phone == normalizedPhone, cancellationToken);
         if (customer is null)
         {
             customer = new Customer
@@ -649,13 +651,15 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
                 return BadRequest(new { message = "Đơn vị trả góp không tồn tại hoặc đã bị tắt." });
         }
 
+        var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
+        if (customerError is not null) return BadRequest(new { message = customerError });
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var oldTotal = invoice.TotalAmount;
         var oldWasProcessed = IsProcessed(invoice);
         var oldCustomer = invoice.CustomerId.HasValue
             ? await db.Customers.SingleOrDefaultAsync(x => x.Id == invoice.CustomerId.Value, cancellationToken)
             : null;
-        var customer = await db.Customers.SingleOrDefaultAsync(x => x.Phone == normalizedPhone, cancellationToken);
         if (customer is null)
         {
             customer = new Customer
@@ -1685,6 +1689,32 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
         return $"KH{nextNumber:000000}";
     }
 
+    private async Task<(Customer? Customer, string? Error)> ResolveCustomerAsync(
+        Guid? customerId,
+        string normalizedPhone,
+        CancellationToken cancellationToken)
+    {
+        if (customerId.HasValue)
+        {
+            var selectedCustomer = await db.Customers.SingleOrDefaultAsync(x => x.Id == customerId.Value, cancellationToken);
+            if (selectedCustomer is null)
+                return (null, "Hồ sơ khách hàng đã chọn không còn tồn tại.");
+            if (NormalizePhone(selectedCustomer.Phone ?? string.Empty) != normalizedPhone)
+                return (null, "Số điện thoại không khớp với hồ sơ khách hàng đã chọn. Hãy tra cứu lại khách hàng.");
+            return (selectedCustomer, null);
+        }
+
+        var matches = await db.Customers
+            .Where(x => x.Phone == normalizedPhone)
+            .OrderByDescending(x => x.TotalSpent)
+            .ThenByDescending(x => x.UpdatedAtUtc)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        if (matches.Count > 1)
+            return (null, "Số điện thoại này có nhiều hồ sơ khách hàng. Hãy chọn đúng một hồ sơ trước khi lưu.");
+        return (matches.SingleOrDefault(), null);
+    }
+
     private async Task<(Voucher? Voucher, string? Error)> FindValidVoucher(string code, decimal subtotal, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var normalized = code.Trim().ToUpperInvariant();
@@ -1913,6 +1943,7 @@ public sealed record InvoiceIssuerItem(Guid? Id, string Name, string? Email);
 
 public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string CustomerName, string CustomerPhone, string? CustomerEmail, string? CustomerAddress, string? CustomerNotes, DateTimeOffset? InvoiceDateUtc, IReadOnlyList<CreateSalesInvoiceLineRequest> Lines, Guid? PromotionId, string? ManualDiscountName, decimal ManualDiscountAmount, string? VoucherCode, IReadOnlyList<CreateSalesPaymentRequest> Payments, bool IsInstallment, string? InstallmentProvider, string? InstallmentReference, DateTimeOffset? PaymentDueDateUtc, CreateRepairOrderRequest? Repair, string? Notes)
 {
+    public Guid? CustomerId { get; init; }
     public IReadOnlyList<CreateSalesDiscountRequest>? Discounts { get; init; }
     public Guid? InstallmentPaymentAccountId { get; init; }
     public IReadOnlyList<CreateRepairOrderRequest>? Repairs { get; init; }

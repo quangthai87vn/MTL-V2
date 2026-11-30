@@ -137,14 +137,14 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   })
   const savedCustomerHistoryQuery = useQuery({
     queryKey: ['sales-customer-history', customerId, deferredCustomerPhone],
-    queryFn: () => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(deferredCustomerPhone)}`),
+    queryFn: () => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(deferredCustomerPhone)}&customerId=${encodeURIComponent(customerId ?? '')}`),
     enabled: Boolean(invoiceId && customerId && deferredCustomerPhone.length >= 8 && !customerHistory),
     retry: false,
   })
   const selectedCustomerHistory = customerHistory ?? savedCustomerHistoryQuery.data ?? null
 
   const lookupMutation = useMutation({
-    mutationFn: (phone: string) => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(phone)}`),
+    mutationFn: ({ phone, selectedCustomerId }: { phone: string; selectedCustomerId?: string }) => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(phone)}${selectedCustomerId ? `&customerId=${encodeURIComponent(selectedCustomerId)}` : ''}`),
     onSuccess: (customer) => {
       setCustomerId(customer.id)
       setCustomerHistory(customer)
@@ -155,9 +155,10 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       setCustomerNotes(customer.notes ?? '')
       setCustomerSuggestionOpen(false)
     },
-    onError: () => {
+    onError: (error) => {
       setCustomerHistory(null)
-      setCustomerSuggestionOpen(false)
+      setCustomerSuggestionOpen(true)
+      setValidationError(error.message)
     },
   })
 
@@ -281,8 +282,9 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   }, [cart, invoiceType, repairDevices, serviceTypesQuery.data])
   const invoicePurpose = notes.trim() || suggestedNotes
   const customerSuggestions = customerSuggestionsQuery.data?.items ?? []
-  const exactCustomer = customerSuggestions.find((customer) => normalizePhone(customer.phone ?? '') === deferredCustomerPhone)
-  const canCreateCustomer = deferredCustomerPhone.length >= 8 && !customerId && !exactCustomer && !customerSuggestionsQuery.isFetching
+  const exactCustomers = customerSuggestions.filter((customer) => normalizePhone(customer.phone ?? '') === deferredCustomerPhone)
+  const exactCustomer = exactCustomers.length === 1 ? exactCustomers[0] : undefined
+  const canCreateCustomer = deferredCustomerPhone.length >= 8 && !customerId && exactCustomers.length === 0 && !customerSuggestionsQuery.isFetching
 
   const voucherMutation = useMutation({
     mutationFn: () => api.get<VoucherValidation>(`/api/sales/vouchers/validate?code=${encodeURIComponent(voucherCode.trim())}&subtotal=${subtotal}`),
@@ -353,7 +355,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     setCustomerAddress(customer.address ?? '')
     setCustomerNotes(customer.notes ?? '')
     setShowCustomerEditor(false)
-    if (customer.phone) lookupMutation.mutate(customer.phone)
+    if (customer.phone) lookupMutation.mutate({ phone: customer.phone, selectedCustomerId: customer.id })
   }
 
   function updateCartLine(key: string, changes: Partial<CartLine>) {
@@ -441,7 +443,8 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     setCustomerId(customer.id)
     setCustomerPhone(customer.phone)
     setCustomerSuggestionOpen(false)
-    lookupMutation.mutate(customer.phone)
+    setValidationError('')
+    lookupMutation.mutate({ phone: customer.phone, selectedCustomerId: customer.id })
   }
 
   function submit(event: FormEvent) {
@@ -455,6 +458,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     setValidationError('')
     createMutation.mutate({
       type: invoiceType,
+      customerId,
       customerName,
       customerPhone,
       customerEmail: customerEmail || null,
@@ -522,7 +526,11 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
 
   function getSubmitError() {
     if (customerPhone.replace(/\D/g, '').length < 8) return 'Hãy nhập số điện thoại khách hàng hợp lệ.'
-    if (!customerId || !customerName.trim()) return 'Hãy chọn khách hàng đã có hoặc tạo hồ sơ khách hàng mới trước khi lưu.'
+    if (!customerId || !customerName.trim()) {
+      if (exactCustomers.length > 1) return `Số điện thoại này có ${exactCustomers.length} hồ sơ khách hàng. Hãy chọn đúng một hồ sơ trong danh sách.`
+      if (exactCustomer) return `Hãy chọn hồ sơ ${exactCustomer.fullName} trước khi lưu.`
+      return 'Hãy chọn khách hàng đã có hoặc tạo hồ sơ khách hàng mới trước khi lưu.'
+    }
     if (invoiceType === 'Sale' && cart.length === 0) return 'Hãy chọn ít nhất một sản phẩm hoặc dịch vụ.'
     if (invoiceType === 'Repair') {
       if (repairDevices.length === 0) return 'Phiếu tiếp nhận cần ít nhất một máy sửa chữa.'
@@ -638,15 +646,16 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
                 <label><span>Số điện thoại khách hàng *</span><div className="customer-phone-field"><Phone size={17} /><input value={customerPhone} onFocus={() => setCustomerSuggestionOpen(true)} onBlur={() => window.setTimeout(() => setCustomerSuggestionOpen(false), 150)} onChange={(event) => { setCustomerPhone(event.target.value); setCustomerId(undefined); setCustomerHistory(null); setCustomerEmail(''); setCustomerAddress(''); setCustomerNotes(''); setCustomerSuggestionOpen(true); lookupMutation.reset() }} placeholder="Gõ từ 3 số để tìm khách hàng…" autoComplete="off" required />
                   {customerSuggestionOpen && deferredCustomerPhone.length >= 3 && <div className="customer-phone-suggestions">
                     {customerSuggestionsQuery.isFetching && <p>Đang lọc khách hàng…</p>}
-                    {customerSuggestions.map((customer) => <button type="button" key={customer.id} className={customer.id === exactCustomer?.id ? 'is-exact' : ''} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}><span className="suggestion-avatar">{customer.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{customer.fullName}</strong><small>{customer.phone} · {customer.code}</small></span><b>{currency.format(customer.totalSpent)}</b></button>)}
+                    {customerSuggestions.map((customer) => <button type="button" key={customer.id} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}><span className="suggestion-avatar">{customer.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{customer.fullName}</strong><small>{customer.phone} · {customer.code}</small></span><b>{currency.format(customer.totalSpent)}</b></button>)}
                     {!customerSuggestionsQuery.isFetching && customerSuggestions.length === 0 && <p>Chưa có khách hàng khớp số điện thoại này.</p>}
                   </div>}
                 </div></label>
-                <button type="button" className="secondary-button" disabled={customerPhone.replace(/\D/g, '').length < 8 || lookupMutation.isPending} onClick={() => lookupMutation.mutate(customerPhone)}><Search size={16} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button>
+                <button type="button" className="secondary-button" disabled={customerPhone.replace(/\D/g, '').length < 8 || lookupMutation.isPending} onClick={() => exactCustomer ? selectCustomer(exactCustomer) : lookupMutation.mutate({ phone: customerPhone })}><Search size={16} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button>
               </div>
               {exactCustomer && !customerId && <div className="customer-choice-callout existing"><CheckCircle2 size={17} /><span><strong>Số điện thoại đã tồn tại</strong><small>Chọn hồ sơ {exactCustomer.fullName} để dùng lịch sử mua hàng.</small></span><button type="button" className="secondary-button" onClick={() => selectCustomer(exactCustomer)}>Chọn khách hàng</button></div>}
+              {exactCustomers.length > 1 && !customerId && <div className="customer-choice-callout existing"><CheckCircle2 size={17} /><span><strong>Có {exactCustomers.length} hồ sơ cùng số điện thoại</strong><small>Hãy chọn đúng khách hàng trong danh sách để tránh lưu nhầm hồ sơ.</small></span><button type="button" className="secondary-button" onClick={() => setCustomerSuggestionOpen(true)}>Chọn hồ sơ</button></div>}
               {canCreateCustomer && <div className="customer-choice-callout new"><UserRoundCog size={17} /><span><strong>Đây là số điện thoại mới</strong><small>Tạo hồ sơ khách hàng trước khi lưu hóa đơn để quản lý thông tin đầy đủ.</small></span><button type="button" className="secondary-button" onClick={() => setShowCustomerEditor(true)}>Tạo khách hàng mới</button></div>}
-              {lookupMutation.isError && !canCreateCustomer && <div className="inline-note neutral">Không tìm thấy khách hàng — hãy tạo hồ sơ mới để tiếp tục.</div>}
+              {lookupMutation.isError && !canCreateCustomer && exactCustomers.length === 0 && <div className="inline-note neutral">{lookupMutation.error.message}</div>}
               {customerId && <div className="customer-found"><CheckCircle2 size={17} /><div><strong>{customerName}{selectedCustomerHistory?.code ? ` · ${selectedCustomerHistory.code}` : ''}</strong><small>{selectedCustomerHistory ? `${selectedCustomerHistory.invoices.length} hóa đơn gần đây · Tổng mua ${currency.format(selectedCustomerHistory.totalSpent)}` : 'Đã chọn hồ sơ khách hàng'}</small></div><button type="button" className="secondary-button customer-detail-button" onClick={() => setShowCustomerEditor(true)}><UserRoundCog size={17} /> Sửa thông tin</button></div>}
             </div>
             <div className="invoice-notes-grid">

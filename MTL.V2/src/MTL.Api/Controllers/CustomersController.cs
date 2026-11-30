@@ -25,14 +25,31 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     [HttpGet("lookup")]
     public async Task<ActionResult<CustomerLookupResult>> LookupByPhone(
         [FromQuery] string phone,
+        [FromQuery] Guid? customerId,
         CancellationToken cancellationToken)
     {
         var normalizedPhone = new string((phone ?? string.Empty).Where(char.IsDigit).ToArray());
         if (normalizedPhone.Length < 8)
             return BadRequest(new { message = "Số điện thoại chưa hợp lệ." });
 
-        var customer = await db.Customers.AsNoTracking()
-            .SingleOrDefaultAsync(x => x.Phone == normalizedPhone, cancellationToken);
+        Customer? customer;
+        if (customerId.HasValue)
+        {
+            customer = await db.Customers.AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == customerId.Value && x.Phone == normalizedPhone, cancellationToken);
+        }
+        else
+        {
+            var matches = await db.Customers.AsNoTracking()
+                .Where(x => x.Phone == normalizedPhone)
+                .OrderByDescending(x => x.TotalSpent)
+                .ThenByDescending(x => x.UpdatedAtUtc)
+                .Take(2)
+                .ToListAsync(cancellationToken);
+            if (matches.Count > 1)
+                return Conflict(new { message = "Số điện thoại này có nhiều hồ sơ khách hàng. Hãy chọn đúng một hồ sơ trong danh sách." });
+            customer = matches.SingleOrDefault();
+        }
         if (customer is null) return NotFound(new { message = "Chưa tìm thấy khách hàng theo số điện thoại này." });
 
         var invoices = await db.SalesInvoices.AsNoTracking()
