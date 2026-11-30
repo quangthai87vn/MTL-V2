@@ -113,13 +113,16 @@ export type Customer = {
   fullName: string
   phone?: string
   email?: string
+  address?: string
   citizenId?: string
   totalSpent: number
   lastPurchaseAtUtc?: string
+  invoiceCount?: number
+  updatedAtUtc?: string
+  updatedByName?: string
 }
 
 export type CustomerDetails = Customer & {
-  address?: string
   taxCode?: string
   birthday?: string
   notes?: string

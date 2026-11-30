@@ -52,33 +52,15 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         }
         if (customer is null) return NotFound(new { message = "Chưa tìm thấy khách hàng theo số điện thoại này." });
 
-        var invoices = await db.SalesInvoices.AsNoTracking()
-            .Where(x => x.CustomerId == customer.Id)
-            .OrderByDescending(x => x.InvoiceDateUtc)
-            .Take(30)
-            .Select(x => new CustomerInvoiceHistoryItem(
-                x.Id,
-                x.Number,
-                x.Type,
-                x.InvoiceDateUtc,
-                x.Status,
-                x.TotalAmount,
-                x.PaidAmount,
-                x.TotalAmount - x.PaidAmount))
-            .ToListAsync(cancellationToken);
+        return Ok(await BuildHistory(customer, cancellationToken));
+    }
 
-        return Ok(new CustomerLookupResult(
-            customer.Id,
-            customer.Code,
-            customer.FullName,
-            customer.Phone,
-            customer.Email,
-            customer.Address,
-            customer.CitizenId,
-            customer.Notes,
-            customer.TotalSpent,
-            customer.LastPurchaseAtUtc,
-            invoices));
+    [Authorize(Policy = Permissions.CustomersRead)]
+    [HttpGet("{id:guid}/history")]
+    public async Task<ActionResult<CustomerLookupResult>> GetHistory(Guid id, CancellationToken cancellationToken)
+    {
+        var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        return customer is null ? NotFound() : Ok(await BuildHistory(customer, cancellationToken));
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
@@ -99,7 +81,8 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 EF.Functions.ILike(x.FullName, $"%{term}%") ||
                 (x.Phone != null && x.Phone.Contains(term)) ||
                 (x.CitizenId != null && x.CitizenId.Contains(term)) ||
-                (x.Email != null && EF.Functions.ILike(x.Email, $"%{term}%")));
+                (x.Email != null && EF.Functions.ILike(x.Email, $"%{term}%")) ||
+                (x.Address != null && EF.Functions.ILike(x.Address, $"%{term}%")));
         }
 
         var total = await query.CountAsync(cancellationToken);
@@ -112,9 +95,16 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 x.FullName,
                 x.Phone,
                 x.Email,
+                x.Address,
                 x.CitizenId,
                 x.TotalSpent,
-                x.LastPurchaseAtUtc))
+                x.LastPurchaseAtUtc,
+                db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Id),
+                x.UpdatedAtUtc,
+                db.Users
+                    .Where(user => user.Id == x.UpdatedByUserId)
+                    .Select(user => user.FullName)
+                    .FirstOrDefault()))
             .ToListAsync(cancellationToken);
         return Ok(new PagedResult<CustomerListItem>(items, total, page, pageSize));
     }
@@ -148,6 +138,60 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         db.Customers.Add(customer);
         await db.SaveChangesAsync(cancellationToken);
         return Ok(ToDetails(customer));
+    }
+
+    [Authorize(Policy = Permissions.CustomersManage)]
+    [HttpDelete("{id:guid}")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (customer is null) return NotFound();
+
+        var invoiceCount = await db.SalesInvoices.CountAsync(x => x.CustomerId == id, cancellationToken);
+        var tradeInCount = await db.TradeInReceipts.CountAsync(x => x.CustomerId == id, cancellationToken);
+        if (invoiceCount > 0 || tradeInCount > 0)
+        {
+            return Conflict(new
+            {
+                message = $"Không thể xóa khách hàng vì đang liên kết với {invoiceCount} hóa đơn và {tradeInCount} phiếu thu hàng. Bạn vẫn có thể chỉnh sửa hồ sơ khách hàng."
+            });
+        }
+
+        customer.IsDeleted = true;
+        customer.DeletedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private async Task<CustomerLookupResult> BuildHistory(Customer customer, CancellationToken cancellationToken)
+    {
+        var invoices = await db.SalesInvoices.AsNoTracking()
+            .Where(x => x.CustomerId == customer.Id)
+            .OrderByDescending(x => x.InvoiceDateUtc)
+            .Take(30)
+            .Select(x => new CustomerInvoiceHistoryItem(
+                x.Id,
+                x.Number,
+                x.Type,
+                x.InvoiceDateUtc,
+                x.Status,
+                x.TotalAmount,
+                x.PaidAmount,
+                x.TotalAmount - x.PaidAmount))
+            .ToListAsync(cancellationToken);
+
+        return new CustomerLookupResult(
+            customer.Id,
+            customer.Code,
+            customer.FullName,
+            customer.Phone,
+            customer.Email,
+            customer.Address,
+            customer.CitizenId,
+            customer.Notes,
+            customer.TotalSpent,
+            customer.LastPurchaseAtUtc,
+            invoices);
     }
 
     [Authorize(Policy = Permissions.CustomersManage)]
@@ -231,9 +275,13 @@ public sealed record CustomerListItem(
     string FullName,
     string? Phone,
     string? Email,
+    string? Address,
     string? CitizenId,
     decimal TotalSpent,
-    DateTimeOffset? LastPurchaseAtUtc);
+    DateTimeOffset? LastPurchaseAtUtc,
+    int InvoiceCount,
+    DateTimeOffset UpdatedAtUtc,
+    string? UpdatedByName);
 
 public sealed record CustomerDetailsItem(
     Guid Id,
