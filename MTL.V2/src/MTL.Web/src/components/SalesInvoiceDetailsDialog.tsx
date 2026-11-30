@@ -86,6 +86,22 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
   const printedAt = formatPrintDateTime(new Date())
   const invoiceDate = formatPrintDate(new Date(invoice.invoiceDateUtc))
   const companyPhone = invoice.company.phone?.replace(/^hotline:\s*/i, '')
+  const repairs = invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []
+  const repairServiceLines = repairs.flatMap((repair, repairIndex) => (repair.services ?? []).map((service, serviceIndex) => ({
+    key: `repair-${repair.id || repairIndex}-${service.id}-${serviceIndex}`,
+    productName: `${service.name}${service.notes ? ` — ${service.notes}` : ''} cho ${repair.deviceModel}`,
+    unitName: 'Dịch vụ',
+    warrantyPeriod: service.warrantyPeriod,
+    quantity: 1,
+    unitPrice: service.amount,
+    lineTotal: service.amount,
+  })))
+  const nonRepairLines = invoice.lines
+    .filter((line) => line.sku !== 'DICH-VU-SUA-CHUA')
+    .map((line) => ({ ...line, key: line.id }))
+  const printLines = invoice.type === 'Repair' && repairServiceLines.length > 0
+    ? [...repairServiceLines, ...nonRepairLines]
+    : invoice.lines.map((line) => ({ ...line, key: line.id }))
 
   return <article className={`invoice-print-template print-${mode}`} aria-hidden="true">
     <header className="print-invoice-header">
@@ -101,15 +117,15 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
       <div className="print-order-line"><h3>THÔNG TIN ĐƠN HÀNG</h3><p><b>Người lập:</b> {invoice.issuer.name}</p>{invoice.type === 'Repair' && invoice.expectedReturnAtUtc && <p><b>Dự kiến trả:</b> {formatPrintDate(new Date(invoice.expectedReturnAtUtc))}</p>}</div>
     </section>
 
-    {(invoice.repairs?.length || invoice.repair) && <section className="print-repair-info">{(invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []).map((repair, index) => <div key={repair.id || `${repair.deviceModel}-${index}`}><p><b>Máy {index + 1}:</b> {repair.deviceModel}</p><p className="print-repair-meta"><span><b>Phụ kiện nhận kèm:</b> {repair.accessories || '—'}</span><span><b>Tình trạng:</b> {repair.deviceCondition || '—'}</span></p><p><b>Dịch vụ:</b> {repair.services?.length ? repair.services.map((service) => `${service.name}${service.notes ? ` — ${service.notes}` : ''} · Bảo hành ${service.warrantyPeriod || '—'} (${formatPrintMoney(service.amount)} đ)`).join(', ') : repair.serviceTypes?.map((item) => item.name).join(', ') || '—'}</p></div>)}</section>}
+    {repairs.length > 0 && <section className="print-repair-info">{repairs.map((repair, index) => <div key={repair.id || `${repair.deviceModel}-${index}`}><p><b>Máy {index + 1}:</b> {repair.deviceModel}</p><p className="print-repair-meta"><span><b>Phụ kiện nhận kèm:</b> {repair.accessories || '—'}</span><span><b>Tình trạng:</b> {repair.deviceCondition || '—'}</span></p><p><b>Dịch vụ:</b> {repair.services?.length ? repair.services.map((service) => `${service.name}${service.notes ? ` — ${service.notes}` : ''} · ${formatWarrantyLabel(service.warrantyPeriod)} (${formatPrintMoney(service.amount)} đ)`).join(', ') : repair.serviceTypes?.map((item) => item.name).join(', ') || '—'}</p></div>)}</section>}
 
     {invoice.printNotes && <section className="print-invoice-note"><b>Ghi chú:</b> <span>{invoice.printNotes}</span></section>}
 
     <table className="print-lines-table">
       <thead><tr><th>STT</th><th>HÀNG HÓA / DỊCH VỤ</th><th>SL</th><th>ĐƠN GIÁ</th><th>THÀNH TIỀN</th></tr></thead>
       <tbody>
-        {invoice.lines.map((line, index) => <tr key={line.id}><td>{index + 1}</td><td>{line.productName}<small>{line.unitName}{line.warrantyPeriod ? ` · Bảo hành ${line.warrantyPeriod}` : ''}</small></td><td>{line.quantity.toLocaleString('vi-VN')}</td><td>{formatPrintMoney(line.unitPrice)}</td><td>{formatPrintMoney(line.lineTotal)}</td></tr>)}
-        {invoice.discounts.map((discount, index) => <tr className="print-discount-row" key={discount.id || `${discount.source}-${index}`}><td>{invoice.lines.length + index + 1}</td><td>{discount.source === 'Voucher' ? `Voucher ${discount.code || ''} — ${discount.name}` : discount.name}</td><td>1</td><td>−{formatPrintMoney(discount.amount)}</td><td>−{formatPrintMoney(discount.amount)}</td></tr>)}
+        {printLines.map((line, index) => <tr key={line.key}><td>{index + 1}</td><td>{line.productName}<small>{line.unitName}{line.warrantyPeriod ? ` · ${formatWarrantyLabel(line.warrantyPeriod)}` : ''}</small></td><td>{line.quantity.toLocaleString('vi-VN')}</td><td>{formatPrintMoney(line.unitPrice)}</td><td>{formatPrintMoney(line.lineTotal)}</td></tr>)}
+        {invoice.discounts.map((discount, index) => <tr className="print-discount-row" key={discount.id || `${discount.source}-${index}`}><td>{printLines.length + index + 1}</td><td>{discount.source === 'Voucher' ? `Voucher ${discount.code || ''} — ${discount.name}` : discount.name}</td><td>1</td><td>−{formatPrintMoney(discount.amount)}</td><td>−{formatPrintMoney(discount.amount)}</td></tr>)}
       </tbody>
     </table>
 
@@ -126,6 +142,11 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
 
 function formatPrintMoney(value: number) {
   return Math.round(value).toLocaleString('vi-VN')
+}
+
+function formatWarrantyLabel(value?: string) {
+  if (!value) return 'Bảo hành —'
+  return value === 'Không BH' ? value : `Bảo hành ${value}`
 }
 
 function formatPrintDateTime(value: Date) {

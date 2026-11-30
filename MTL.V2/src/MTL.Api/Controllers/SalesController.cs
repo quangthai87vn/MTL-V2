@@ -1745,6 +1745,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
     private static string JoinDiscountNames(string? current, string next) => string.IsNullOrWhiteSpace(current) ? next : $"{current} + {next}";
     private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status switch
     {
+        null => RepairStatus.Returned,
         RepairStatus.Returned => RepairStatus.Returned,
         RepairStatus.Cancelled => RepairStatus.Cancelled,
         _ => RepairStatus.InProgress

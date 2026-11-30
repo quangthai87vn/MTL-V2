@@ -789,6 +789,17 @@ a { color: inherit; text-decoration: none; }
 .sales-editor-head h2 { margin: 4px 0 2px; font-size: 28px; letter-spacing: -.04em; }
 .sales-editor-head p { margin: 0; color: #777d87; font-size: 13px; }
 .sales-editor-head > div:last-child { display: flex; gap: 9px; }
+.save-print-backdrop { z-index: 130; }
+.save-print-dialog { width: min(560px, 100%); }
+.save-print-dialog h3 { margin: 6px 0 8px; color: #252a32; font-size: 24px; letter-spacing: -.03em; }
+.save-print-dialog > p { margin: 0; color: #717783; font-size: 14px; line-height: 1.55; }
+.save-print-options { margin: 20px 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.save-print-options button { min-height: 108px; padding: 18px; display: flex; align-items: center; gap: 14px; color: #343a44; background: #f8f9fa; border: 1px solid #dce0e5; border-radius: 12px; text-align: left; cursor: pointer; }
+.save-print-options button:hover { color: #b61920; background: #fff5f5; border-color: #ee9da1; }
+.save-print-options button > svg { flex: 0 0 auto; color: var(--red); }
+.save-print-options button span, .save-print-options button strong, .save-print-options button small { display: block; }
+.save-print-options button strong { font-size: 17px; }
+.save-print-options button small { margin-top: 5px; color: #7d838d; font-size: 12px; line-height: 1.4; }
 .sales-editor-alert { margin: 14px 24px 0; }
 .sales-editor-layout { width: 100%; margin: 0 auto; padding: 18px 24px 48px; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
 .sales-editor-main { display: grid; gap: 15px; }
@@ -1749,6 +1760,8 @@ a { color: inherit; text-decoration: none; }
   .sales-editor { width: 100vw; height: 100vh; border-radius: 0; }
   .sales-editor-head > div:last-child { width: 100%; }
   .sales-editor-head > div:last-child button { flex: 1; }
+  .sales-editor-head > div:last-child { flex-wrap: wrap; }
+  .save-print-options { grid-template-columns: 1fr; }
   .sales-editor-layout { padding: 12px 10px 35px; }
   .sales-editor-summary { grid-template-columns: 1fr; }
   .transaction-kind-card, .sales-form-grid, .sales-discount-grid, .invoice-meta-grid, .invoice-notes-grid, .customer-lookup-row { grid-template-columns: 1fr; }

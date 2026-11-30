@@ -11,6 +11,8 @@ import {
   Percent,
   Phone,
   Plus,
+  Printer,
+  ReceiptText,
   Save,
   Search,
   Trash2,
@@ -27,7 +29,7 @@ import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, In
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
-const warrantyOptions = ['1 tuần', '1 tháng', '3 tháng', '6 tháng', '12 tháng', '18 tháng', '24 tháng', '36 tháng']
+const warrantyOptions = ['Không BH', '1 tuần', '1 tháng', '3 tháng', '6 tháng', '12 tháng', '18 tháng', '24 tháng', '36 tháng']
 const unitOptions = ['Cái', 'Chiếc', 'Bộ', 'Máy', 'Dịch vụ']
 
 type CartLine = {
@@ -75,10 +77,12 @@ type DiscountDraft = {
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '' })
 const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', services: [] })
 
-export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string) => void }) {
+export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill') => void }) {
   const { user } = useAuth()
   const hydratedInvoiceId = useRef<string | null>(null)
   const paymentDueCustomized = useRef(false)
+  const editorForm = useRef<HTMLFormElement | null>(null)
+  const pendingPrintMode = useRef<'a4' | 'bill' | undefined>(undefined)
   const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>('Sale')
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -114,9 +118,10 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const [notes, setNotes] = useState('')
   const [printNotes, setPrintNotes] = useState('')
   const [validationError, setValidationError] = useState('')
+  const [showPrintChooser, setShowPrintChooser] = useState(false)
 
   const [repairDevices, setRepairDevices] = useState<RepairDeviceDraft[]>([newRepairDevice()])
-  const [repairStatus, setRepairStatus] = useState<RepairStatus>('InProgress')
+  const [repairStatus, setRepairStatus] = useState<RepairStatus>('Returned')
   const deferredCustomerPhone = useDeferredValue(customerPhone.replace(/\D/g, ''))
 
   const invoiceQuery = useQuery({ queryKey: ['sales-invoice-edit', invoiceId], queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${invoiceId}`), enabled: Boolean(invoiceId) })
@@ -298,7 +303,12 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
 
   const createMutation = useMutation({
     mutationFn: (body: object) => invoiceId ? api.put<{ id: string }>(`/api/sales/${invoiceId}`, body) : api.post<{ id: string }>('/api/sales', body),
-    onSuccess: (invoice) => onCreated(invoice.id),
+    onSuccess: (invoice) => {
+      const printMode = pendingPrintMode.current
+      pendingPrintMode.current = undefined
+      onCreated(invoice.id, printMode)
+    },
+    onError: () => { pendingPrintMode.current = undefined },
   })
 
   function addProduct(product: Product) {
@@ -451,6 +461,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     event.preventDefault()
     const submitError = getSubmitError()
     if (submitError) {
+      pendingPrintMode.current = undefined
       setValidationError(submitError)
       event.currentTarget.scrollTo({ top: 0, behavior: 'smooth' })
       return
@@ -522,6 +533,12 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       notes: invoicePurpose || null,
       printNotes: printNotes.trim() || null,
     })
+  }
+
+  function saveAndPrint(mode: 'a4' | 'bill') {
+    pendingPrintMode.current = mode
+    setShowPrintChooser(false)
+    editorForm.current?.requestSubmit()
   }
 
   function getSubmitError() {
@@ -623,10 +640,10 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   if (invoiceId && invoiceQuery.isError) return <div className="sales-editor-backdrop"><div className="sales-editor-loading"><div className="form-alert">{invoiceQuery.error.message}</div><button className="secondary-button" onClick={onClose}>Đóng</button></div></div>
 
   return <><div className="sales-editor-backdrop">
-    <form className="sales-editor" onSubmit={submit} noValidate>
+    <form ref={editorForm} className="sales-editor" onSubmit={submit} noValidate>
       <header className="sales-editor-head">
         <div><span className="eyebrow accent">{invoiceId ? 'CHỈNH SỬA GIAO DỊCH' : 'GIAO DỊCH MỚI'}</span><h2>{invoiceId ? `Sửa ${invoiceQuery.data?.number ?? 'hóa đơn'}` : invoiceType === 'Sale' ? 'Tạo hóa đơn bán hàng' : 'Tiếp nhận máy sửa chữa'}</h2></div>
-        <div><button type="button" className="secondary-button" onClick={onClose}>Đóng</button><button className="primary-button" disabled={createMutation.isPending}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật hóa đơn' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button></div>
+        <div><button type="button" className="secondary-button" onClick={onClose}>Đóng</button>{!invoiceId && <button type="button" className="secondary-button save-print-button" disabled={createMutation.isPending} onClick={() => setShowPrintChooser(true)}><Printer size={18} /> Lưu và In phiếu</button>}<button className="primary-button" disabled={createMutation.isPending} onClick={() => { pendingPrintMode.current = undefined }}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật hóa đơn' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button></div>
       </header>
 
       {validationError && <div className="form-alert sales-editor-alert">{validationError}</div>}
@@ -635,8 +652,8 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       <div className="sales-editor-layout">
         <main className="sales-editor-main">
           <section className="sales-section transaction-kind-card">
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Sale' ? 'is-active' : ''} onClick={() => { setInvoiceType('Sale'); setRepairStatus('InProgress') }}><PackagePlus size={20} /><span><strong>Bán sản phẩm</strong></span></button>
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Repair' ? 'is-active' : ''} onClick={() => { setInvoiceType('Repair'); setRepairStatus('InProgress') }}><Wrench size={20} /><span><strong>Nhận sửa chữa</strong></span></button>
+            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Sale' ? 'is-active' : ''} onClick={() => { setInvoiceType('Sale'); setRepairStatus('Returned') }}><PackagePlus size={20} /><span><strong>Bán sản phẩm</strong></span></button>
+            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Repair' ? 'is-active' : ''} onClick={() => { setInvoiceType('Repair'); setRepairStatus('Returned') }}><Wrench size={20} /><span><strong>Nhận sửa chữa</strong></span></button>
           </section>
 
           <section className="sales-section invoice-note-card">
@@ -753,6 +770,18 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       </div>
     </form>
   </div>
+  {showPrintChooser && <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true" aria-label="Chọn loại phiếu in" onMouseDown={() => setShowPrintChooser(false)}>
+    <section className="modal-card save-print-dialog" onMouseDown={(event) => event.stopPropagation()}>
+      <span className="eyebrow accent">LƯU VÀ IN PHIẾU</span>
+      <h3>Chọn loại máy in</h3>
+      <p>Hệ thống sẽ lưu phiếu trước, sau đó mở hộp thoại in để chọn đúng máy in.</p>
+      <div className="save-print-options">
+        <button type="button" onClick={() => saveAndPrint('a4')}><Printer size={24} /><span><strong>In A4</strong><small>Máy in văn phòng · Khổ A4</small></span></button>
+        <button type="button" onClick={() => saveAndPrint('bill')}><ReceiptText size={24} /><span><strong>In bill</strong><small>Máy in nhiệt · Khổ 80mm</small></span></button>
+      </div>
+      <button type="button" className="secondary-button" onClick={() => setShowPrintChooser(false)}>Hủy</button>
+    </section>
+  </div>}
   {showCustomerEditor && <CustomerEditorDialog customerId={customerId} initialValues={{ fullName: customerName, phone: customerPhone, email: customerEmail, address: customerAddress, notes: customerNotes }} onClose={() => setShowCustomerEditor(false)} onSaved={customerSaved} />}
   </>
 }

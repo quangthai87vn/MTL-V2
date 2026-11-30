@@ -48,7 +48,7 @@ export function SalesPage() {
   const [showManagement, setShowManagement] = useState(false)
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
   const [editInvoiceId, setEditInvoiceId] = useState<string | null>(null)
-  const [printInvoiceId, setPrintInvoiceId] = useState<string | null>(null)
+  const [printRequest, setPrintRequest] = useState<{ id: string; mode: 'a4' | 'bill' } | null>(null)
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
 
@@ -104,11 +104,16 @@ export function SalesPage() {
     clearAdvancedFilters()
   }
 
-  function invoiceCreated(id: string) {
+  function invoiceCreated(id: string, printMode?: 'a4' | 'bill') {
     setShowCreate(false)
     setEditInvoiceId(null)
     setPage(1)
-    setSelectedInvoiceId(id)
+    if (printMode) {
+      setSelectedInvoiceId(null)
+      setPrintRequest({ id, mode: printMode })
+    } else {
+      setSelectedInvoiceId(id)
+    }
     void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
     void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
@@ -169,10 +174,10 @@ export function SalesPage() {
             {invoicesQuery.isLoading && <tr><td colSpan={14} className="empty-cell">Đang tải hóa đơn…</td></tr>}
             {invoicesQuery.data?.items.map((invoice) => {
               const banking = bankingSummaries(invoice.paymentSources)
-              return <tr key={invoice.id} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)}`} onClick={() => setSelectedInvoiceId(invoice.id)}>
-              <td className="sales-actions-column"><div className="invoice-row-actions">{hasPermission('sales.manage') && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditInvoiceId(invoice.id) }} aria-label={`Sửa ${invoice.number}`} title="Sửa hóa đơn"><Pencil size={16} /></button>}<button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setPrintInvoiceId(invoice.id) }} aria-label={`In ${invoice.number}`} title="In hóa đơn"><Printer size={16} /></button>{hasPermission('sales.manage') && <button type="button" className="icon-button danger" onClick={(event) => { event.stopPropagation(); deleteInvoice(invoice) }} aria-label={`Xóa ${invoice.number}`} title="Xóa hóa đơn" disabled={deleteMutation.isPending}><Trash2 size={16} /></button>}</div></td>
+              return <tr key={invoice.id} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)}`} onClick={() => setEditInvoiceId(invoice.id)}>
+              <td className="sales-actions-column"><div className="invoice-row-actions">{hasPermission('sales.manage') && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditInvoiceId(invoice.id) }} aria-label={`Sửa ${invoice.number}`} title="Sửa hóa đơn"><Pencil size={16} /></button>}<button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setPrintRequest({ id: invoice.id, mode: 'a4' }) }} aria-label={`In ${invoice.number}`} title="In hóa đơn"><Printer size={16} /></button>{hasPermission('sales.manage') && <button type="button" className="icon-button danger" onClick={(event) => { event.stopPropagation(); deleteInvoice(invoice) }} aria-label={`Xóa ${invoice.number}`} title="Xóa hóa đơn" disabled={deleteMutation.isPending}><Trash2 size={16} /></button>}</div></td>
               <td><span className="date-cell created-date">{formatDateTime(invoice.invoiceDateUtc)}</span></td>
-              <td><button type="button" className="invoice-number" onClick={() => setSelectedInvoiceId(invoice.id)}><FileText size={16} /><span><strong>{invoice.number}</strong><small>{invoice.type === 'Repair' && invoice.repairDeviceModel ? `${invoice.repairDeviceModel}${invoice.repairDeviceCount > 1 ? ` + ${invoice.repairDeviceCount - 1} máy` : ''}` : invoice.isInstallment && invoice.installmentProvider ? invoice.installmentProvider : 'Bán sản phẩm'}</small>{invoice.isInstallment && <span className="invoice-sale-mode installment">Trả góp</span>}</span></button></td>
+              <td><button type="button" className="invoice-number" onClick={(event) => { event.stopPropagation(); setEditInvoiceId(invoice.id) }}><FileText size={16} /><span><strong>{invoice.number}</strong><small>{invoice.type === 'Repair' && invoice.repairDeviceModel ? `${invoice.repairDeviceModel}${invoice.repairDeviceCount > 1 ? ` + ${invoice.repairDeviceCount - 1} máy` : ''}` : invoice.isInstallment && invoice.installmentProvider ? invoice.installmentProvider : 'Bán sản phẩm'}</small>{invoice.isInstallment && <span className="invoice-sale-mode installment">Trả góp</span>}</span></button></td>
               <td className="sales-customer-column"><div className="sales-customer-cell"><strong>{invoice.customerName}</strong><span>{invoice.customerPhone || 'Chưa có số điện thoại'}</span><small>{invoice.customerInvoiceCount || 0} đơn · Tổng mua {currency.format(invoice.customerTotalSpent || 0)}</small></div></td>
               <td className="invoice-purpose-cell sales-purpose-column"><strong>{invoice.notes || (invoice.type === 'Repair' ? `Sửa chữa ${invoice.repairDeviceModel || 'máy khách'}` : 'Bán sản phẩm')}</strong><div className="invoice-service-tags">{invoice.serviceTypes?.map((item, index) => <span className={serviceTagTone(item.code, index)} key={item.id}>{item.name}</span>)}{invoice.serviceTypes?.length === 0 && <span className="tag-neutral">Chưa gắn thẻ</span>}</div></td>
               <td><div className="invoice-service-cell">{invoice.type === 'Sale' ? <span className="invoice-type sale"><PackageCheck size={14} /> Bán sản phẩm</span> : <span className="invoice-type repair"><Wrench size={14} /> Sửa chữa</span>}</div></td>
@@ -209,7 +214,7 @@ export function SalesPage() {
       void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
       void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
     }} />}
-    {printInvoiceId && <SalesInvoiceDetailsDialog invoiceId={printInvoiceId} autoPrintMode="a4" onClose={() => setPrintInvoiceId(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] }) }} />}
+    {printRequest && <SalesInvoiceDetailsDialog invoiceId={printRequest.id} autoPrintMode={printRequest.mode} onClose={() => setPrintRequest(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] }) }} />}
   </>
 }
 
