@@ -1,4 +1,4 @@
-import { CheckCircle2, ChevronLeft, ChevronRight, Clock3, Eye, FileText, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, Eye, FileText, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -6,7 +6,7 @@ import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
 import { PageHeader } from '../components/PageHeader'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
 import { api } from '../lib/api'
-import type { Customer, CustomerLookup, PagedResult } from '../types'
+import type { Customer, CustomerFilterOptions, CustomerLookup, PagedResult } from '../types'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
@@ -16,6 +16,15 @@ export function CustomersPage() {
   const deferredSearch = useDeferredValue(search.trim())
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
+  const [sort, setSort] = useState('newest')
+  const [purchaseStatus, setPurchaseStatus] = useState('')
+  const [contactStatus, setContactStatus] = useState('')
+  const [minRevenue, setMinRevenue] = useState('')
+  const [maxRevenue, setMaxRevenue] = useState('')
+  const [lastPurchaseFrom, setLastPurchaseFrom] = useState('')
+  const [lastPurchaseTo, setLastPurchaseTo] = useState('')
+  const [updatedByUserId, setUpdatedByUserId] = useState('')
+  const [showFilters, setShowFilters] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
   const [editCustomerId, setEditCustomerId] = useState<string | null>(null)
   const [historyCustomerId, setHistoryCustomerId] = useState<string | null>(null)
@@ -24,11 +33,19 @@ export function CustomersPage() {
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
   const canManage = hasPermission('customers.manage')
+  const filterOptionsQuery = useQuery({ queryKey: ['customer-filter-options'], queryFn: () => api.get<CustomerFilterOptions>('/api/customers/filter-options') })
   const query = useQuery({
-    queryKey: ['customers', deferredSearch, page, pageSize],
+    queryKey: ['customers', deferredSearch, page, pageSize, sort, purchaseStatus, contactStatus, minRevenue, maxRevenue, lastPurchaseFrom, lastPurchaseTo, updatedByUserId],
     queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), sort })
       if (deferredSearch) params.set('search', deferredSearch)
+      if (purchaseStatus) params.set('purchaseStatus', purchaseStatus)
+      if (contactStatus) params.set('contactStatus', contactStatus)
+      if (minRevenue) params.set('minRevenue', minRevenue)
+      if (maxRevenue) params.set('maxRevenue', maxRevenue)
+      if (lastPurchaseFrom) params.set('lastPurchaseFrom', lastPurchaseFrom)
+      if (lastPurchaseTo) params.set('lastPurchaseTo', lastPurchaseTo)
+      if (updatedByUserId) params.set('updatedByUserId', updatedByUserId)
       return api.get<PagedResult<Customer>>(`/api/customers?${params}`)
     },
   })
@@ -45,6 +62,21 @@ export function CustomersPage() {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
+  const activeFilterCount = [sort !== 'newest' ? sort : '', purchaseStatus, contactStatus, minRevenue, maxRevenue, lastPurchaseFrom, lastPurchaseTo, updatedByUserId].filter(Boolean).length
+  const hasFilters = Boolean(search || activeFilterCount)
+
+  function clearFilters() {
+    setSearch('')
+    setSort('newest')
+    setPurchaseStatus('')
+    setContactStatus('')
+    setMinRevenue('')
+    setMaxRevenue('')
+    setLastPurchaseFrom('')
+    setLastPurchaseTo('')
+    setUpdatedByUserId('')
+    setPage(1)
+  }
 
   function openEditor(customerId: string) {
     if (canManage) setEditCustomerId(customerId)
@@ -68,7 +100,25 @@ export function CustomersPage() {
     {notice && <div className="form-success customer-save-notice"><CheckCircle2 size={18} /> {notice}</div>}
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
-      <div className="table-toolbar"><label className="search-box"><Search size={18} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label><span><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</span></div>
+      <div className="sales-toolbar customer-filter-toolbar">
+        <label className="search-box sales-search"><Search size={18} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
+        <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="customer-filter-panel"><Settings2 size={16} /><span>Bộ lọc CRM</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
+        {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
+        <span className="sales-total"><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</span>
+      </div>
+      {showFilters && <div className="sales-filter-panel" id="customer-filter-panel">
+        <div className="sales-filter-panel-head"><div><strong>Phân nhóm và tìm khách hàng</strong><span>Mặc định hiển thị hồ sơ mới tạo gần nhất. Có thể kết hợp nhiều điều kiện.</span></div>{activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}</div>
+        <div className="sales-filter-grid customer-filter-grid">
+          <label className="sales-filter-field"><span>Sắp xếp</span><div className="sales-filter"><select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}><option value="newest">Khách hàng mới nhất</option><option value="revenue-desc">Doanh thu cao nhất</option><option value="last-purchase-desc">Mua hàng gần nhất</option><option value="updated-desc">Cập nhật gần nhất</option><option value="name-asc">Tên A → Z</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Phát sinh giao dịch</span><div className="sales-filter"><select value={purchaseStatus} onChange={(event) => { setPurchaseStatus(event.target.value); setPage(1) }}><option value="">Tất cả khách hàng</option><option value="purchased">Đã mua hàng</option><option value="not-purchased">Chưa mua hàng</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Thông tin liên hệ</span><div className="sales-filter"><select value={contactStatus} onChange={(event) => { setContactStatus(event.target.value); setPage(1) }}><option value="">Tất cả hồ sơ</option><option value="with-phone">Có số điện thoại</option><option value="without-phone">Thiếu số điện thoại</option><option value="with-address">Có địa chỉ</option><option value="without-address">Thiếu địa chỉ</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Nhân viên cập nhật</span><div className="sales-filter"><select value={updatedByUserId} onChange={(event) => { setUpdatedByUserId(event.target.value); setPage(1) }}><option value="">Tất cả nhân viên</option>{filterOptionsQuery.data?.updaters.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Doanh thu từ</span><input className="customer-filter-input" type="number" min="0" step="100000" value={minRevenue} onChange={(event) => { setMinRevenue(event.target.value); setPage(1) }} placeholder="0 đ" /></label>
+          <label className="sales-filter-field"><span>Doanh thu đến</span><input className="customer-filter-input" type="number" min="0" step="100000" value={maxRevenue} onChange={(event) => { setMaxRevenue(event.target.value); setPage(1) }} placeholder="Không giới hạn" /></label>
+          <label className="sales-filter-field"><span>Lần mua từ ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseFrom} onChange={(event) => { setLastPurchaseFrom(event.target.value); setPage(1) }} /></label>
+          <label className="sales-filter-field"><span>Lần mua đến ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseTo} onChange={(event) => { setLastPurchaseTo(event.target.value); setPage(1) }} /></label>
+        </div>
+      </div>}
       <div className="data-table-wrap customer-table-wrap"><table className="data-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Địa chỉ</th><th>CCCD</th><th>Hóa đơn mua</th><th>Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
         {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
         {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}

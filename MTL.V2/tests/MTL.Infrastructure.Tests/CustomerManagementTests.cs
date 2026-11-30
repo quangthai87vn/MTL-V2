@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MTL.Api.Controllers;
+using MTL.Domain.Crm;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
 using Xunit;
@@ -20,6 +21,16 @@ public sealed class CustomerManagementTests
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var phone = $"08{Random.Shared.Next(10_000_000, 99_999_999)}";
 
+        scope.Db.Customers.Add(new Customer
+        {
+            CompanyId = scope.CurrentUser.CompanyId!.Value,
+            Code = $"FILTER-{suffix}",
+            FullName = $"Khách doanh thu {suffix}",
+            TotalSpent = 8_000_000,
+            LastPurchaseAtUtc = DateTimeOffset.UtcNow.AddDays(-1)
+        });
+        await scope.Db.SaveChangesAsync();
+
         var createAction = await controller.Create(new SaveCustomerRequest(
             $"Khách kiểm thử {suffix}",
             phone,
@@ -35,14 +46,27 @@ public sealed class CustomerManagementTests
         Assert.Equal(phone, created.Phone);
         Assert.Equal("Mỹ Tho, Tiền Giang", created.Address);
 
-        var listAction = await controller.GetAll(suffix, 1, 25, CancellationToken.None);
+        var listAction = await controller.GetAll(search: suffix, page: 1, pageSize: 25, cancellationToken: CancellationToken.None);
         var listResult = Assert.IsType<OkObjectResult>(listAction.Result);
         var list = Assert.IsType<PagedResult<CustomerListItem>>(listResult.Value);
-        var listedCustomer = Assert.Single(list.Items);
+        Assert.Equal(created.Id, list.Items.First().Id);
+        var listedCustomer = Assert.Single(list.Items, customer => customer.Id == created.Id);
         Assert.Equal(created.Id, listedCustomer.Id);
         Assert.Equal("Mỹ Tho, Tiền Giang", listedCustomer.Address);
         Assert.Equal("Nhân viên kiểm thử", listedCustomer.UpdatedByName);
         Assert.Equal(0, listedCustomer.InvoiceCount);
+
+        var revenueAction = await controller.GetAll(
+            search: suffix,
+            page: 1,
+            pageSize: 25,
+            sort: "revenue-desc",
+            minRevenue: 5_000_000,
+            cancellationToken: CancellationToken.None);
+        var revenueResult = Assert.IsType<OkObjectResult>(revenueAction.Result);
+        var revenueCustomers = Assert.IsType<PagedResult<CustomerListItem>>(revenueResult.Value);
+        var highValueCustomer = Assert.Single(revenueCustomers.Items);
+        Assert.Equal(8_000_000, highValueCustomer.TotalSpent);
 
         var updateAction = await controller.Update(created.Id, new SaveCustomerRequest(
             $"Khách đã sửa {suffix}",

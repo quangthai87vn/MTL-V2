@@ -577,6 +577,10 @@ export type CustomerLookup = {
   }>
 }
 
+export type CustomerFilterOptions = {
+  updaters: Array<{ id: string; name: string }>
+}
+
 export type Employee = {
   id: string
   fullName: string

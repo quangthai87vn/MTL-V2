@@ -64,11 +64,32 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
+    [HttpGet("filter-options")]
+    public async Task<ActionResult<CustomerFilterOptions>> GetFilterOptions(CancellationToken cancellationToken)
+    {
+        var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        var updaters = await db.Users.AsNoTracking()
+            .Where(user => user.CompanyId == companyId && db.Customers.Any(customer => customer.UpdatedByUserId == user.Id))
+            .OrderBy(user => user.FullName)
+            .Select(user => new CustomerFilterEmployee(user.Id, user.FullName))
+            .ToListAsync(cancellationToken);
+        return Ok(new CustomerFilterOptions(updaters));
+    }
+
+    [Authorize(Policy = Permissions.CustomersRead)]
     [HttpGet]
     public async Task<ActionResult<PagedResult<CustomerListItem>>> GetAll(
         [FromQuery] string? search,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 25,
+        [FromQuery] string? sort = null,
+        [FromQuery] string? purchaseStatus = null,
+        [FromQuery] string? contactStatus = null,
+        [FromQuery] decimal? minRevenue = null,
+        [FromQuery] decimal? maxRevenue = null,
+        [FromQuery] DateOnly? lastPurchaseFrom = null,
+        [FromQuery] DateOnly? lastPurchaseTo = null,
+        [FromQuery] Guid? updatedByUserId = null,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(page, 1);
@@ -85,8 +106,44 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 (x.Address != null && EF.Functions.ILike(x.Address, $"%{term}%")));
         }
 
+        query = purchaseStatus?.Trim().ToLowerInvariant() switch
+        {
+            "purchased" => query.Where(customer => db.SalesInvoices.Any(invoice => invoice.CustomerId == customer.Id)),
+            "not-purchased" => query.Where(customer => !db.SalesInvoices.Any(invoice => invoice.CustomerId == customer.Id)),
+            _ => query
+        };
+        query = contactStatus?.Trim().ToLowerInvariant() switch
+        {
+            "with-phone" => query.Where(customer => customer.Phone != null && customer.Phone != ""),
+            "without-phone" => query.Where(customer => customer.Phone == null || customer.Phone == ""),
+            "with-address" => query.Where(customer => customer.Address != null && customer.Address != ""),
+            "without-address" => query.Where(customer => customer.Address == null || customer.Address == ""),
+            _ => query
+        };
+        if (minRevenue is >= 0) query = query.Where(customer => customer.TotalSpent >= minRevenue.Value);
+        if (maxRevenue is >= 0) query = query.Where(customer => customer.TotalSpent <= maxRevenue.Value);
+        if (lastPurchaseFrom.HasValue)
+        {
+            var fromUtc = StartOfLocalDayUtc(lastPurchaseFrom.Value);
+            query = query.Where(customer => customer.LastPurchaseAtUtc >= fromUtc);
+        }
+        if (lastPurchaseTo.HasValue)
+        {
+            var toExclusiveUtc = StartOfLocalDayUtc(lastPurchaseTo.Value.AddDays(1));
+            query = query.Where(customer => customer.LastPurchaseAtUtc < toExclusiveUtc);
+        }
+        if (updatedByUserId.HasValue) query = query.Where(customer => customer.UpdatedByUserId == updatedByUserId.Value);
+
         var total = await query.CountAsync(cancellationToken);
-        var items = await query.OrderBy(x => x.FullName)
+        var orderedQuery = sort?.Trim().ToLowerInvariant() switch
+        {
+            "revenue-desc" => query.OrderByDescending(customer => customer.TotalSpent).ThenByDescending(customer => customer.CreatedAtUtc),
+            "last-purchase-desc" => query.OrderByDescending(customer => customer.LastPurchaseAtUtc).ThenByDescending(customer => customer.CreatedAtUtc),
+            "updated-desc" => query.OrderByDescending(customer => customer.UpdatedAtUtc).ThenByDescending(customer => customer.CreatedAtUtc),
+            "name-asc" => query.OrderBy(customer => customer.FullName).ThenByDescending(customer => customer.CreatedAtUtc),
+            _ => query.OrderByDescending(customer => customer.CreatedAtUtc).ThenByDescending(customer => customer.Id)
+        };
+        var items = await orderedQuery
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new CustomerListItem(
@@ -242,6 +299,9 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         return normalized.Length == 0 ? null : normalized;
     }
 
+    private static DateTimeOffset StartOfLocalDayUtc(DateOnly date) =>
+        new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
+
     private async Task<string> NextCustomerCode(Guid companyId, CancellationToken cancellationToken)
     {
         var codes = await db.Customers.IgnoreQueryFilters()
@@ -319,4 +379,8 @@ public sealed record CustomerInvoiceHistoryItem(
     decimal TotalAmount,
     decimal PaidAmount,
     decimal OutstandingAmount);
+
+public sealed record CustomerFilterOptions(IReadOnlyList<CustomerFilterEmployee> Updaters);
+
+public sealed record CustomerFilterEmployee(Guid Id, string Name);
 
