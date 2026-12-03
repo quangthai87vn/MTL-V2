@@ -29,3 +29,25 @@ dotnet run --project tools/MTL.FinancialRehearsal -- `
 ```
 
 The generated report contains the planned classifications, inserted row counts and the canonical reconciliation report. It does not authorize production migration or writer cutover.
+
+## Production backfill gate
+
+Production remains blocked unless all of these controls pass:
+
+- the database name exactly matches `--expected-database` and is not a rehearsal/test name;
+- the latest migration is exactly `20261202051944_AddFinancialCoreFoundation`;
+- no Financial Core writer record exists outside correlations beginning with `P03:`;
+- the production approval reference exactly matches the approved manifest;
+- a read-only dry-run completes with zero blockers;
+- apply receives the exact `SourceFingerprint` produced by that dry-run;
+- the source is re-read inside a Serializable transaction protected by a PostgreSQL advisory lock;
+- a new non-empty PostgreSQL dump is created immediately before apply.
+
+Run only from the production checkout after stopping financial data entry and choosing one immutable `AS_OF_UTC` value. Reuse that value unchanged for both commands:
+
+```sh
+./scripts/run-production-financial-backfill.sh dry-run 2026-12-03T07:00:00Z
+./scripts/run-production-financial-backfill.sh apply 2026-12-03T07:00:00Z <SOURCE_FINGERPRINT>
+```
+
+The second command is intentionally rejected if any source row, approved decision, account resolution or relevant timestamp differs from the dry-run. Production writer cutover remains a separate approval after the generated reconciliation report reaches zero blockers.

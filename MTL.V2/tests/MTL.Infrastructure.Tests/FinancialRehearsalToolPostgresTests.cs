@@ -6,6 +6,7 @@ using MTL.Domain.Sales;
 using MTL.FinancialRehearsal;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
+using Npgsql;
 using Xunit;
 
 namespace MTL.Infrastructure.Tests;
@@ -139,6 +140,139 @@ public sealed class FinancialRehearsalToolPostgresTests
         Assert.Equal(0, second.LedgerEntriesInserted);
         Assert.Equal(0, second.DecisionsInserted);
         Assert.True(second.Reconciliation!.IsCutoverReady);
+    }
+
+    [PostgresFact]
+    public async Task ProductionApply_RequiresApprovedDryRunFingerprint()
+    {
+        var baseConnectionString = PostgresTestEnvironment.GetRequiredConnectionString();
+        var databaseName = $"mtl_financial_prod_sim_{Guid.NewGuid():N}";
+        var adminBuilder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = "postgres" };
+        var productionBuilder = new NpgsqlConnectionStringBuilder(baseConnectionString) { Database = databaseName };
+
+        await using (var admin = new NpgsqlConnection(adminBuilder.ConnectionString))
+        {
+            await admin.OpenAsync();
+            await using var create = new NpgsqlCommand($"CREATE DATABASE \"{databaseName}\";", admin);
+            await create.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var companyId = Guid.NewGuid();
+            var customerId = Guid.NewGuid();
+            var invoiceId = Guid.NewGuid();
+            var legacyPaymentId = Guid.NewGuid();
+            var cashAccountId = Guid.NewGuid();
+            var cutover = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+
+            await using (var db = CreateContext(productionBuilder.ConnectionString, companyId))
+            {
+                await db.Database.MigrateAsync();
+                db.Companies.Add(new Company
+                {
+                    Id = companyId,
+                    Name = "Production Backfill Guard Test",
+                    Code = $"P03-PROD-{companyId:N}"
+                });
+                db.Customers.Add(new Customer
+                {
+                    Id = customerId,
+                    CompanyId = companyId,
+                    Code = "KH-P03-PROD",
+                    FullName = "Production Guard Customer"
+                });
+                db.SalesInvoices.Add(new SalesInvoice
+                {
+                    Id = invoiceId,
+                    CompanyId = companyId,
+                    Number = "HD-P03-PROD",
+                    CustomerId = customerId,
+                    CustomerName = "Production Guard Customer",
+                    TotalAmount = 100_000m,
+                    PaidAmount = 100_000m
+                });
+                db.SalesPayments.Add(new SalesPayment
+                {
+                    Id = legacyPaymentId,
+                    CompanyId = companyId,
+                    SalesInvoiceId = invoiceId,
+                    Method = PaymentMethod.Cash,
+                    Amount = 100_000m,
+                    PaidAtUtc = cutover.AddDays(-1)
+                });
+                await db.SaveChangesAsync();
+            }
+
+            var manifest = new FinancialRehearsalManifest(
+                "P03-PRODUCTION-GUARD-TEST",
+                companyId,
+                cutover.AddDays(1),
+                cutover,
+                "P03-PRODUCTION-APPROVAL-TEST",
+                [
+                    new FinancialAccountResolution(
+                        cashAccountId,
+                        true,
+                        "CASH-PROD-GUARD",
+                        "Production Guard Cash",
+                        FinancialAccountType.Cash,
+                        "VND",
+                        0m,
+                        cutover,
+                        cutover,
+                        "P03-PRODUCTION-ACCOUNT",
+                        "P03-PRODUCTION-EVIDENCE")
+                ],
+                [
+                    new LegacyPaymentMappingRule(
+                        LegacyFinancialSource.SalesPayment,
+                        PaymentMethod.Cash,
+                        cashAccountId,
+                        "Approved production cash mapping.",
+                        "P03-PRODUCTION-MAPPING")
+                ],
+                []);
+            var runner = new FinancialRehearsalRunner(
+                productionBuilder.ConnectionString,
+                manifest,
+                FinancialBackfillTarget.Production,
+                databaseName);
+
+            var dryRun = await runner.RunAsync(false, true, CancellationToken.None);
+            Assert.False(dryRun.Applied);
+            Assert.Empty(dryRun.PlanBlockers);
+            Assert.NotEmpty(dryRun.SourceFingerprint);
+
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.RunAsync(true, true, CancellationToken.None, "WRONG-FINGERPRINT"));
+
+            await using (var db = CreateContext(productionBuilder.ConnectionString, companyId))
+            {
+                Assert.Empty(await db.FinancialPayments.IgnoreQueryFilters().ToListAsync());
+            }
+
+            var applied = await runner.RunAsync(
+                true,
+                true,
+                CancellationToken.None,
+                dryRun.SourceFingerprint);
+            Assert.True(applied.Applied);
+            Assert.Equal(1, applied.PaymentsInserted);
+            Assert.True(applied.Reconciliation!.IsCutoverReady);
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await using var admin = new NpgsqlConnection(adminBuilder.ConnectionString);
+            await admin.OpenAsync();
+            await using var terminate = new NpgsqlCommand(
+                $"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{databaseName}';",
+                admin);
+            await terminate.ExecuteNonQueryAsync();
+            await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{databaseName}\";", admin);
+            await drop.ExecuteNonQueryAsync();
+        }
     }
 
     private static AppDbContext CreateContext(string connectionString, Guid companyId)

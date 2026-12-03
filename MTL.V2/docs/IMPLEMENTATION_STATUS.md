@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-B – Additive migration and backfill rehearsal completed with a zero-blocker result on isolated copy. Application/Recovery Center release was authorized on 03/12/2026; production migration/backfill and writer cutover remain separately prohibited.
+P0.3-C – Application/Recovery Center and additive migration are present on production. Production backfill was separately approved on 03/12/2026 and is gated by a fresh backup, production dry-run fingerprint and zero-blocker reconciliation. Writer cutover remains prohibited.
 
 ## Authorization
 
@@ -17,10 +17,10 @@ P0.3-B – Additive migration and backfill rehearsal completed with a zero-block
 | P0.2-A Application foundation and invariant tests | Completed and approved; feature flag remains off |
 | P0.2-B Domain/Persistence | Completed and approved |
 | P0.2-C Financial Services | Completed and approved |
-| P0.3 reconciliation/cutover | Isolated-copy migration/backfill rehearsal completed with zero blockers; production migration and writer cutover remain gated |
+| P0.3 reconciliation/cutover | Isolated rehearsal completed; production migration/backfill approved with fingerprint gate; writer cutover remains gated |
 | Database migration creation | Approved; additive draft created and reviewed |
-| Database migration execution | Completed only on isolated restored copy; production execution not authorized |
-| Production application deployment | Authorized 03/12/2026 for the approved code and default-locked Recovery Center; no migration/backfill/writer switch |
+| Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
+| Production application deployment | Completed with the default-locked Recovery Center; production backfill separately approved, writer switch prohibited |
 
 ## Approved architecture decisions
 
@@ -258,7 +258,7 @@ P0.3 gates recorded at the P0.3-A checkpoint (resolved in P0.3-B unless noted):
 
 ## Next gate
 
-Obtain a separate approval for production additive migration/backfill. After production reconciliation independently reaches zero blockers, obtain another separate approval for the writer switch and deployment.
+Run the approved production dry-run and apply only when its source fingerprint is unchanged, then publish the production reconciliation report. After that report independently reaches zero blockers, obtain a separate approval for the Financial Core writer switch.
 
 ## P0.3-B additive migration and rehearsal checkpoint
 
@@ -282,7 +282,7 @@ Completed on 02/12/2026:
 - Recorded explicit approval to exclude the three pre-cutover negative rows while preserving legacy source data.
 - Final dry-run reached zero plan blockers. First isolated-copy apply inserted 8,063 Payments, 8,063 allocations, 8,063 ledger entries and 8,066 audited decisions.
 - Idempotent reapply inserted zero additional rows; final reconciliation has zero blockers and `IsCutoverReady=true`.
-- Published `docs/reconciliation/P03_ZERO_BLOCKER_RECONCILIATION_REPORT.md`. Production migration/backfill and writer switch still require separate approvals.
+- Published `docs/reconciliation/P03_ZERO_BLOCKER_RECONCILIATION_REPORT.md`. Production migration/backfill was later approved on 03/12/2026; writer cutover still requires a separate approval.
 
 Evidence gate outcome:
 

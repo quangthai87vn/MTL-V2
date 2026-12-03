@@ -4,6 +4,12 @@ using MTL.Domain.Sales;
 
 namespace MTL.FinancialRehearsal;
 
+public enum FinancialBackfillTarget
+{
+    IsolatedCopy,
+    Production
+}
+
 public sealed record FinancialRehearsalManifest(
     string BatchId,
     Guid CompanyId,
@@ -68,6 +74,7 @@ public sealed record FinancialRehearsalExecutionReport(
     string DatabaseName,
     bool Applied,
     DateTimeOffset GeneratedAtUtc,
+    string SourceFingerprint,
     RehearsalPlanSummary PlanSummary,
     IReadOnlyCollection<RehearsalCandidatePlan> ReviewCandidates,
     int PaymentsInserted,

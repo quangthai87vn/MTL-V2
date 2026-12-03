@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -23,37 +24,81 @@ public sealed class FinancialRehearsalRunner
     private readonly string connectionString;
     private readonly FinancialRehearsalManifest manifest;
     private readonly NpgsqlConnectionStringBuilder connectionBuilder;
+    private readonly FinancialBackfillTarget target;
+    private readonly string? expectedProductionDatabase;
 
     public FinancialRehearsalRunner(string connectionString, FinancialRehearsalManifest manifest)
+        : this(connectionString, manifest, FinancialBackfillTarget.IsolatedCopy, null)
+    {
+    }
+
+    public FinancialRehearsalRunner(
+        string connectionString,
+        FinancialRehearsalManifest manifest,
+        FinancialBackfillTarget target,
+        string? expectedProductionDatabase)
     {
         this.connectionString = connectionString;
         this.manifest = manifest;
+        this.target = target;
+        this.expectedProductionDatabase = expectedProductionDatabase;
         connectionBuilder = new NpgsqlConnectionStringBuilder(connectionString);
-        EnsureIsolatedDatabaseName(connectionBuilder.Database ?? string.Empty);
+        var databaseName = connectionBuilder.Database ?? string.Empty;
+        if (target == FinancialBackfillTarget.IsolatedCopy)
+        {
+            EnsureIsolatedDatabaseName(databaseName);
+        }
+        else
+        {
+            EnsureProductionDatabaseName(databaseName, expectedProductionDatabase);
+        }
     }
 
     public async Task<FinancialRehearsalExecutionReport> RunAsync(
         bool apply,
-        bool confirmIsolatedCopy,
-        CancellationToken cancellationToken)
+        bool confirmTarget,
+        CancellationToken cancellationToken,
+        string? approvedSourceFingerprint = null)
     {
-        if (apply && !confirmIsolatedCopy)
+        if (apply && !confirmTarget)
         {
             throw new InvalidOperationException(
-                "--apply chỉ được dùng cùng --confirm-isolated-copy trên database rehearsal/test.");
+                target == FinancialBackfillTarget.Production
+                    ? "--apply production yêu cầu cả --confirm-production-read và --confirm-production-backfill."
+                    : "--apply chỉ được dùng cùng --confirm-isolated-copy trên database rehearsal/test.");
+        }
+        if (target == FinancialBackfillTarget.Production && !confirmTarget)
+        {
+            throw new InvalidOperationException(
+                "Đọc production yêu cầu --confirm-production-read và tên database chính xác.");
         }
 
         await using var db = CreateDbContext();
+        await using var transaction = apply
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+            : null;
+        if (transaction is not null)
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                "SELECT pg_advisory_xact_lock(5571872048033);",
+                cancellationToken);
+        }
+
         var appliedMigrations = await db.Database.GetAppliedMigrationsAsync(cancellationToken);
         if (!appliedMigrations.Any(item => item.EndsWith("_AddFinancialCoreFoundation", StringComparison.Ordinal)))
         {
             throw new InvalidOperationException(
-                "Database rehearsal chưa có migration AddFinancialCoreFoundation.");
+                "Database chưa có migration AddFinancialCoreFoundation.");
+        }
+        if (target == FinancialBackfillTarget.Production)
+        {
+            await EnsureProductionPreconditionsAsync(db, appliedMigrations, cancellationToken);
         }
 
         var snapshot = await LoadSnapshotAsync(db, cancellationToken);
         var (plans, blockers) = BuildPlan(snapshot);
         var summary = BuildSummary(plans);
+        var sourceFingerprint = BuildSourceFingerprint(plans);
         var counts = new ApplyCounts();
 
         if (apply)
@@ -63,8 +108,15 @@ public sealed class FinancialRehearsalRunner
                 throw new InvalidOperationException(
                     $"Manifest còn {blockers.Count} blocker: {string.Join(" | ", blockers.Take(10))}");
             }
+            if (target == FinancialBackfillTarget.Production &&
+                !string.Equals(sourceFingerprint, approvedSourceFingerprint, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "Fingerprint production không khớp dry-run đã phê duyệt; không ghi dữ liệu.");
+            }
 
             counts = await ApplyAsync(db, snapshot, plans, cancellationToken);
+            await transaction!.CommitAsync(cancellationToken);
         }
 
         var reconciliation = await BuildReconciliationAsync(cancellationToken);
@@ -73,6 +125,7 @@ public sealed class FinancialRehearsalRunner
             connectionBuilder.Database!,
             apply,
             DateTimeOffset.UtcNow,
+            sourceFingerprint,
             summary,
             plans
                 .Where(item => item.Classification != LegacyFinancialDataClassification.Verified)
@@ -87,6 +140,40 @@ public sealed class FinancialRehearsalRunner
             counts.Decisions,
             blockers,
             reconciliation);
+    }
+
+    private async Task EnsureProductionPreconditionsAsync(
+        AppDbContext db,
+        IEnumerable<string> appliedMigrations,
+        CancellationToken cancellationToken)
+    {
+        const string expectedMigration = "20261202051944_AddFinancialCoreFoundation";
+        var latestMigration = appliedMigrations.LastOrDefault();
+        if (!string.Equals(latestMigration, expectedMigration, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Production migration phải đúng {expectedMigration}; hiện tại là {latestMigration ?? "không xác định"}.");
+        }
+
+        var hasCanonicalWriterData =
+            await db.IdempotencyRequests.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.FinancialPayments.IgnoreQueryFilters().AnyAsync(
+                item => item.CompanyId == manifest.CompanyId &&
+                    (item.CorrelationId == null || !item.CorrelationId.StartsWith("P03:")),
+                cancellationToken) ||
+            await db.InternalTransfers.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.RevenueEvents.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.PaymentRefunds.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.CreditNotes.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.WriteOffs.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.DocumentOffsets.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.FinanceReceivables.IgnoreQueryFilters().AnyAsync(cancellationToken) ||
+            await db.FinanceDisbursements.IgnoreQueryFilters().AnyAsync(cancellationToken);
+        if (hasCanonicalWriterData)
+        {
+            throw new InvalidOperationException(
+                "Production đã có dữ liệu Financial Core writer ngoài backfill P03; backfill bị chặn.");
+        }
     }
 
     private AppDbContext CreateDbContext()
@@ -343,9 +430,6 @@ public sealed class FinancialRehearsalRunner
         IReadOnlyCollection<RehearsalCandidatePlan> plans,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
-            cancellationToken);
         var now = DateTimeOffset.UtcNow;
         await ApplyAccountsAsync(db, snapshot, now, cancellationToken);
         var decisions = await ApplyDecisionsAsync(db, snapshot, plans, now, cancellationToken);
@@ -358,7 +442,6 @@ public sealed class FinancialRehearsalRunner
             now,
             cancellationToken);
         counts.Decisions = decisions;
-        await transaction.CommitAsync(cancellationToken);
         return counts;
     }
 
@@ -741,6 +824,68 @@ public sealed class FinancialRehearsalRunner
             invalid.Sum(item => item.Amount));
     }
 
+    private string BuildSourceFingerprint(IReadOnlyCollection<RehearsalCandidatePlan> plans)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine(connectionBuilder.Database);
+        builder.AppendLine(manifest.BatchId);
+        builder.AppendLine(manifest.CompanyId.ToString("N"));
+        builder.AppendLine(manifest.AsOfUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        builder.AppendLine(manifest.CutoverEffectiveAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture));
+        builder.AppendLine(manifest.ReconciliationApprovalReference);
+
+        foreach (var account in manifest.Accounts.OrderBy(item => item.Id))
+        {
+            builder.Append("account|")
+                .Append(account.Id.ToString("N")).Append('|')
+                .Append(account.CreateIfMissing).Append('|')
+                .Append(account.Code).Append('|')
+                .Append(account.Name).Append('|')
+                .Append(account.AccountType).Append('|')
+                .Append(account.Currency).Append('|')
+                .Append(account.OpeningBalance?.ToString(CultureInfo.InvariantCulture)).Append('|')
+                .Append(account.LedgerStartAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)).Append('|')
+                .Append(account.CutoverAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)).Append('|')
+                .Append(account.ReconciliationReference).Append('|')
+                .AppendLine(account.EvidenceReference);
+        }
+
+        foreach (var mapping in manifest.PaymentMappings.OrderBy(item => item.Source).ThenBy(item => item.Method))
+        {
+            builder.Append("mapping|")
+                .Append(mapping.Source).Append('|')
+                .Append(mapping.Method).Append('|')
+                .Append(mapping.FinancialAccountId.ToString("N")).Append('|')
+                .Append(mapping.Reason).Append('|')
+                .AppendLine(mapping.EvidenceReference);
+        }
+
+        foreach (var exclusion in manifest.Exclusions.OrderBy(item => item.Source).ThenBy(item => item.LegacyRecordId))
+        {
+            builder.Append("exclusion|")
+                .Append(exclusion.Source).Append('|')
+                .Append(exclusion.LegacyRecordId.ToString("N")).Append('|')
+                .Append(exclusion.Reason).Append('|')
+                .AppendLine(exclusion.EvidenceReference);
+        }
+
+        foreach (var plan in plans.OrderBy(item => item.Source).ThenBy(item => item.LegacyRecordId))
+        {
+            builder.Append("plan|")
+                .Append(plan.Source).Append('|')
+                .Append(plan.LegacyRecordId.ToString("N")).Append('|')
+                .Append(plan.DocumentId.ToString("N")).Append('|')
+                .Append(plan.ResolvedFinancialAccountId?.ToString("N")).Append('|')
+                .Append(plan.Amount.ToString(CultureInfo.InvariantCulture)).Append('|')
+                .Append(plan.EffectiveAtUtc.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)).Append('|')
+                .Append(plan.IsScheduled).Append('|')
+                .Append(plan.Classification).Append('|')
+                .AppendLine(plan.Reason);
+        }
+
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
+    }
+
     private static void AddDuplicateBlocker<T>(
         IEnumerable<T> values,
         string label,
@@ -782,6 +927,22 @@ public sealed class FinancialRehearsalRunner
         {
             throw new InvalidOperationException(
                 "Financial rehearsal chỉ chạy trên database có tên chứa 'rehearsal' hoặc 'test'.");
+        }
+    }
+
+    private static void EnsureProductionDatabaseName(string databaseName, string? expectedDatabaseName)
+    {
+        if (string.IsNullOrWhiteSpace(expectedDatabaseName) ||
+            !string.Equals(databaseName, expectedDatabaseName, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                "Tên database production không khớp --expected-database; thao tác bị chặn.");
+        }
+        if (databaseName.Contains("rehearsal", StringComparison.OrdinalIgnoreCase) ||
+            databaseName.Contains("test", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Target production không được trỏ tới database rehearsal/test.");
         }
     }
 

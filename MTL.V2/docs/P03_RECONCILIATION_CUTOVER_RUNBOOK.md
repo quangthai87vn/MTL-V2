@@ -92,7 +92,7 @@ Before the first Core write, a rehearsal can return to `LegacyOnly/Legacy` after
 
 ## 9. Explicit approvals still required
 
-- Production additive migration and backfill.
-- Production zero-blocker reconciliation report after that migration/backfill.
+- Production additive migration and evidence-gated backfill were approved on 03/12/2026. Apply still requires a fresh backup, a zero-blocker dry-run and the exact source fingerprint.
+- Production zero-blocker reconciliation report after that backfill.
 - Actual writer switch.
-- Production deployment.
+- Production deployment of any writer-switch configuration.

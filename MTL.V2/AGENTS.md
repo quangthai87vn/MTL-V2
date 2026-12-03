@@ -30,9 +30,9 @@ For P0.2 Financial Core enum, formula, API, transaction and effective-date contr
 - On 02/12/2026 the user separately approved an additive EF migration draft, migration/backfill rehearsal on an isolated production-data copy, evidence-based account opening balances/cutover timestamps and generation of the final zero-blocker reconciliation report.
 - Keep the FinancialCore feature flag disabled by default outside the isolated rehearsal environment and do not switch the production writer.
 - On 03/12/2026 the user authorized committing and publishing the approved P0.2/P0.3 foundation plus the default-locked Recovery Center to GitHub `main` for a production application update.
-- Production migration execution, production backfill and production writer cutover remain unauthorized. The Recovery Agent must remain default-locked until its production preflight and backup/restore checklist are verified.
-- Do not create or run production migrations without separate explicit approval.
-- Do not run production migration/backfill or switch the production writer as part of the authorized application release.
+- On 03/12/2026 the user separately approved the production additive migration and evidence-gated P0.3 backfill. Execution must use the approved manifest, a fresh verified backup, a zero-blocker dry-run and the exact source fingerprint inside a Serializable transaction.
+- Production writer cutover remains unauthorized and requires a new explicit approval after the production reconciliation report independently reaches zero blockers.
+- Do not combine the approved migration/backfill with a Financial Core writer switch. The Recovery Agent must remain compatible with the current database and no non-P03 canonical writer record may exist before backfill.
 
 See docs/IMPLEMENTATION_STATUS.md for the current gate.
 

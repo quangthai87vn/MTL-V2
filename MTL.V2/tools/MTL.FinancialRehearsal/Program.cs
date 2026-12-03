@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using MTL.FinancialRehearsal;
+using Npgsql;
 
 var cancellation = new CancellationTokenSource();
 Console.CancelKeyPress += (_, eventArgs) =>
@@ -16,9 +18,17 @@ try
     var manifestPath = Path.GetFullPath(Required(arguments, "manifest"));
     var reportPath = Path.GetFullPath(Required(arguments, "report"));
     var apply = arguments.ContainsKey("apply");
-    var confirmIsolatedCopy = arguments.ContainsKey("confirm-isolated-copy");
-    var connectionString = Environment.GetEnvironmentVariable("MTL_REHEARSAL_CONNECTION_STRING")
-        ?? throw new ArgumentException("Thiếu biến MTL_REHEARSAL_CONNECTION_STRING.");
+    var target = arguments.TryGetValue("target", out var targetValue) &&
+        string.Equals(targetValue, "production", StringComparison.OrdinalIgnoreCase)
+            ? FinancialBackfillTarget.Production
+            : FinancialBackfillTarget.IsolatedCopy;
+    var connectionVariable = target == FinancialBackfillTarget.Production
+        ? "MTL_FINANCIAL_CONNECTION_STRING"
+        : "MTL_REHEARSAL_CONNECTION_STRING";
+    var connectionString = Environment.GetEnvironmentVariable(connectionVariable) ??
+        (target == FinancialBackfillTarget.Production
+            ? BuildProductionConnectionString()
+            : throw new ArgumentException($"Thiếu biến {connectionVariable}."));
 
     var jsonOptions = new JsonSerializerOptions
     {
@@ -30,9 +40,37 @@ try
     var manifest = JsonSerializer.Deserialize<FinancialRehearsalManifest>(
         await File.ReadAllTextAsync(manifestPath, cancellation.Token),
         jsonOptions) ?? throw new InvalidDataException("Manifest rehearsal không hợp lệ.");
+    if (arguments.TryGetValue("as-of-utc", out var asOfValue) && !string.IsNullOrWhiteSpace(asOfValue))
+    {
+        manifest = manifest with
+        {
+            AsOfUtc = DateTimeOffset.Parse(
+                asOfValue,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind)
+        };
+    }
 
-    var runner = new FinancialRehearsalRunner(connectionString, manifest);
-    var report = await runner.RunAsync(apply, confirmIsolatedCopy, cancellation.Token);
+    var expectedDatabase = target == FinancialBackfillTarget.Production
+        ? Required(arguments, "expected-database")
+        : null;
+    var confirmed = target == FinancialBackfillTarget.Production
+        ? arguments.ContainsKey("confirm-production-read") &&
+            (!apply || arguments.ContainsKey("confirm-production-backfill"))
+        : arguments.ContainsKey("confirm-isolated-copy");
+    if (target == FinancialBackfillTarget.Production &&
+        !string.Equals(
+            Required(arguments, "production-approval-reference"),
+            manifest.ReconciliationApprovalReference,
+            StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            "Production approval reference không khớp manifest.");
+    }
+
+    var runner = new FinancialRehearsalRunner(connectionString, manifest, target, expectedDatabase);
+    arguments.TryGetValue("approval-fingerprint", out var approvedFingerprint);
+    var report = await runner.RunAsync(apply, confirmed, cancellation.Token, approvedFingerprint);
 
     Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
     await File.WriteAllTextAsync(
@@ -41,8 +79,11 @@ try
         cancellation.Token);
 
     Console.WriteLine(apply
-        ? "Backfill rehearsal đã áp dụng trên bản sao cô lập."
+        ? target == FinancialBackfillTarget.Production
+            ? "Backfill production đã áp dụng trong transaction Serializable."
+            : "Backfill rehearsal đã áp dụng trên bản sao cô lập."
         : "Dry-run backfill hoàn tất; chưa ghi dữ liệu.");
+    Console.WriteLine($"Source fingerprint: {report.SourceFingerprint}");
     Console.WriteLine($"Verified: {report.PlanSummary.VerifiedCount:N0} / {report.PlanSummary.VerifiedAmount:N0} đ");
     Console.WriteLine($"Scheduled: {report.PlanSummary.ScheduledCount:N0} / {report.PlanSummary.ScheduledAmount:N0} đ");
     Console.WriteLine($"Excluded: {report.PlanSummary.ExcludedCount:N0} / {report.PlanSummary.ExcludedAmount:N0} đ");
@@ -91,3 +132,23 @@ static string Required(IReadOnlyDictionary<string, string?> arguments, string na
     arguments.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value)
         ? value
         : throw new ArgumentException($"Thiếu --{name}.");
+
+static string BuildProductionConnectionString()
+{
+    var builder = new NpgsqlConnectionStringBuilder
+    {
+        Host = RequiredEnvironment("PGHOST"),
+        Port = int.Parse(RequiredEnvironment("PGPORT"), CultureInfo.InvariantCulture),
+        Database = RequiredEnvironment("PGDATABASE"),
+        Username = RequiredEnvironment("PGUSER"),
+        Password = RequiredEnvironment("PGPASSWORD"),
+        Timeout = 15,
+        CommandTimeout = 300
+    };
+    return builder.ConnectionString;
+}
+
+static string RequiredEnvironment(string name) =>
+    Environment.GetEnvironmentVariable(name) is { Length: > 0 } value
+        ? value
+        : throw new ArgumentException($"Thiếu biến {name}.");
