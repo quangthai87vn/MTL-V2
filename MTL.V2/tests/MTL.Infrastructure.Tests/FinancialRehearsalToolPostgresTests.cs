@@ -245,7 +245,18 @@ public sealed class FinancialRehearsalToolPostgresTests
             Assert.NotEmpty(dryRun.SourceFingerprint);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                runner.RunAsync(true, true, CancellationToken.None, "WRONG-FINGERPRINT"));
+                runner.RunAsync(
+                    true,
+                    true,
+                    CancellationToken.None,
+                    dryRun.SourceFingerprint));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.RunAsync(
+                    true,
+                    true,
+                    CancellationToken.None,
+                    "WRONG-FINGERPRINT",
+                    confirmLegacyWriter: true));
 
             await using (var db = CreateContext(productionBuilder.ConnectionString, companyId))
             {
@@ -256,7 +267,8 @@ public sealed class FinancialRehearsalToolPostgresTests
                 true,
                 true,
                 CancellationToken.None,
-                dryRun.SourceFingerprint);
+                dryRun.SourceFingerprint,
+                confirmLegacyWriter: true);
             Assert.True(applied.Applied);
             Assert.Equal(1, applied.PaymentsInserted);
             Assert.True(applied.Reconciliation!.IsCutoverReady);
@@ -272,6 +284,141 @@ public sealed class FinancialRehearsalToolPostgresTests
             await terminate.ExecuteNonQueryAsync();
             await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS \"{databaseName}\";", admin);
             await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    [PostgresFact]
+    public async Task IncrementalApply_RetiresStaleP03Graph_AndBackfillsReplacement()
+    {
+        var connectionString = PostgresTestEnvironment.GetRequiredConnectionString();
+        var companyId = Guid.NewGuid();
+        var customerId = Guid.NewGuid();
+        var invoiceId = Guid.NewGuid();
+        var originalLegacyPaymentId = Guid.NewGuid();
+        var replacementLegacyPaymentId = Guid.NewGuid();
+        var cashAccountId = Guid.NewGuid();
+        var cutover = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+
+        await using (var db = CreateContext(connectionString, companyId))
+        {
+            await db.Database.EnsureDeletedAsync();
+            await db.Database.MigrateAsync();
+            db.Companies.Add(new Company
+            {
+                Id = companyId,
+                Name = "P0.3 Incremental Test",
+                Code = $"P03-INCREMENTAL-{companyId:N}"
+            });
+            db.Customers.Add(new Customer
+            {
+                Id = customerId,
+                CompanyId = companyId,
+                Code = "KH-P03-INCREMENTAL",
+                FullName = "Incremental Customer"
+            });
+            db.SalesInvoices.Add(new SalesInvoice
+            {
+                Id = invoiceId,
+                CompanyId = companyId,
+                Number = "HD-P03-INCREMENTAL",
+                CustomerId = customerId,
+                CustomerName = "Incremental Customer",
+                TotalAmount = 100_000m,
+                PaidAmount = 100_000m
+            });
+            db.SalesPayments.Add(new SalesPayment
+            {
+                Id = originalLegacyPaymentId,
+                CompanyId = companyId,
+                SalesInvoiceId = invoiceId,
+                Method = PaymentMethod.Cash,
+                Amount = 100_000m,
+                PaidAtUtc = cutover.AddHours(1)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var manifest = new FinancialRehearsalManifest(
+            "P03-TOOL-INCREMENTAL",
+            companyId,
+            cutover.AddDays(1),
+            cutover,
+            "P03-INCREMENTAL-APPROVAL",
+            [
+                new FinancialAccountResolution(
+                    cashAccountId,
+                    true,
+                    "CASH-INCREMENTAL",
+                    "Incremental Cash",
+                    FinancialAccountType.Cash,
+                    "VND",
+                    0m,
+                    cutover,
+                    cutover,
+                    "P03-INCREMENTAL-ACCOUNT",
+                    "P03-INCREMENTAL-EVIDENCE")
+            ],
+            [
+                new LegacyPaymentMappingRule(
+                    LegacyFinancialSource.SalesPayment,
+                    PaymentMethod.Cash,
+                    cashAccountId,
+                    "Approved incremental cash mapping.",
+                    "P03-INCREMENTAL-MAPPING")
+            ],
+            []);
+        var runner = new FinancialRehearsalRunner(connectionString, manifest);
+        var initial = await runner.RunAsync(true, true, CancellationToken.None);
+        var earlierSnapshotRunner = new FinancialRehearsalRunner(
+            connectionString,
+            manifest with { AsOfUtc = cutover.AddMinutes(30) });
+        var earlierSnapshot = await earlierSnapshotRunner.RunAsync(false, true, CancellationToken.None);
+        Assert.Equal(0, earlierSnapshot.StaleP03RecordsDetected);
+
+        await using (var db = CreateContext(connectionString, companyId))
+        {
+            var original = await db.SalesPayments.SingleAsync(item => item.Id == originalLegacyPaymentId);
+            db.SalesPayments.Remove(original);
+            db.SalesPayments.Add(new SalesPayment
+            {
+                Id = replacementLegacyPaymentId,
+                CompanyId = companyId,
+                SalesInvoiceId = invoiceId,
+                Method = PaymentMethod.Cash,
+                Amount = 100_000m,
+                PaidAtUtc = cutover.AddHours(1)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var dryRun = await runner.RunAsync(false, true, CancellationToken.None);
+        Assert.Equal(1, dryRun.StaleP03RecordsDetected);
+        Assert.NotEqual(initial.SourceFingerprint, dryRun.SourceFingerprint);
+        Assert.Equal(0, dryRun.PaymentsRetired);
+
+        var incremental = await runner.RunAsync(true, true, CancellationToken.None);
+        Assert.Equal(1, incremental.StaleP03RecordsDetected);
+        Assert.Equal(1, incremental.PaymentsInserted);
+        Assert.Equal(1, incremental.PaymentsRetired);
+        Assert.Equal(1, incremental.AllocationsRetired);
+        Assert.Equal(1, incremental.LedgerEntriesRetired);
+        Assert.Equal(1, incremental.DecisionsRetired);
+        Assert.True(incremental.Reconciliation!.IsCutoverReady);
+
+        var idempotent = await runner.RunAsync(true, true, CancellationToken.None);
+        Assert.Equal(0, idempotent.StaleP03RecordsDetected);
+        Assert.Equal(0, idempotent.PaymentsInserted);
+        Assert.Equal(0, idempotent.PaymentsRetired);
+        Assert.True(idempotent.Reconciliation!.IsCutoverReady);
+
+        await using (var db = CreateContext(connectionString, companyId))
+        {
+            var activePayments = await db.FinancialPayments.ToListAsync();
+            var allPayments = await db.FinancialPayments.IgnoreQueryFilters().ToListAsync();
+            Assert.Single(activePayments);
+            Assert.Equal(2, allPayments.Count);
+            Assert.Single(allPayments, item => item.IsDeleted);
+            Assert.Single(await db.AuditLogs.Where(item => item.Action == "P03BackfillGraphRetired").ToListAsync());
         }
     }
 

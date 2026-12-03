@@ -82,5 +82,11 @@ public sealed record FinancialRehearsalExecutionReport(
     int LedgerEntriesInserted,
     int SchedulesInserted,
     int DecisionsInserted,
+    int StaleP03RecordsDetected,
+    int PaymentsRetired,
+    int AllocationsRetired,
+    int LedgerEntriesRetired,
+    int SchedulesRetired,
+    int DecisionsRetired,
     IReadOnlyCollection<string> PlanBlockers,
     FinancialReconciliationReport? Reconciliation);

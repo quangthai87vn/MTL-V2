@@ -2,16 +2,18 @@ using System.Data;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using MTL.Application.Financial;
+using MTL.Domain.Auditing;
 using MTL.Domain.Finance;
 using MTL.Domain.Purchasing;
 using MTL.Domain.Sales;
 using MTL.Infrastructure.Financial;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
+using Npgsql;
 
 namespace MTL.FinancialRehearsal;
 
@@ -58,7 +60,8 @@ public sealed class FinancialRehearsalRunner
         bool apply,
         bool confirmTarget,
         CancellationToken cancellationToken,
-        string? approvedSourceFingerprint = null)
+        string? approvedSourceFingerprint = null,
+        bool confirmLegacyWriter = false)
     {
         if (apply && !confirmTarget)
         {
@@ -71,6 +74,11 @@ public sealed class FinancialRehearsalRunner
         {
             throw new InvalidOperationException(
                 "Đọc production yêu cầu --confirm-production-read và tên database chính xác.");
+        }
+        if (target == FinancialBackfillTarget.Production && apply && !confirmLegacyWriter)
+        {
+            throw new InvalidOperationException(
+                "Backfill production chỉ được chạy khi operator xác nhận Financial Core writer vẫn là Legacy.");
         }
 
         await using var db = CreateDbContext();
@@ -98,7 +106,7 @@ public sealed class FinancialRehearsalRunner
         var snapshot = await LoadSnapshotAsync(db, cancellationToken);
         var (plans, blockers) = BuildPlan(snapshot);
         var summary = BuildSummary(plans);
-        var sourceFingerprint = BuildSourceFingerprint(plans);
+        var sourceFingerprint = BuildSourceFingerprint(plans, snapshot.StaleP03Keys);
         var counts = new ApplyCounts();
 
         if (apply)
@@ -138,6 +146,12 @@ public sealed class FinancialRehearsalRunner
             counts.LedgerEntries,
             counts.Schedules,
             counts.Decisions,
+            snapshot.StaleP03Keys.Count,
+            counts.PaymentsRetired,
+            counts.AllocationsRetired,
+            counts.LedgerEntriesRetired,
+            counts.SchedulesRetired,
+            counts.DecisionsRetired,
             blockers,
             reconciliation);
     }
@@ -243,13 +257,120 @@ public sealed class FinancialRehearsalRunner
                 null))
             .AsNoTracking()
             .ToListAsync(cancellationToken);
-        return new RehearsalSnapshot(accounts, [.. sales, .. purchases]);
+        var legacyRows = new List<LegacyRow>(sales.Count + purchases.Count);
+        legacyRows.AddRange(sales);
+        legacyRows.AddRange(purchases);
+        var (staleP03Keys, p03IdentifierBlockers) = await FindStaleP03KeysAsync(
+            db,
+            cancellationToken);
+        return new RehearsalSnapshot(accounts, legacyRows, staleP03Keys, p03IdentifierBlockers);
+    }
+
+    private async Task<(IReadOnlyCollection<P03BackfillKey> StaleKeys, IReadOnlyCollection<string> Blockers)>
+        FindStaleP03KeysAsync(
+            AppDbContext db,
+            CancellationToken cancellationToken)
+    {
+        var activeSalesIds = await db.SalesPayments
+            .IgnoreQueryFilters()
+            .Where(item => item.CompanyId == manifest.CompanyId && !item.IsDeleted)
+            .AsNoTracking()
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var activePurchaseIds = await db.PurchasePayments
+            .IgnoreQueryFilters()
+            .Where(item => item.CompanyId == manifest.CompanyId && !item.IsDeleted)
+            .AsNoTracking()
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var activeKeys = activeSalesIds
+            .Select(item => new P03BackfillKey(LegacyFinancialSource.SalesPayment, item))
+            .Concat(activePurchaseIds.Select(item =>
+                new P03BackfillKey(LegacyFinancialSource.PurchasePayment, item)))
+            .ToHashSet();
+        var canonicalKeys = new HashSet<P03BackfillKey>();
+        var blockers = new List<string>();
+
+        var decisions = await db.LegacyFinancialDecisions
+            .IgnoreQueryFilters()
+            .Where(item => item.CompanyId == manifest.CompanyId &&
+                !item.IsDeleted &&
+                item.BatchId == manifest.BatchId)
+            .Select(item => new { item.Id, item.Source, item.LegacyRecordId })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        foreach (var decision in decisions)
+        {
+            var key = new P03BackfillKey(decision.Source, decision.LegacyRecordId);
+            if (decision.Id != DeterministicGuid($"p03:decision:{key.Source}:{key.LegacyRecordId:N}"))
+            {
+                blockers.Add($"LegacyFinancialDecision P03 không có ID xác định: {decision.Id:N}");
+                continue;
+            }
+
+            canonicalKeys.Add(key);
+        }
+
+        var correlationPrefix = $"P03:{manifest.BatchId}:";
+        var payments = await db.FinancialPayments
+            .IgnoreQueryFilters()
+            .Where(item => item.CompanyId == manifest.CompanyId &&
+                !item.IsDeleted &&
+                item.CorrelationId != null &&
+                item.CorrelationId.StartsWith(correlationPrefix))
+            .Select(item => new { item.Id, CorrelationId = item.CorrelationId! })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        foreach (var payment in payments)
+        {
+            if (TryParseP03Correlation(payment.CorrelationId, correlationPrefix, out var key) &&
+                payment.Id == DeterministicGuid($"p03:payment:{key.Source}:{key.LegacyRecordId:N}"))
+            {
+                canonicalKeys.Add(key);
+            }
+            else
+            {
+                blockers.Add($"Payment P03 không hợp lệ hoặc không có ID xác định: {payment.Id:N}");
+            }
+        }
+
+        var schedulePrefix = $"Backfill {manifest.BatchId}; legacy SalesPayment ";
+        var schedules = await db.PaymentSchedules
+            .IgnoreQueryFilters()
+            .Where(item => item.CompanyId == manifest.CompanyId &&
+                !item.IsDeleted &&
+                item.Notes != null &&
+                item.Notes.StartsWith(schedulePrefix))
+            .Select(item => new { item.Id, Notes = item.Notes! })
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+        foreach (var schedule in schedules)
+        {
+            if (TryParseP03Schedule(schedule.Notes, schedulePrefix, out var key) &&
+                schedule.Id == DeterministicGuid($"p03:schedule:{key.Source}:{key.LegacyRecordId:N}"))
+            {
+                canonicalKeys.Add(key);
+            }
+            else
+            {
+                blockers.Add($"PaymentSchedule P03 không hợp lệ hoặc không có ID xác định: {schedule.Id:N}");
+            }
+        }
+
+        return (
+            canonicalKeys
+                .Where(item => !activeKeys.Contains(item))
+                .OrderBy(item => item.Source)
+                .ThenBy(item => item.LegacyRecordId)
+                .ToArray(),
+            blockers);
     }
 
     private (List<RehearsalCandidatePlan> Plans, List<string> Blockers) BuildPlan(
         RehearsalSnapshot snapshot)
     {
         var blockers = ValidateManifest(snapshot);
+        blockers.AddRange(snapshot.P03IdentifierBlockers);
         var accountIds = snapshot.Accounts.Select(item => item.Id)
             .Concat(manifest.Accounts.Select(item => item.Id))
             .ToHashSet();
@@ -431,17 +552,157 @@ public sealed class FinancialRehearsalRunner
         CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
+        var counts = await RetireStaleP03GraphAsync(
+            db,
+            snapshot.StaleP03Keys,
+            now,
+            cancellationToken);
         await ApplyAccountsAsync(db, snapshot, now, cancellationToken);
         var decisions = await ApplyDecisionsAsync(db, snapshot, plans, now, cancellationToken);
         var periods = await EnsurePeriodsAsync(db, plans, now, cancellationToken);
-        var counts = await ApplyPaymentsAndSchedulesAsync(
+        var inserted = await ApplyPaymentsAndSchedulesAsync(
             db,
             snapshot,
             plans,
             periods,
             now,
             cancellationToken);
+        counts.Payments = inserted.Payments;
+        counts.Allocations = inserted.Allocations;
+        counts.LedgerEntries = inserted.LedgerEntries;
+        counts.Schedules = inserted.Schedules;
         counts.Decisions = decisions;
+        return counts;
+    }
+
+    private async Task<ApplyCounts> RetireStaleP03GraphAsync(
+        AppDbContext db,
+        IReadOnlyCollection<P03BackfillKey> staleKeys,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var counts = new ApplyCounts();
+        foreach (var chunk in staleKeys.Chunk(BatchSize))
+        {
+            var paymentIds = chunk
+                .Select(item => DeterministicGuid($"p03:payment:{item.Source}:{item.LegacyRecordId:N}"))
+                .ToArray();
+            var scheduleIds = chunk
+                .Select(item => DeterministicGuid($"p03:schedule:{item.Source}:{item.LegacyRecordId:N}"))
+                .ToArray();
+            var decisionIds = chunk
+                .Select(item => DeterministicGuid($"p03:decision:{item.Source}:{item.LegacyRecordId:N}"))
+                .ToArray();
+            var salesAllocationIds = await db.PaymentSalesAllocations
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    paymentIds.Contains(item.PaymentId))
+                .Select(item => item.Id)
+                .ToArrayAsync(cancellationToken);
+
+            counts.AllocationsRetired += await db.PaymentRepairAllocationDetails
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    salesAllocationIds.Contains(item.PaymentSalesAllocationId))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.AllocationsRetired += await db.PaymentSalesAllocations
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    paymentIds.Contains(item.PaymentId))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.AllocationsRetired += await db.PaymentPurchaseAllocations
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    paymentIds.Contains(item.PaymentId))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.AllocationsRetired += await db.PaymentTradeInAllocations
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    paymentIds.Contains(item.PaymentId))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.LedgerEntriesRetired += await db.FinancialLedgerEntries
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    item.PaymentId.HasValue &&
+                    paymentIds.Contains(item.PaymentId.Value))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.PaymentsRetired += await db.FinancialPayments
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    paymentIds.Contains(item.Id) &&
+                    item.CorrelationId != null &&
+                    item.CorrelationId.StartsWith($"P03:{manifest.BatchId}:"))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.SchedulesRetired += await db.PaymentSchedules
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    scheduleIds.Contains(item.Id) &&
+                    item.Notes != null &&
+                    item.Notes.StartsWith($"Backfill {manifest.BatchId}; legacy "))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+            counts.DecisionsRetired += await db.LegacyFinancialDecisions
+                .IgnoreQueryFilters()
+                .Where(item => item.CompanyId == manifest.CompanyId &&
+                    !item.IsDeleted &&
+                    decisionIds.Contains(item.Id) &&
+                    item.BatchId == manifest.BatchId)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(item => item.IsDeleted, true)
+                    .SetProperty(item => item.DeletedAtUtc, now)
+                    .SetProperty(item => item.UpdatedAtUtc, now), cancellationToken);
+
+            foreach (var key in chunk)
+            {
+                db.AuditLogs.Add(new AuditLog
+                {
+                    CompanyId = manifest.CompanyId,
+                    Action = "P03BackfillGraphRetired",
+                    EntityType = "P03BackfillGraph",
+                    EntityId = $"{key.Source}:{key.LegacyRecordId:N}",
+                    ChangesJson = JsonSerializer.Serialize(new
+                    {
+                        manifest.BatchId,
+                        key.Source,
+                        key.LegacyRecordId,
+                        Reason = "Legacy source row is no longer active during approved incremental reconciliation."
+                    }),
+                    OccurredAtUtc = now
+                });
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+        }
+
         return counts;
     }
 
@@ -824,7 +1085,9 @@ public sealed class FinancialRehearsalRunner
             invalid.Sum(item => item.Amount));
     }
 
-    private string BuildSourceFingerprint(IReadOnlyCollection<RehearsalCandidatePlan> plans)
+    private string BuildSourceFingerprint(
+        IReadOnlyCollection<RehearsalCandidatePlan> plans,
+        IReadOnlyCollection<P03BackfillKey> staleP03Keys)
     {
         var builder = new StringBuilder();
         builder.AppendLine(connectionBuilder.Database);
@@ -883,6 +1146,13 @@ public sealed class FinancialRehearsalRunner
                 .AppendLine(plan.Reason);
         }
 
+        foreach (var stale in staleP03Keys.OrderBy(item => item.Source).ThenBy(item => item.LegacyRecordId))
+        {
+            builder.Append("stale-p03|")
+                .Append(stale.Source).Append('|')
+                .AppendLine(stale.LegacyRecordId.ToString("N"));
+        }
+
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString())));
     }
 
@@ -919,6 +1189,51 @@ public sealed class FinancialRehearsalRunner
         return new Guid(guidBytes);
     }
 
+    private static bool TryParseP03Correlation(
+        string value,
+        string prefix,
+        out P03BackfillKey key)
+    {
+        key = default!;
+        if (!value.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var suffix = value[prefix.Length..];
+        var separator = suffix.IndexOf(':');
+        if (separator <= 0 ||
+            !Enum.TryParse<LegacyFinancialSource>(suffix[..separator], out var source) ||
+            !Guid.TryParseExact(suffix[(separator + 1)..], "N", out var legacyRecordId))
+        {
+            return false;
+        }
+
+        key = new P03BackfillKey(source, legacyRecordId);
+        return true;
+    }
+
+    private static bool TryParseP03Schedule(
+        string value,
+        string prefix,
+        out P03BackfillKey key)
+    {
+        key = default!;
+        if (!value.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var legacyId = value[prefix.Length..].TrimEnd('.');
+        if (!Guid.TryParseExact(legacyId, "N", out var legacyRecordId))
+        {
+            return false;
+        }
+
+        key = new P03BackfillKey(LegacyFinancialSource.SalesPayment, legacyRecordId);
+        return true;
+    }
+
     private static void EnsureIsolatedDatabaseName(string databaseName)
     {
         if (string.IsNullOrWhiteSpace(databaseName) ||
@@ -948,7 +1263,13 @@ public sealed class FinancialRehearsalRunner
 
     private sealed record RehearsalSnapshot(
         IReadOnlyCollection<PaymentAccount> Accounts,
-        IReadOnlyCollection<LegacyRow> LegacyRows);
+        IReadOnlyCollection<LegacyRow> LegacyRows,
+        IReadOnlyCollection<P03BackfillKey> StaleP03Keys,
+        IReadOnlyCollection<string> P03IdentifierBlockers);
+
+    private sealed record P03BackfillKey(
+        LegacyFinancialSource Source,
+        Guid LegacyRecordId);
 
     private sealed record LegacyRow(
         LegacyFinancialSource Source,
@@ -972,6 +1293,11 @@ public sealed class FinancialRehearsalRunner
         public int LedgerEntries { get; set; }
         public int Schedules { get; set; }
         public int Decisions { get; set; }
+        public int PaymentsRetired { get; set; }
+        public int AllocationsRetired { get; set; }
+        public int LedgerEntriesRetired { get; set; }
+        public int SchedulesRetired { get; set; }
+        public int DecisionsRetired { get; set; }
     }
 
     private sealed class ToolCurrentUser(Guid companyId) : ICurrentUser

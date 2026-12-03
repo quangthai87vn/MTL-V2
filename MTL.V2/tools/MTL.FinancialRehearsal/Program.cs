@@ -70,7 +70,12 @@ try
 
     var runner = new FinancialRehearsalRunner(connectionString, manifest, target, expectedDatabase);
     arguments.TryGetValue("approval-fingerprint", out var approvedFingerprint);
-    var report = await runner.RunAsync(apply, confirmed, cancellation.Token, approvedFingerprint);
+    var report = await runner.RunAsync(
+        apply,
+        confirmed,
+        cancellation.Token,
+        approvedFingerprint,
+        arguments.ContainsKey("confirm-legacy-writer"));
 
     Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
     await File.WriteAllTextAsync(
@@ -88,6 +93,8 @@ try
     Console.WriteLine($"Scheduled: {report.PlanSummary.ScheduledCount:N0} / {report.PlanSummary.ScheduledAmount:N0} đ");
     Console.WriteLine($"Excluded: {report.PlanSummary.ExcludedCount:N0} / {report.PlanSummary.ExcludedAmount:N0} đ");
     Console.WriteLine($"NeedsReview: {report.PlanSummary.NeedsReviewCount:N0}; Invalid: {report.PlanSummary.InvalidCount:N0}");
+    Console.WriteLine($"Stale P03 detected: {report.StaleP03RecordsDetected:N0}");
+    Console.WriteLine($"Retired P03 graph: payments={report.PaymentsRetired:N0}; allocations={report.AllocationsRetired:N0}; ledger={report.LedgerEntriesRetired:N0}; schedules={report.SchedulesRetired:N0}; decisions={report.DecisionsRetired:N0}");
     Console.WriteLine($"Blockers: {report.PlanBlockers.Count:N0}");
     Console.WriteLine($"Reconciliation ready: {report.Reconciliation?.IsCutoverReady.ToString() ?? "not generated"}");
     Console.WriteLine($"Báo cáo: {reportPath}");
