@@ -92,6 +92,7 @@ else
     --as-of-utc "$AS_OF_UTC" \
     --confirm-production-read \
     --confirm-production-backfill \
+    --confirm-legacy-writer \
     --approval-fingerprint "$APPROVED_FINGERPRINT" \
     --apply
 fi
