@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-C – Application/Recovery Center and additive migration are present on production. Production backfill was separately approved on 03/12/2026 and is gated by a fresh backup, production dry-run fingerprint and zero-blocker reconciliation. Writer cutover remains prohibited.
+P0.3-C – Production additive migration and audited backfill completed on 03/12/2026. The production apply and idempotent reapply reached zero blockers with `IsCutoverReady=true`; Financial Core writer cutover remains prohibited pending separate approval.
 
 ## Authorization
 
@@ -17,10 +17,10 @@ P0.3-C – Application/Recovery Center and additive migration are present on pro
 | P0.2-A Application foundation and invariant tests | Completed and approved; feature flag remains off |
 | P0.2-B Domain/Persistence | Completed and approved |
 | P0.2-C Financial Services | Completed and approved |
-| P0.3 reconciliation/cutover | Isolated rehearsal completed; production migration/backfill approved with fingerprint gate; writer cutover remains gated |
+| P0.3 reconciliation/cutover | Production migration/backfill and idempotency proof completed; writer cutover remains gated |
 | Database migration creation | Approved; additive draft created and reviewed |
 | Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
-| Production application deployment | Completed with the default-locked Recovery Center; production backfill separately approved, writer switch prohibited |
+| Production application deployment | Completed with the default-locked Recovery Center; production backfill completed, writer switch prohibited |
 
 ## Approved architecture decisions
 
@@ -254,11 +254,27 @@ P0.3 gates recorded at the P0.3-A checkpoint (resolved in P0.3-B unless noted):
 - Per-account OpeningBalance, LedgerStartAt/CutoverAt and references: completed under documented management zero-opening directive.
 - NeedsReview/Invalid resolution and explicit exclusion list: completed.
 - Final zero-blocker rehearsal report: completed.
-- Actual production migration/backfill, writer switch and deployment: still require separate approvals.
+- Actual production migration/backfill: separately approved and completed in P0.3-C; writer switch still requires separate approval.
 
 ## Next gate
 
-Run the approved production dry-run and apply only when its source fingerprint is unchanged, then publish the production reconciliation report. After that report independently reaches zero blockers, obtain a separate approval for the Financial Core writer switch.
+Obtain a separate approval before enabling the Financial Core writer. Immediately before that future switch, freeze legacy writes, run an incremental reconciliation/backfill for records after the P0.3-C `AsOfUtc`, require zero blockers again, and retain `WriteMode=Legacy` until the switch transaction is explicitly authorized.
+
+## P0.3-C production backfill checkpoint
+
+Completed on 03/12/2026:
+
+- Production source was pinned to commit `d1bbb18fd9c2422ff8b3c69bde2d64b7e400bfd2`; CI run `47068608476` passed.
+- Latest production migration remained `20261202051944_AddFinancialCoreFoundation`.
+- Production dry-run used immutable `AsOfUtc=2026-12-03T08:36:35Z` and fingerprint `BBDB956B673E545DE76CF31125680A97A0E1AEF727915875779E37E09FFBE715`.
+- Dry-run classified 8,095 verified rows totaling 42,015,630,400 VND, three approved exclusions totaling -7,300,000 VND, zero NeedsReview, zero Invalid and zero plan blockers.
+- A fresh PostgreSQL backup was created immediately before apply. The apply ran in a Serializable transaction while API/Web writes were frozen.
+- First apply inserted 8,095 Payments, 8,095 allocations, 8,095 FinancialLedgerEntries and 8,098 LegacyFinancialDecisions.
+- Idempotent reapply inserted zero additional rows in every backfill table.
+- Final reconciliation reached zero blockers and `IsCutoverReady=true`; all seven financial accounts have approved zero opening balances at 01/12/2026.
+- Recovery Agent remains healthy and compatible, reports zero non-P03 Financial Core writer records, and remains execution-locked by default.
+- Runtime mode remains `ReadMode=DualCompare`, `WriteMode=Legacy`. No writer cutover was performed.
+- Detailed evidence is recorded in `docs/reconciliation/P03_PRODUCTION_RECONCILIATION_REPORT.md`.
 
 ## P0.3-B additive migration and rehearsal checkpoint
 
@@ -288,4 +304,4 @@ Evidence gate outcome:
 
 - Management approved a zero opening for all five accounts at 01/12/2026; this is explicitly documented as policy rather than independent balance verification.
 - Cash mapping and all three negative-row exclusions have traceable approval references.
-- Isolated-copy apply and idempotent reapply completed with zero blockers; production remains unchanged.
+- Isolated-copy apply and idempotent reapply completed with zero blockers; production was unchanged at this historical P0.3-B checkpoint. Production execution is documented separately in P0.3-C.
