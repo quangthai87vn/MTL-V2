@@ -32,10 +32,36 @@
       "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
     },
     {
+      "id": "63f739b6-f957-423a-a125-596ef953e857",
+      "createIfMissing": false,
+      "code": "BANK-HO-THI-NGUYET",
+      "name": "HỒ THỊ NGUYỆT",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
       "id": "46427c05-f2f6-4ee8-9d50-d9a9f0db0cf9",
       "createIfMissing": false,
       "code": "BANK-MBBANK-LY-THIEN-CHINH",
       "name": "LÝ THỊ THIÊN CHINH",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
+      "id": "43fb7fbd-687e-4382-a718-24f64b9ef78a",
+      "createIfMissing": false,
+      "code": "BANK-MTL-TECHNOLOGY",
+      "name": "MTL TECHNOLOGY",
       "accountType": "Bank",
       "currency": "VND",
       "openingBalance": 0,
