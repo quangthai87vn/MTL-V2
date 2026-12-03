@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MTL.Application.Financial;
 using MTL.Domain.Catalog;
 using MTL.Domain.Identity;
 using MTL.Domain.Inventory;
@@ -14,7 +15,10 @@ namespace MTL.Api.Controllers;
 
 [ApiController]
 [Route("api/purchases")]
-public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUser) : ControllerBase
+public sealed class PurchasesController(
+    AppDbContext db,
+    ICurrentUser currentUser,
+    ILegacyFinancialWriteGuard legacyFinancialWriteGuard) : ControllerBase
 {
     [Authorize(Policy = Permissions.PurchasesRead)]
     [HttpGet]
@@ -122,8 +126,13 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
             CompanyId = companyId,
             Code = await NextSupplierCode(cancellationToken),
             Name = request.Name.Trim(),
-            ContactName = Clean(request.ContactName), Phone = Clean(request.Phone), Email = Clean(request.Email),
-            Address = Clean(request.Address), TaxCode = Clean(request.TaxCode), Notes = Clean(request.Notes), IsActive = request.IsActive
+            ContactName = Clean(request.ContactName),
+            Phone = Clean(request.Phone),
+            Email = Clean(request.Email),
+            Address = Clean(request.Address),
+            TaxCode = Clean(request.TaxCode),
+            Notes = Clean(request.Notes),
+            IsActive = request.IsActive
         };
         db.Suppliers.Add(supplier);
         await db.SaveChangesAsync(cancellationToken);
@@ -159,6 +168,17 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
     public async Task<ActionResult<PurchaseDetails>> Create(SavePurchaseRequest request, CancellationToken cancellationToken)
     {
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        if (request.Payments.Any(item => item.Amount > 0m))
+        {
+            var effectiveAtUtc = request.Payments
+                .Where(item => item.Amount > 0m)
+                .Max(item => item.PaidAtUtc)
+                .ToUniversalTime();
+            var writeDecision = legacyFinancialWriteGuard.Check(effectiveAtUtc, "lưu thanh toán phiếu nhập");
+            if (!writeDecision.IsAllowed)
+                return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
+
         var invoice = new PurchaseInvoice { CompanyId = companyId, Number = await NextPurchaseNumber(cancellationToken) };
         var error = await PopulateInvoice(invoice, request, companyId, cancellationToken);
         if (error is not null) return BadRequest(new { message = error });
@@ -184,6 +204,15 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
             .Include(x => x.Supplier).Include(x => x.Lines).Include(x => x.Payments).ThenInclude(x => x.PaymentAccount)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var effectiveAtUtc = request.Payments
+            .Where(item => item.Amount > 0m)
+            .Select(item => item.PaidAtUtc)
+            .Append(invoice.InvoiceDateUtc)
+            .Max()
+            .ToUniversalTime();
+        var writeDecision = legacyFinancialWriteGuard.Check(effectiveAtUtc, "cập nhật phiếu nhập bằng luồng cũ");
+        if (!writeDecision.IsAllowed)
+            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (invoice.InventoryPosted)
@@ -215,6 +244,10 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
         var invoice = await db.PurchaseInvoices.Include(x => x.Lines).Include(x => x.Payments)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var writeDecision = legacyFinancialWriteGuard.Check(DateTimeOffset.UtcNow, "xóa phiếu nhập bằng luồng cũ");
+        if (!writeDecision.IsAllowed)
+            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         if (invoice.InventoryPosted)
         {
@@ -274,11 +307,20 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
 
             invoice.Lines.Add(new PurchaseInvoiceLine
             {
-                CompanyId = companyId, ProductId = product?.Id, Sku = sku, ProductName = name,
-                Quantity = input.Quantity, ReceivedQuantity = input.ReceivedQuantity,
-                UnitName = Clean(input.UnitName) ?? product?.Unit ?? "Cái", UnitCost = input.UnitCost,
-                DiscountAmount = lineDiscount, VatRate = vatRate, TaxAmount = lineTax,
-                LineTotal = taxable + lineTax, SerialNumbersJson = JsonSerializer.Serialize(serials), Notes = Clean(input.Notes)
+                CompanyId = companyId,
+                ProductId = product?.Id,
+                Sku = sku,
+                ProductName = name,
+                Quantity = input.Quantity,
+                ReceivedQuantity = input.ReceivedQuantity,
+                UnitName = Clean(input.UnitName) ?? product?.Unit ?? "Cái",
+                UnitCost = input.UnitCost,
+                DiscountAmount = lineDiscount,
+                VatRate = vatRate,
+                TaxAmount = lineTax,
+                LineTotal = taxable + lineTax,
+                SerialNumbersJson = JsonSerializer.Serialize(serials),
+                Notes = Clean(input.Notes)
             });
             subtotal += gross; discount += lineDiscount; tax += lineTax;
         }
@@ -297,9 +339,13 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
             paid += input.Amount;
             invoice.Payments.Add(new PurchasePayment
             {
-                CompanyId = companyId, Method = input.Method, PaymentAccountId = input.PaymentAccountId,
+                CompanyId = companyId,
+                Method = input.Method,
+                PaymentAccountId = input.PaymentAccountId,
                 PaymentAccount = input.PaymentAccountId.HasValue ? accounts[input.PaymentAccountId.Value] : null,
-                Amount = input.Amount, PaidAtUtc = input.PaidAtUtc.ToUniversalTime(), Notes = Clean(input.Notes)
+                Amount = input.Amount,
+                PaidAtUtc = input.PaidAtUtc.ToUniversalTime(),
+                Notes = Clean(input.Notes)
             });
         }
         if (paid > invoice.TotalAmount) return "Tổng tiền đã trả không được vượt tổng phiếu nhập.";
@@ -334,16 +380,26 @@ public sealed class PurchasesController(AppDbContext db, ICurrentUser currentUse
             product.ConcurrencyToken = Guid.NewGuid();
             db.StockMovements.Add(new StockMovement
             {
-                CompanyId = invoice.CompanyId, ProductId = product.Id, Type = StockMovementType.Purchase,
-                Quantity = line.ReceivedQuantity, UnitCost = netUnitCost, ReferenceType = "PurchaseInvoice",
-                ReferenceId = invoice.Id, Notes = invoice.Number, OccurredAtUtc = invoice.ReceivedAtUtc
+                CompanyId = invoice.CompanyId,
+                ProductId = product.Id,
+                Type = StockMovementType.Purchase,
+                Quantity = line.ReceivedQuantity,
+                UnitCost = netUnitCost,
+                ReferenceType = "PurchaseInvoice",
+                ReferenceId = invoice.Id,
+                Notes = invoice.Number,
+                OccurredAtUtc = invoice.ReceivedAtUtc
             });
             foreach (var serial in ParseSerials(line))
                 db.ProductSerials.Add(new ProductSerial
                 {
-                    CompanyId = invoice.CompanyId, ProductId = product.Id, SerialNumber = serial,
-                    Status = ProductSerialStatus.InStock, CostPrice = netUnitCost,
-                    PurchasedAtUtc = invoice.ReceivedAtUtc, PurchaseInvoiceLineId = line.Id
+                    CompanyId = invoice.CompanyId,
+                    ProductId = product.Id,
+                    SerialNumber = serial,
+                    Status = ProductSerialStatus.InStock,
+                    CostPrice = netUnitCost,
+                    PurchasedAtUtc = invoice.ReceivedAtUtc,
+                    PurchaseInvoiceLineId = line.Id
                 });
         }
         invoice.InventoryPosted = true;

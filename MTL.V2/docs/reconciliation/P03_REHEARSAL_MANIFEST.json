@@ -1,0 +1,110 @@
+{
+  "batchId": "P03-REHEARSAL-20261201-ZERO-OPENING-001",
+  "companyId": "ba6e4a76-7607-4823-92f3-bab3bd88b92c",
+  "asOfUtc": "2026-12-02T23:59:59+07:00",
+  "cutoverEffectiveAtUtc": "2026-12-01T00:00:00+07:00",
+  "reconciliationApprovalReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201",
+  "accounts": [
+    {
+      "id": "bd709d36-94ae-43e2-990d-5ca836ce9033",
+      "createIfMissing": false,
+      "code": "BANK-BIDV-BUI-QUANG-THAI",
+      "name": "BÙI QUANG THÁI",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
+      "id": "eda0e2f2-f744-424c-a672-f0078095a2e6",
+      "createIfMissing": false,
+      "code": "BANK-TECHCOMBANK-MTL",
+      "name": "HKD MY THO LAPTOP",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
+      "id": "46427c05-f2f6-4ee8-9d50-d9a9f0db0cf9",
+      "createIfMissing": false,
+      "code": "BANK-MBBANK-LY-THIEN-CHINH",
+      "name": "LÝ THỊ THIÊN CHINH",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
+      "id": "6446fabf-9526-41c6-bd2c-dbe3d38f8893",
+      "createIfMissing": false,
+      "code": "BANK-BIDV-DO-NGOC-THUY",
+      "name": "ĐỖ NGỌC THUÝ",
+      "accountType": "Bank",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    },
+    {
+      "id": "4711e102-38e9-46bd-8fc7-c1a1446420d1",
+      "createIfMissing": true,
+      "code": "CASH-MAIN",
+      "name": "QUỸ TIỀN MẶT",
+      "accountType": "Cash",
+      "currency": "VND",
+      "openingBalance": 0,
+      "ledgerStartAtUtc": "2026-12-01T00:00:00+07:00",
+      "cutoverAtUtc": "2026-12-01T00:00:00+07:00",
+      "reconciliationReference": "MGMT-ZERO-OPENING-20261201",
+      "evidenceReference": "USER-DIRECTIVE-ALL-ACCOUNTS-ZERO-20261201"
+    }
+  ],
+  "paymentMappings": [
+    {
+      "source": "SalesPayment",
+      "method": "Cash",
+      "financialAccountId": "4711e102-38e9-46bd-8fc7-c1a1446420d1",
+      "reason": "Người dùng phê duyệt ánh xạ giao dịch thu tiền mặt legacy vào quỹ CASH-MAIN cho rehearsal.",
+      "evidenceReference": "USER-APPROVAL-CASH-MAPPING-20261202"
+    },
+    {
+      "source": "PurchasePayment",
+      "method": "Cash",
+      "financialAccountId": "4711e102-38e9-46bd-8fc7-c1a1446420d1",
+      "reason": "Người dùng phê duyệt ánh xạ giao dịch chi tiền mặt legacy vào quỹ CASH-MAIN cho rehearsal.",
+      "evidenceReference": "USER-APPROVAL-CASH-MAPPING-20261202"
+    }
+  ],
+  "exclusions": [
+    {
+      "source": "SalesPayment",
+      "legacyRecordId": "a1ac075c-1bee-4425-a38f-5941d753fcc9",
+      "reason": "Phê duyệt loại giao dịch âm trước cutover khỏi canonical cash backfill; giữ nguyên dữ liệu legacy để điều tra.",
+      "evidenceReference": "USER-APPROVAL-EXCLUDE-PRECUTOVER-NEGATIVES-20261202"
+    },
+    {
+      "source": "SalesPayment",
+      "legacyRecordId": "a473f1b9-39c8-4ae7-a216-6d373e063f9e",
+      "reason": "Phê duyệt loại giao dịch âm trước cutover khỏi canonical cash backfill; giữ nguyên dữ liệu legacy để điều tra.",
+      "evidenceReference": "USER-APPROVAL-EXCLUDE-PRECUTOVER-NEGATIVES-20261202"
+    },
+    {
+      "source": "SalesPayment",
+      "legacyRecordId": "4cbc8726-e87c-431b-92a4-a24f4a4253f5",
+      "reason": "Phê duyệt loại giao dịch âm trước cutover khỏi canonical cash backfill; giữ nguyên dữ liệu legacy để điều tra.",
+      "evidenceReference": "USER-APPROVAL-EXCLUDE-PRECUTOVER-NEGATIVES-20261202"
+    }
+  ]
+}

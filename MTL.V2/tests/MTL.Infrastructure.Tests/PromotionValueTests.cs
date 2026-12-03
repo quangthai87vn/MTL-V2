@@ -8,6 +8,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public sealed class PromotionValueTests
 {
     [Fact]
@@ -17,7 +18,7 @@ public sealed class PromotionValueTests
         if (fixture is null) return;
 
         await using var scope = fixture;
-        var controller = new SalesController(scope.Db, scope.CurrentUser);
+        var controller = new SalesController(scope.Db, scope.CurrentUser, new TestLegacyFinancialWriteGuard());
         var request = new SavePromotionRequest(
             Name: $"Khuyến mãi 0 đồng {Guid.NewGuid():N}",
             Description: "Chương trình dùng để kiểm tra giá trị mặc định bằng 0.",

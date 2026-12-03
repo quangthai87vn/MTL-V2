@@ -7,6 +7,7 @@ using MTL.Domain.Catalog;
 using MTL.Domain.Common;
 using MTL.Domain.Companies;
 using MTL.Domain.Crm;
+using MTL.Domain.Finance;
 using MTL.Domain.Integrations;
 using MTL.Domain.Inventory;
 using MTL.Domain.Purchasing;
@@ -52,8 +53,27 @@ public sealed class AppDbContext(
     public DbSet<WooCommerceConnection> WooCommerceConnections => Set<WooCommerceConnection>();
     public DbSet<SyncJob> SyncJobs => Set<SyncJob>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<Payment> FinancialPayments => Set<Payment>();
+    public DbSet<PaymentSalesAllocation> PaymentSalesAllocations => Set<PaymentSalesAllocation>();
+    public DbSet<PaymentPurchaseAllocation> PaymentPurchaseAllocations => Set<PaymentPurchaseAllocation>();
+    public DbSet<PaymentTradeInAllocation> PaymentTradeInAllocations => Set<PaymentTradeInAllocation>();
+    public DbSet<PaymentRepairAllocationDetail> PaymentRepairAllocationDetails => Set<PaymentRepairAllocationDetail>();
+    public DbSet<PaymentSchedule> PaymentSchedules => Set<PaymentSchedule>();
+    public DbSet<PaymentRefund> PaymentRefunds => Set<PaymentRefund>();
+    public DbSet<FinancialLedgerEntry> FinancialLedgerEntries => Set<FinancialLedgerEntry>();
+    public DbSet<InternalTransfer> InternalTransfers => Set<InternalTransfer>();
+    public DbSet<RevenueEvent> RevenueEvents => Set<RevenueEvent>();
+    public DbSet<FinancialPeriod> FinancialPeriods => Set<FinancialPeriod>();
+    public DbSet<DailyCashClosing> DailyCashClosings => Set<DailyCashClosing>();
+    public DbSet<IdempotencyRequest> IdempotencyRequests => Set<IdempotencyRequest>();
+    public DbSet<CreditNote> CreditNotes => Set<CreditNote>();
+    public DbSet<WriteOff> WriteOffs => Set<WriteOff>();
+    public DbSet<DocumentOffset> DocumentOffsets => Set<DocumentOffset>();
+    public DbSet<FinanceReceivable> FinanceReceivables => Set<FinanceReceivable>();
+    public DbSet<FinanceDisbursement> FinanceDisbursements => Set<FinanceDisbursement>();
+    public DbSet<LegacyFinancialDecision> LegacyFinancialDecisions => Set<LegacyFinancialDecision>();
 
-    private Guid? CurrentCompanyId => currentUser.CompanyId;
+    internal Guid? CurrentCompanyId => currentUser.CompanyId;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -399,12 +419,24 @@ public sealed class AppDbContext(
             entity.Property(x => x.Action).HasMaxLength(50);
             entity.Property(x => x.EntityType).HasMaxLength(200);
         });
+
+        builder.ConfigureFinancialModel(this);
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        FinancialImmutabilityGuard.Ensure(ChangeTracker);
         AddAuditEntries();
-        return base.SaveChangesAsync(cancellationToken);
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(
+        bool acceptAllChangesOnSuccess,
+        CancellationToken cancellationToken = default)
+    {
+        FinancialImmutabilityGuard.Ensure(ChangeTracker);
+        AddAuditEntries();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     private void AddAuditEntries()

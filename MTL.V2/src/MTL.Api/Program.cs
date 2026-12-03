@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
+using MTL.Api.Controllers;
+using MTL.Application.Financial;
 using MTL.Domain.Identity;
 using MTL.Infrastructure;
 using MTL.Infrastructure.Persistence;
@@ -19,6 +21,13 @@ var cookieSecurePolicy = requireHttps
 
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
+builder.Services.AddOptions<FinancialCoreOptions>()
+    .Bind(builder.Configuration.GetSection(FinancialCoreOptions.SectionName))
+    .ValidateOnStart();
+builder.Services.Configure<RecoveryGatewayOptions>(
+    builder.Configuration.GetSection(RecoveryGatewayOptions.SectionName));
+builder.Services.AddHttpClient("RecoveryAgent", client =>
+    client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddInfrastructure(builder.Configuration);
 
 builder.Services.AddDataProtection()

@@ -4,6 +4,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\MTL.Application\MTL.Application.csproj" />
     <ProjectReference Include="..\MTL.Domain\MTL.Domain.csproj" />
   </ItemGroup>
 

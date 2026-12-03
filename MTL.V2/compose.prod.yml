@@ -28,6 +28,8 @@ services:
       Seed__CompanyCode: MTL
       Seed__AdminEmail: ${MTL_ADMIN_EMAIL:?Set MTL_ADMIN_EMAIL in .env}
       Seed__AdminPassword: ${MTL_ADMIN_PASSWORD:?Set MTL_ADMIN_PASSWORD in .env}
+      RecoveryGateway__BaseUrl: http://recovery-agent:8090/
+      RecoveryGateway__SharedSecret: ${MTL_RECOVERY_AGENT_KEY:?Set MTL_RECOVERY_AGENT_KEY in .env}
     volumes:
       - data-protection-keys:/keys
     depends_on:
@@ -39,6 +41,31 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+    restart: unless-stopped
+
+  recovery-agent:
+    image: ghcr.io/quangthai87vn/mtl-v2-recovery-agent:${RECOVERY_AGENT_TAG:-main}
+    environment:
+      Recovery__ExecutionEnabled: ${MTL_RECOVERY_EXECUTION_ENABLED:-false}
+      Recovery__SharedSecret: ${MTL_RECOVERY_AGENT_KEY:?Set MTL_RECOVERY_AGENT_KEY in .env}
+      Recovery__ComposeFile: /control/compose.prod.yml
+      Recovery__EnvFile: /control/.env
+      Recovery__BackupDirectory: /control/backups/postgres
+      Recovery__StateDirectory: /state
+      Recovery__ReleaseManifestDirectory: /control/deploy/releases
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./compose.prod.yml:/control/compose.prod.yml:ro
+      - ./.env:/control/.env:ro
+      - ./scripts:/control/scripts:ro
+      - ./deploy/releases:/control/deploy/releases:ro
+      - ./backups/postgres:/control/backups/postgres
+      - ./recovery-state:/state
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8090/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   web:

@@ -3,11 +3,13 @@ WORKDIR /src
 
 COPY global.json Directory.Build.props Directory.Packages.props MTL.V2.slnx ./
 COPY src/MTL.Domain/MTL.Domain.csproj src/MTL.Domain/
+COPY src/MTL.Application/MTL.Application.csproj src/MTL.Application/
 COPY src/MTL.Infrastructure/MTL.Infrastructure.csproj src/MTL.Infrastructure/
 COPY src/MTL.Api/MTL.Api.csproj src/MTL.Api/
 RUN dotnet restore src/MTL.Api/MTL.Api.csproj
 
 COPY src/MTL.Domain src/MTL.Domain
+COPY src/MTL.Application src/MTL.Application
 COPY src/MTL.Infrastructure src/MTL.Infrastructure
 COPY src/MTL.Api src/MTL.Api
 RUN dotnet publish src/MTL.Api/MTL.Api.csproj -c Release -o /app/publish --no-restore

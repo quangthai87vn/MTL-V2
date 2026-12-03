@@ -9,6 +9,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public sealed class SalesCustomerSelectionTests
 {
     [Fact]
@@ -47,7 +48,7 @@ public sealed class SalesCustomerSelectionTests
         var lookupOk = Assert.IsType<OkObjectResult>(selectedLookup.Result);
         Assert.Equal(selectedCustomer.Id, Assert.IsType<CustomerLookupResult>(lookupOk.Value).Id);
 
-        var salesController = new SalesController(scope.Db, scope.CurrentUser);
+        var salesController = new SalesController(scope.Db, scope.CurrentUser, new TestLegacyFinancialWriteGuard());
         var request = new CreateSalesInvoiceRequest(
             SalesInvoiceType.Sale,
             selectedCustomer.FullName,

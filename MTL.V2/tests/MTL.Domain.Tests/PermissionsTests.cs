@@ -26,5 +26,20 @@ public sealed class PermissionsTests
         Assert.Contains(Permissions.InventoryManage, Permissions.All);
         Assert.Contains(Permissions.SettingsManage, Permissions.All);
     }
+
+    [Fact]
+    public void Financial_foundation_permissions_are_defined()
+    {
+        Assert.Contains(Permissions.FinanceRead, Permissions.All);
+        Assert.Contains(Permissions.PaymentsPost, Permissions.All);
+        Assert.Contains(Permissions.PaymentsBackdate, Permissions.All);
+        Assert.Contains(Permissions.PaymentsRefund, Permissions.All);
+        Assert.Contains(Permissions.PaymentsReverse, Permissions.All);
+        Assert.Contains(Permissions.TransfersManage, Permissions.All);
+        Assert.Contains(Permissions.FinancialPeriodsClose, Permissions.All);
+        Assert.Contains(Permissions.FinancialPeriodsReopen, Permissions.All);
+        Assert.Contains(Permissions.FinancialAdjustmentsApprove, Permissions.All);
+        Assert.Contains(Permissions.FinancialCutoverManage, Permissions.All);
+    }
 }
 

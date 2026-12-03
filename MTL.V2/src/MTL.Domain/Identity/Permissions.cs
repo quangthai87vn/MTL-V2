@@ -20,6 +20,16 @@ public static class Permissions
     public const string InventoryRead = "inventory.read";
     public const string InventoryManage = "inventory.manage";
     public const string ReportsRead = "reports.read";
+    public const string FinanceRead = "finance.read";
+    public const string PaymentsPost = "finance.payments.post";
+    public const string PaymentsBackdate = "finance.payments.backdate";
+    public const string PaymentsRefund = "finance.payments.refund";
+    public const string PaymentsReverse = "finance.payments.reverse";
+    public const string TransfersManage = "finance.transfers.manage";
+    public const string FinancialPeriodsClose = "finance.periods.close";
+    public const string FinancialPeriodsReopen = "finance.periods.reopen";
+    public const string FinancialAdjustmentsApprove = "finance.adjustments.approve";
+    public const string FinancialCutoverManage = "finance.cutover.manage";
     public const string SettingsManage = "settings.manage";
     public const string AuditRead = "audit.read";
 
@@ -43,6 +53,16 @@ public static class Permissions
         InventoryRead,
         InventoryManage,
         ReportsRead,
+        FinanceRead,
+        PaymentsPost,
+        PaymentsBackdate,
+        PaymentsRefund,
+        PaymentsReverse,
+        TransfersManage,
+        FinancialPeriodsClose,
+        FinancialPeriodsReopen,
+        FinancialAdjustmentsApprove,
+        FinancialCutoverManage,
         SettingsManage,
         AuditRead
     ];

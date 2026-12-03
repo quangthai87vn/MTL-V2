@@ -11,6 +11,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public sealed class ProductUpdateTests
 {
     [Fact]

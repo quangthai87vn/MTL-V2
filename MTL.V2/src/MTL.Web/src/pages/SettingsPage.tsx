@@ -1,6 +1,7 @@
-import { AlertTriangle, Building2, CalendarClock, CheckCircle2, ImagePlus, KeyRound, ReceiptText, RefreshCw, Save, Store, Upload } from 'lucide-react'
+import { AlertTriangle, Building2, CalendarClock, CheckCircle2, DatabaseBackup, ExternalLink, ImagePlus, KeyRound, ReceiptText, RefreshCw, RotateCcw, Save, ShieldCheck, Store, Upload, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { api } from '../lib/api'
 import type { CompanySettings, InvoiceSettings } from '../types'
@@ -16,8 +17,47 @@ type WooConfiguration = {
   lastError?: string
 }
 
+type RecoveryStatus = {
+  agentHealthy: boolean
+  executionEnabled: boolean
+  target?: {
+    releaseId: string
+    displayName: string
+    commitSha: string
+    imageTag: string
+    apiManifestDigest: string
+    webManifestDigest: string
+    apiRuntimeDigest: string
+    webRuntimeDigest: string
+    ciRunUrl: string
+    maximumTestedDatabaseMigration: string
+    verifiedAtUtc: string
+    notes: string
+  }
+  preflight: {
+    compatible: boolean
+    latestDatabaseMigration?: string
+    canonicalWriterRecordCount: number
+    latestBackupFile?: string
+    blockers: string[]
+    checks: string[]
+  }
+  lastOperation?: {
+    id: string
+    state: 'Pending' | 'BackingUp' | 'Switching' | 'Succeeded' | 'Failed'
+    targetReleaseId: string
+    requestedBy: string
+    reason: string
+    requestedAtUtc: string
+    completedAtUtc?: string
+    backupFile?: string
+    message?: string
+  }
+}
+
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice'>('woo')
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'recovery'>('woo')
+  const { user } = useAuth()
   return <>
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
     <div className="settings-grid">
@@ -25,10 +65,118 @@ export function SettingsPage() {
         <button className={tab === 'woo' ? 'is-active' : ''} onClick={() => setTab('woo')}><Store /> WooCommerce</button>
         <button className={tab === 'company' ? 'is-active' : ''} onClick={() => setTab('company')}><KeyRound /> Thông tin công ty</button>
         <button className={tab === 'invoice' ? 'is-active' : ''} onClick={() => setTab('invoice')}><ReceiptText /> Hóa đơn</button>
+        {user?.roles.includes('Administrator') && <button className={tab === 'recovery' ? 'is-active' : ''} onClick={() => setTab('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'woo' ? <WooSettingsForm /> : tab === 'company' ? <CompanySettingsForm /> : <InvoiceSettingsForm />}
+      {tab === 'woo' ? <WooSettingsForm /> : tab === 'company' ? <CompanySettingsForm /> : tab === 'invoice' ? <InvoiceSettingsForm /> : <RecoverySettingsForm />}
     </div>
   </>
+}
+
+function RecoverySettingsForm() {
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const query = useQuery({
+    queryKey: ['system-recovery-status'],
+    queryFn: () => api.get<RecoveryStatus>('/api/system-recovery/status'),
+    refetchInterval: (state) => {
+      const operation = state.state.data?.lastOperation
+      return operation && ['Pending', 'BackingUp', 'Switching'].includes(operation.state) ? 3000 : 15000
+    },
+  })
+  const mutation = useMutation({
+    mutationFn: () => api.post('/api/system-recovery/rollback', {
+      releaseId: query.data?.target?.releaseId,
+      reason,
+      confirmation,
+    }),
+    onSuccess: () => {
+      setConfirmOpen(false)
+      setReason('')
+      setConfirmation('')
+      void query.refetch()
+    },
+  })
+  const status = query.data
+  const target = status?.target
+  const operationRunning = status?.lastOperation && ['Pending', 'BackingUp', 'Switching'].includes(status.lastOperation.state)
+  const requiredConfirmation = target ? `QUAY VE ${target.releaseId}` : ''
+  const canExecute = Boolean(status?.executionEnabled && status.preflight.compatible && target && !operationRunning)
+
+  return <section className="panel settings-form recovery-settings-form">
+    <div className="panel-heading"><div><span className="eyebrow">SYSTEM RECOVERY</span><h2>Khôi phục phiên bản an toàn</h2><p>Quay API và Web về image GitHub bất biến; database luôn được giữ nguyên.</p></div><ShieldCheck size={30} /></div>
+    {query.isError && <div className="form-alert">{query.error.message}</div>}
+    {mutation.isError && <div className="form-alert">{mutation.error.message}</div>}
+    {mutation.isSuccess && <div className="form-success">Yêu cầu đã được Recovery Agent tiếp nhận. Hệ thống đang tự kiểm tra và theo dõi health.</div>}
+    {status && <>
+      <div className={`recovery-guard ${status.preflight.compatible ? 'is-safe' : 'is-blocked'}`}>
+        {status.preflight.compatible ? <CheckCircle2 size={22} /> : <AlertTriangle size={22} />}
+        <div><strong>{status.preflight.compatible ? 'Đủ điều kiện quay về code an toàn' : 'Đang chặn thao tác quay lui'}</strong><span>{status.executionEnabled ? 'Recovery Agent đã được mở khóa trên máy chủ.' : 'Recovery Agent đang khóa thao tác thật theo mặc định.'}</span></div>
+      </div>
+
+      {target && <div className="recovery-release-card">
+        <div><span>Phiên bản an toàn đã xác minh</span><h3>{target.displayName}</h3><code>{target.commitSha}</code></div>
+        <div className="recovery-release-links"><a href={`https://github.com/quangthai87vn/MTL-V2/commit/${target.commitSha}`} target="_blank" rel="noreferrer">Xem commit <ExternalLink size={14} /></a><a href={target.ciRunUrl} target="_blank" rel="noreferrer">CI đã chạy <ExternalLink size={14} /></a></div>
+        <dl>
+          <div><dt>Image tag</dt><dd>{target.imageTag}</dd></div>
+          <div><dt>API digest</dt><dd>{shortDigest(target.apiManifestDigest)}</dd></div>
+          <div><dt>Web digest</dt><dd>{shortDigest(target.webManifestDigest)}</dd></div>
+          <div><dt>API runtime (amd64)</dt><dd>{shortDigest(target.apiRuntimeDigest)}</dd></div>
+          <div><dt>Web runtime (amd64)</dt><dd>{shortDigest(target.webRuntimeDigest)}</dd></div>
+          <div><dt>Migration tối đa đã thử</dt><dd>{target.maximumTestedDatabaseMigration}</dd></div>
+        </dl>
+        <p>{target.notes}</p>
+      </div>}
+
+      <div className="recovery-check-grid">
+        <article><DatabaseBackup size={20} /><div><span>Database hiện tại</span><strong>{status.preflight.latestDatabaseMigration ?? 'Không đọc được'}</strong></div></article>
+        <article><ShieldCheck size={20} /><div><span>Giao dịch Core mới</span><strong>{status.preflight.canonicalWriterRecordCount}</strong></div></article>
+        <article><DatabaseBackup size={20} /><div><span>Backup gần nhất</span><strong>{fileName(status.preflight.latestBackupFile) ?? 'Chưa có'}</strong></div></article>
+      </div>
+
+      {(status.preflight.blockers.length > 0 || status.preflight.checks.length > 0) && <div className="recovery-check-list">
+        {status.preflight.blockers.map((item) => <div className="is-blocker" key={item}><AlertTriangle size={16} /> {item}</div>)}
+        {status.preflight.checks.map((item) => <div key={item}><CheckCircle2 size={16} /> {item}</div>)}
+      </div>}
+
+      {status.lastOperation && <div className={`recovery-operation is-${status.lastOperation.state.toLowerCase()}`}>
+        <div><RefreshCw size={18} className={operationRunning ? 'spin' : ''} /><strong>{operationLabel(status.lastOperation.state)}</strong></div>
+        <p>{status.lastOperation.message}</p>
+        <small>{new Date(status.lastOperation.requestedAtUtc).toLocaleString('vi-VN')} · {status.lastOperation.requestedBy}</small>
+      </div>}
+
+      <div className="recovery-warning"><AlertTriangle size={18} /><p><strong>Nút này không restore hoặc hạ migration database.</strong> Trước khi chuyển image, hệ thống tạo một bản dump PostgreSQL. Nếu health check thất bại, API/Web được trả lại đúng image đang chạy trước thao tác.</p></div>
+      <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => void query.refetch()} disabled={query.isFetching}><RefreshCw size={17} className={query.isFetching ? 'spin' : ''} /> Kiểm tra lại</button><button type="button" className="danger-button" onClick={() => setConfirmOpen(true)} disabled={!canExecute}><RotateCcw size={17} /> Quay về bản an toàn</button></div>
+    </>}
+
+    {confirmOpen && target && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmOpen(false) }}>
+      <form className="modal-card recovery-confirm-dialog" onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
+        <div className="modal-head"><div><span className="eyebrow">XÁC NHẬN KHẨN CẤP</span><h2>Quay về {target.displayName}</h2></div><button className="icon-button" type="button" onClick={() => setConfirmOpen(false)} aria-label="Đóng"><X size={20} /></button></div>
+        <div className="form-warning">Thao tác sẽ restart API và Web. Database không bị restore, xóa hoặc hạ migration.</div>
+        <div className="form-stack">
+          <label><span>Lý do quay lui *</span><textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={4} placeholder="Mô tả lỗi hoặc sai lệch cần tránh (ít nhất 20 ký tự)…" required /></label>
+          <label><span>Nhập chính xác để xác nhận *</span><code className="recovery-confirm-code">{requiredConfirmation}</code><input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" required /></label>
+        </div>
+        <div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setConfirmOpen(false)}>Hủy</button><button className="danger-button" disabled={mutation.isPending || reason.trim().length < 20 || confirmation.trim() !== requiredConfirmation}><RotateCcw size={17} /> {mutation.isPending ? 'Đang gửi…' : 'Xác nhận quay về'}</button></div>
+      </form>
+    </div>}
+  </section>
+}
+
+function shortDigest(value: string) {
+  return value.length > 28 ? `${value.slice(0, 19)}…${value.slice(-8)}` : value
+}
+
+function fileName(value?: string) {
+  return value?.split(/[\\/]/).pop()
+}
+
+function operationLabel(state: NonNullable<RecoveryStatus['lastOperation']>['state']) {
+  if (state === 'Pending') return 'Đang chờ thực thi'
+  if (state === 'BackingUp') return 'Đang sao lưu database'
+  if (state === 'Switching') return 'Đang chuyển phiên bản'
+  if (state === 'Succeeded') return 'Khôi phục thành công'
+  return 'Khôi phục thất bại'
 }
 
 function InvoiceSettingsForm() {

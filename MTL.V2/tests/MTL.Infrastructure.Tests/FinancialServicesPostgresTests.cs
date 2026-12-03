@@ -1,0 +1,587 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using MTL.Application.Financial;
+using MTL.Domain.Companies;
+using MTL.Domain.Crm;
+using MTL.Domain.Finance;
+using MTL.Domain.Sales;
+using MTL.Infrastructure.Financial;
+using MTL.Infrastructure.Identity;
+using MTL.Infrastructure.Persistence;
+using Xunit;
+
+namespace MTL.Infrastructure.Tests;
+
+[Collection(FinancialPostgresCollection.Name)]
+public sealed class FinancialServicesPostgresTests
+{
+    private static readonly DateTimeOffset EffectiveAtUtc = new(2026, 12, 2, 2, 0, 0, TimeSpan.Zero);
+
+    [PostgresFact]
+    public async Task PaymentPost_IsAtomicAndIdempotent_AndRejectsFingerprintReuse()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var context = CommandContext(seed, "payment-post", "payment-001", EffectiveAtUtc, 'a');
+        var command = Receipt(seed, "PT-001", 1_000_000m,
+            [new SalesPaymentAllocationRequest(seed.InvoiceId, 1_000_000m, FinancialAllocationPurpose.Settlement)]);
+
+        var first = await services.Payment.PostAsync(context, command);
+        var replay = await services.Payment.PostAsync(context, command);
+
+        Assert.False(first.IsReplay);
+        Assert.True(replay.IsReplay);
+        Assert.Equal(first.Value.PaymentId, replay.Value.PaymentId);
+        Assert.Equal(1, await db.FinancialPayments.CountAsync());
+        Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(1, await db.PaymentSalesAllocations.CountAsync());
+        Assert.Equal(1, await db.IdempotencyRequests.CountAsync());
+
+        var conflict = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+            services.Payment.PostAsync(context with { PayloadFingerprint = Fingerprint('b') }, command));
+        Assert.Equal(FinancialErrorCodes.IdempotencyFingerprintConflict, conflict.Code);
+    }
+
+    [PostgresFact]
+    public async Task PaymentPost_RollsBackEveryFinancialRow_WhenGroupedAllocationsExceedDocument()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var context = CommandContext(seed, "payment-post", "payment-invalid", EffectiveAtUtc, 'c');
+        var command = Receipt(seed, "PT-INVALID", 1_500_000m,
+            [
+                new SalesPaymentAllocationRequest(seed.InvoiceId, 600_000m, FinancialAllocationPurpose.Settlement),
+                new SalesPaymentAllocationRequest(seed.InvoiceId, 500_001m, FinancialAllocationPurpose.Settlement)
+            ]);
+
+        var exception = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+            services.Payment.PostAsync(context, command));
+
+        Assert.Equal(FinancialErrorCodes.AllocationExceedsAvailable, exception.Code);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(0, await db.PaymentSalesAllocations.CountAsync());
+        Assert.Equal(0, await db.IdempotencyRequests.CountAsync());
+        Assert.Equal(0, await db.FinancialPeriods.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task PostedFinancialRecords_RejectDirectMutationAndDeletion()
+    {
+        var seed = await ResetDatabaseAsync();
+        Guid paymentId;
+        Guid ledgerId;
+        await using (var db = CreateContext(seed))
+        {
+            var services = CreateServices(db, seed);
+            var posted = await services.Payment.PostAsync(
+                CommandContext(seed, "payment-post", "immutable-source", EffectiveAtUtc, '0'),
+                Receipt(seed, "PT-IMMUTABLE", 1_000_000m));
+            paymentId = posted.Value.PaymentId;
+            ledgerId = posted.Value.LedgerEntryId!.Value;
+        }
+
+        await using (var mutationDb = CreateContext(seed))
+        {
+            var payment = await mutationDb.FinancialPayments.SingleAsync(item => item.Id == paymentId);
+            payment.Amount = 999_999m;
+            var mutation = await Assert.ThrowsAsync<FinancialServiceException>(() => mutationDb.SaveChangesAsync());
+            Assert.Equal(FinancialErrorCodes.ResourceStateInvalid, mutation.Code);
+        }
+
+        await using (var deletionDb = CreateContext(seed))
+        {
+            var ledger = await deletionDb.FinancialLedgerEntries.SingleAsync(item => item.Id == ledgerId);
+            deletionDb.FinancialLedgerEntries.Remove(ledger);
+            var deletion = await Assert.ThrowsAsync<FinancialServiceException>(() => deletionDb.SaveChangesAsync());
+            Assert.Equal(FinancialErrorCodes.ResourceStateInvalid, deletion.Code);
+        }
+
+        await using var verify = CreateContext(seed);
+        Assert.Equal(1_000_000m, (await verify.FinancialPayments.SingleAsync()).Amount);
+        Assert.False((await verify.FinancialLedgerEntries.SingleAsync()).IsDeleted);
+    }
+
+    [PostgresFact]
+    public async Task Refunds_AreCappedAndLedgerNetsToZeroAfterFullRefund()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var posted = await services.Payment.PostAsync(
+            CommandContext(seed, "payment-post", "refund-source", EffectiveAtUtc, 'd'),
+            Receipt(seed, "PT-REFUND-SOURCE", 1_000_000m));
+
+        await services.Adjustment.RefundAsync(
+            CommandContext(seed, "payment-refund", "refund-300", EffectiveAtUtc, 'e'),
+            new RefundPaymentCommand(
+                posted.Value.PaymentId,
+                "HT-300",
+                seed.CashAccountId,
+                300_000m,
+                FinancialPaymentMethod.Cash,
+                RefundSource.UnallocatedPayment,
+                EffectiveAtUtc,
+                "Partial refund"));
+
+        var overRefund = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+            services.Adjustment.RefundAsync(
+                CommandContext(seed, "payment-refund", "refund-over", EffectiveAtUtc, 'f'),
+                new RefundPaymentCommand(
+                    posted.Value.PaymentId,
+                    "HT-OVER",
+                    seed.CashAccountId,
+                    700_001m,
+                    FinancialPaymentMethod.Cash,
+                    RefundSource.UnallocatedPayment,
+                    EffectiveAtUtc,
+                    "Must fail")));
+        Assert.Equal(FinancialErrorCodes.RefundExceedsRefundable, overRefund.Code);
+
+        await services.Adjustment.RefundAsync(
+            CommandContext(seed, "payment-refund", "refund-700", EffectiveAtUtc, '1'),
+            new RefundPaymentCommand(
+                posted.Value.PaymentId,
+                "HT-700",
+                seed.CashAccountId,
+                700_000m,
+                FinancialPaymentMethod.Cash,
+                RefundSource.UnallocatedPayment,
+                EffectiveAtUtc,
+                "Final refund"));
+
+        db.ChangeTracker.Clear();
+        var original = await db.FinancialPayments.SingleAsync(item => item.Id == posted.Value.PaymentId);
+        Assert.Equal(PaymentStatus.Refunded, original.Status);
+        Assert.Equal(2, await db.PaymentRefunds.CountAsync());
+        Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+        Assert.DoesNotContain(await db.IdempotencyRequests.ToListAsync(), item => item.IdempotencyKey == "refund-over");
+    }
+
+    [PostgresFact]
+    public async Task Reversal_RestoresDocumentOutstanding_AndOffsetsLedger()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var posted = await services.Payment.PostAsync(
+            CommandContext(seed, "payment-post", "reverse-source", EffectiveAtUtc, '2'),
+            Receipt(seed, "PT-REVERSE-SOURCE", 1_000_000m,
+                [new SalesPaymentAllocationRequest(seed.InvoiceId, 1_000_000m, FinancialAllocationPurpose.Settlement)]));
+
+        await services.Adjustment.ReverseAsync(
+            CommandContext(seed, "payment-reverse", "reverse-payment", EffectiveAtUtc, '3'),
+            new ReversePaymentCommand(posted.Value.PaymentId, "DP-001", EffectiveAtUtc, "Operator correction"));
+
+        db.ChangeTracker.Clear();
+        var source = await db.FinancialPayments.SingleAsync(item => item.Id == posted.Value.PaymentId);
+        Assert.Equal(PaymentStatus.Reversed, source.Status);
+        Assert.Equal(2, await db.FinancialPayments.CountAsync());
+        Assert.Equal(2, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+        Assert.Equal(2, await db.PaymentSalesAllocations.CountAsync());
+        Assert.Equal(1_000_000m, await new FinancialPositionReader(db).GetSalesOutstandingAsync(seed.InvoiceId, default));
+    }
+
+    [PostgresFact]
+    public async Task InternalTransfer_PostAndReverse_NeverCreatesRevenueOrNetCash()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var posted = await services.Transfer.PostAsync(
+            CommandContext(seed, "internal-transfer", "transfer-post", EffectiveAtUtc, '4'),
+            new PostInternalTransferCommand(
+                "CK-001",
+                seed.CashAccountId,
+                seed.BankAccountId,
+                500_000m,
+                "VND",
+                EffectiveAtUtc,
+                "Deposit cash to bank"));
+
+        Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+        Assert.Equal(0, await db.RevenueEvents.CountAsync());
+
+        await services.Transfer.ReverseAsync(
+            CommandContext(seed, "internal-transfer-reverse", "transfer-reverse", EffectiveAtUtc, '5'),
+            new ReverseInternalTransferCommand(posted.Value.TransferId, "CK-001-R", EffectiveAtUtc, "Correction"));
+
+        db.ChangeTracker.Clear();
+        Assert.Equal(4, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+        Assert.Equal(0, await db.RevenueEvents.CountAsync());
+        Assert.Equal(
+            InternalTransferStatus.Reversed,
+            (await db.InternalTransfers.SingleAsync(item => item.Id == posted.Value.TransferId)).Status);
+    }
+
+    [PostgresFact]
+    public async Task ClosedAccountPeriod_BlocksLaterPostingUntilExplicitReopen()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        await services.Period.CloseAsync(
+            CommandContext(seed, "period-close", "close-cash", EffectiveAtUtc, '6'),
+            new CloseFinancialPeriodCommand(
+                FinancialPeriodScope.FinancialAccount,
+                FinancialBusinessTime.ToBusinessDate(EffectiveAtUtc),
+                seed.CashAccountId,
+                0m,
+                null));
+
+        var blocked = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+            services.Payment.PostAsync(
+                CommandContext(seed, "payment-post", "closed-period-payment", EffectiveAtUtc, '7'),
+                Receipt(seed, "PT-CLOSED", 100_000m)));
+
+        Assert.Equal(FinancialErrorCodes.PeriodClosed, blocked.Code);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.DoesNotContain(await db.IdempotencyRequests.ToListAsync(), item => item.IdempotencyKey == "closed-period-payment");
+
+        var periodId = await db.FinancialPeriods
+            .Where(item => item.Scope == FinancialPeriodScope.FinancialAccount &&
+                item.FinancialAccountId == seed.CashAccountId)
+            .Select(item => item.Id)
+            .SingleAsync();
+        await services.Period.ReopenAsync(
+            CommandContext(seed, "period-reopen", "reopen-cash", EffectiveAtUtc, 'd'),
+            new ReopenFinancialPeriodCommand(periodId, "Approved correction window"));
+        await services.Payment.PostAsync(
+            CommandContext(seed, "payment-post", "reopened-period-payment", EffectiveAtUtc, 'e'),
+            Receipt(seed, "PT-REOPENED", 100_000m));
+
+        Assert.Equal(1, await db.FinancialPayments.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task LaterAllocation_ChangesSettlementWithoutCreatingSecondCashEntry()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var posted = await services.Payment.PostAsync(
+            CommandContext(seed, "payment-post", "unallocated-source", EffectiveAtUtc, 'f'),
+            Receipt(seed, "PT-UNALLOCATED", 1_000_000m));
+
+        var allocated = await services.Allocation.AllocateAsync(
+            CommandContext(seed, "payment-allocation", "allocate-later", EffectiveAtUtc, '1'),
+            new AllocatePaymentCommand(
+                posted.Value.PaymentId,
+                PaymentAllocationTargetType.SalesInvoice,
+                seed.InvoiceId,
+                400_000m,
+                FinancialAllocationPurpose.Deposit,
+                EffectiveAtUtc));
+
+        Assert.Equal(400_000m, allocated.Value.AllocatedAmount);
+        Assert.Equal(600_000m, allocated.Value.UnallocatedAmount);
+        Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(1_000_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+    }
+
+    [PostgresFact]
+    public async Task RevenueRecognitionAndReversal_NeverCreateCashflow()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var recognition = await services.Revenue.RecognizeAsync(
+            CommandContext(seed, "revenue-recognition", "recognize-revenue", EffectiveAtUtc, '2'),
+            new RecognizeRevenueCommand(seed.InvoiceId, null, 1_000_000m, EffectiveAtUtc));
+
+        await services.Revenue.ReverseAsync(
+            CommandContext(seed, "revenue-reversal", "reverse-revenue", EffectiveAtUtc, '3'),
+            new ReverseRevenueCommand(recognition.Value.RevenueEventId, EffectiveAtUtc, "Delivery was reverted"));
+
+        db.ChangeTracker.Clear();
+        Assert.Equal(2, await db.RevenueEvents.CountAsync());
+        Assert.Equal(
+            FinancialRecordStatus.Reversed,
+            (await db.RevenueEvents.SingleAsync(item => item.Id == recognition.Value.RevenueEventId)).Status);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentCollections_CannotOverAllocateSameInvoice()
+    {
+        var seed = await ResetDatabaseAsync();
+        var first = RunConcurrentCollectionAsync(seed, "PT-CONCURRENT-1", "concurrent-1", '8');
+        var second = RunConcurrentCollectionAsync(seed, "PT-CONCURRENT-2", "concurrent-2", '9');
+
+        var outcomes = await Task.WhenAll(first, second);
+
+        Assert.Equal(1, outcomes.Count(item => item));
+        await using var verify = CreateContext(seed);
+        Assert.Equal(1, await verify.FinancialPayments.CountAsync());
+        Assert.Equal(1, await verify.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(700_000m, await verify.PaymentSalesAllocations.SumAsync(item => item.Amount));
+    }
+
+    [PostgresFact]
+    public async Task ConcurrentRefunds_CannotExceedOriginalPayment()
+    {
+        var seed = await ResetDatabaseAsync();
+        Guid paymentId;
+        await using (var db = CreateContext(seed))
+        {
+            var services = CreateServices(db, seed);
+            var posted = await services.Payment.PostAsync(
+                CommandContext(seed, "payment-post", "concurrent-refund-source", EffectiveAtUtc, 'a'),
+                Receipt(seed, "PT-CONCURRENT-REFUND", 1_000_000m));
+            paymentId = posted.Value.PaymentId;
+        }
+
+        var first = RunConcurrentRefundAsync(seed, paymentId, "HT-CONCURRENT-1", "concurrent-refund-1", 'b');
+        var second = RunConcurrentRefundAsync(seed, paymentId, "HT-CONCURRENT-2", "concurrent-refund-2", 'c');
+        var outcomes = await Task.WhenAll(first, second);
+
+        Assert.Equal(1, outcomes.Count(item => item));
+        await using var verify = CreateContext(seed);
+        Assert.Equal(1, await verify.PaymentRefunds.CountAsync());
+        Assert.Equal(700_000m, await verify.PaymentRefunds.SumAsync(item => item.Amount));
+        Assert.Equal(300_000m, await verify.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+    }
+
+    [PostgresFact]
+    public async Task ScheduledPayment_DoesNotCreatePaymentOrLedgerBalance()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        db.PaymentSchedules.Add(new PaymentSchedule
+        {
+            CompanyId = seed.CompanyId,
+            SalesInvoiceId = seed.InvoiceId,
+            PayerKind = FinancialPartyKind.Customer,
+            CustomerId = seed.CustomerId,
+            ExpectedFinancialAccountId = seed.CashAccountId,
+            Purpose = FinancialPaymentPurpose.Deposit,
+            ExpectedMethod = FinancialPaymentMethod.Cash,
+            ExpectedAmount = 500_000m,
+            ExpectedAtUtc = EffectiveAtUtc.AddDays(1),
+            Status = PaymentScheduleStatus.Pending
+        });
+
+        await db.SaveChangesAsync();
+
+        Assert.Equal(1, await db.PaymentSchedules.CountAsync());
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    private static async Task<bool> RunConcurrentCollectionAsync(
+        SeedData seed,
+        string number,
+        string key,
+        char fingerprint)
+    {
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        try
+        {
+            await services.Payment.PostAsync(
+                CommandContext(seed, "payment-post", key, EffectiveAtUtc, fingerprint),
+                Receipt(seed, number, 700_000m,
+                    [new SalesPaymentAllocationRequest(seed.InvoiceId, 700_000m, FinancialAllocationPurpose.Settlement)]));
+            return true;
+        }
+        catch (FinancialServiceException exception)
+            when (exception.Code == FinancialErrorCodes.AllocationExceedsAvailable)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> RunConcurrentRefundAsync(
+        SeedData seed,
+        Guid paymentId,
+        string number,
+        string key,
+        char fingerprint)
+    {
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        try
+        {
+            await services.Adjustment.RefundAsync(
+                CommandContext(seed, "payment-refund", key, EffectiveAtUtc, fingerprint),
+                new RefundPaymentCommand(
+                    paymentId,
+                    number,
+                    seed.CashAccountId,
+                    700_000m,
+                    FinancialPaymentMethod.Cash,
+                    RefundSource.UnallocatedPayment,
+                    EffectiveAtUtc,
+                    "Concurrent refund test"));
+            return true;
+        }
+        catch (FinancialServiceException exception)
+            when (exception.Code is FinancialErrorCodes.RefundExceedsRefundable or FinancialErrorCodes.ResourceStateInvalid)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<SeedData> ResetDatabaseAsync()
+    {
+        var seed = new SeedData(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid());
+        await using var db = CreateContext(seed);
+        await db.Database.EnsureDeletedAsync();
+        Assert.True(await db.Database.EnsureCreatedAsync());
+        db.Companies.Add(new Company
+        {
+            Id = seed.CompanyId,
+            Name = "Financial Services Test",
+            Code = $"FST-{seed.CompanyId:N}"
+        });
+        db.Customers.Add(new Customer
+        {
+            Id = seed.CustomerId,
+            CompanyId = seed.CompanyId,
+            Code = "KH-TEST",
+            FullName = "Financial Test Customer"
+        });
+        db.PaymentAccounts.AddRange(
+            new PaymentAccount
+            {
+                Id = seed.CashAccountId,
+                CompanyId = seed.CompanyId,
+                Code = "CASH-TEST",
+                Name = "Test Cash",
+                AccountType = FinancialAccountType.Cash
+            },
+            new PaymentAccount
+            {
+                Id = seed.BankAccountId,
+                CompanyId = seed.CompanyId,
+                Code = "BANK-TEST",
+                Name = "Test Bank",
+                AccountType = FinancialAccountType.Bank
+            });
+        db.SalesInvoices.Add(new SalesInvoice
+        {
+            Id = seed.InvoiceId,
+            CompanyId = seed.CompanyId,
+            Number = "HD-TEST",
+            CustomerId = seed.CustomerId,
+            CustomerName = "Financial Test Customer",
+            Status = InvoiceStatus.Confirmed,
+            TotalAmount = 1_000_000m
+        });
+        await db.SaveChangesAsync();
+        return seed;
+    }
+
+    private static ServiceBundle CreateServices(AppDbContext db, SeedData seed)
+    {
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var clock = new TestFinancialClock(EffectiveAtUtc);
+        var authorization = new AllowAllFinancialAuthorization();
+        var executor = new FinancialCommandExecutor(
+            db,
+            user,
+            Options.Create(new FinancialCoreOptions { Enabled = true }));
+        var guard = new FinancialPeriodGuard(db);
+        var locks = new FinancialLockManager(db);
+        var posting = new FinancialPostingService(db, clock);
+        var positions = new FinancialPositionReader(db);
+        return new ServiceBundle(
+            new PaymentService(db, executor, guard, locks, posting, authorization, clock, positions),
+            new PaymentAllocationService(db, executor, guard, locks, authorization, clock, positions),
+            new PaymentAdjustmentService(db, executor, guard, locks, posting, authorization, clock, positions),
+            new InternalTransferService(db, executor, guard, locks, posting, authorization, clock),
+            new RevenueRecognitionService(db, executor, guard, locks, authorization, clock),
+            new FinancialPeriodService(db, executor, guard, locks, authorization, clock));
+    }
+
+    private static AppDbContext CreateContext(SeedData seed)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(PostgresTestEnvironment.GetRequiredConnectionString())
+            .EnableDetailedErrors()
+            .Options;
+        return new AppDbContext(options, new TestCurrentUser(seed.CompanyId, seed.ActorUserId));
+    }
+
+    private static PostPaymentCommand Receipt(
+        SeedData seed,
+        string number,
+        decimal amount,
+        IReadOnlyCollection<SalesPaymentAllocationRequest>? allocations = null) =>
+        new(
+            number,
+            PaymentKind.Receipt,
+            PaymentDirection.Inbound,
+            FinancialBusinessSource.Sale,
+            FinancialPaymentPurpose.ImmediatePayment,
+            FinancialPaymentMethod.Cash,
+            new FinancialPartyReference(FinancialPartyKind.Customer, CustomerId: seed.CustomerId),
+            seed.CashAccountId,
+            amount,
+            "VND",
+            EffectiveAtUtc,
+            SalesAllocations: allocations);
+
+    private static FinancialCommandContext CommandContext(
+        SeedData seed,
+        string scope,
+        string key,
+        DateTimeOffset effectiveAtUtc,
+        char fingerprint) =>
+        new(
+            seed.CompanyId,
+            seed.ActorUserId,
+            scope,
+            key,
+            Fingerprint(fingerprint),
+            effectiveAtUtc,
+            $"test-{key}");
+
+    private static string Fingerprint(char value) => new(value, 64);
+
+    private sealed record SeedData(
+        Guid CompanyId,
+        Guid ActorUserId,
+        Guid CustomerId,
+        Guid CashAccountId,
+        Guid BankAccountId,
+        Guid InvoiceId);
+
+    private sealed record ServiceBundle(
+        IPaymentService Payment,
+        IPaymentAllocationService Allocation,
+        IPaymentAdjustmentService Adjustment,
+        IInternalTransferService Transfer,
+        IRevenueRecognitionService Revenue,
+        IFinancialPeriodService Period);
+
+    private sealed class TestCurrentUser(Guid companyId, Guid actorUserId) : ICurrentUser
+    {
+        public Guid? UserId { get; } = actorUserId;
+        public Guid? CompanyId { get; } = companyId;
+        public string? Email => "financial-services-test@localhost";
+        public bool IsAuthenticated => true;
+    }
+
+    private sealed class TestFinancialClock(DateTimeOffset now) : IFinancialClock
+    {
+        public DateTimeOffset UtcNow { get; } = now;
+    }
+
+    private sealed class AllowAllFinancialAuthorization : IFinancialAuthorization
+    {
+        public Task EnsureAllowedAsync(string permission, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+}

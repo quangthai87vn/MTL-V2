@@ -1,0 +1,291 @@
+# MTL.V2 Business and Financial Upgrade – Implementation Status
+
+## Current phase
+
+P0.3-B – Additive migration and backfill rehearsal completed with a zero-blocker result on isolated copy. Application/Recovery Center release was authorized on 03/12/2026; production migration/backfill and writer cutover remain separately prohibited.
+
+## Authorization
+
+| Work item | Status |
+|---|---|
+| Read-only repository analysis | Completed |
+| Independent architecture review | Completed with conditional approval |
+| Revision 2 design documentation | Completed in P0.1 |
+| AGENTS.md guidance | Completed in P0.1 |
+| Implementation plan | Completed in P0.1 |
+| P0.2-A consistency review and canonical contracts | Completed and approved 01/12/2026 |
+| P0.2-A Application foundation and invariant tests | Completed and approved; feature flag remains off |
+| P0.2-B Domain/Persistence | Completed and approved |
+| P0.2-C Financial Services | Completed and approved |
+| P0.3 reconciliation/cutover | Isolated-copy migration/backfill rehearsal completed with zero blockers; production migration and writer cutover remain gated |
+| Database migration creation | Approved; additive draft created and reviewed |
+| Database migration execution | Completed only on isolated restored copy; production execution not authorized |
+| Production application deployment | Authorized 03/12/2026 for the approved code and default-locked Recovery Center; no migration/backfill/writer switch |
+
+## Approved architecture decisions
+
+- Keep the modular monolith and current stack.
+- Do not rebuild the system.
+- Use one centralized Payment Service.
+- Use explicit allocation tables with real foreign keys.
+- Extend PaymentAccount into Financial Account.
+- Use an operational financial subledger.
+- Do not implement a full General Ledger/Chart of Accounts in the current scope.
+- Include RevenueEvents in P0 design.
+- Add an Application Service Layer.
+- Keep SalesInvoice and RepairOrder.
+- Process payment, allocation and ledger atomically.
+- Never directly edit/delete posted financial transactions.
+- Do not infer legacy financial facts.
+- Use additive migrations and backward compatibility.
+
+## Approved P0.2-B business-policy package
+
+The user approved the Independent Software Architect's recommended package on 01/12/2026:
+
+- Sales management revenue at delivery.
+- Repair management revenue at device delivery.
+- Repair completion KPI at completed_at.
+- Cashflow at actual receipt/disbursement date.
+- Deposits increase cash but not revenue.
+- Support prepayment, partial payment, pay later and multiple payments.
+- Delivery with debt requires permission, due date and audit reason.
+- Excess customer funds become customer credit and are allocated manually, not automatically.
+- Partial refunds may occur multiple times within refundable balance.
+- Sales stock posts at delivery.
+- Reservations reduce available-to-sell only.
+- Scheduled payments do not affect PaidAmount or ledger.
+- Trade-in inventory admission requires approved purchase and physical receipt.
+- Finance-provider withheld fee is tracked separately as an expense and does not reduce management revenue or create fake cashflow.
+- Payment repair detail is attribution below the sales allocation and is not counted as a second settlement.
+- CompanyId is the P0.2 tenant boundary; BranchId is deferred.
+- Refund, reversal, credit note, write-off and period reopen require permission/reason/approval as applicable.
+- Actual opening balances and cutover dates are deferred to P0.3 reconciliation and must not be inferred.
+
+## Design additions required by independent review
+
+- Daily cash closing and financial period protection.
+- PaymentTradeInAllocation.
+- Old-for-new settlement/offset without fake cash.
+- Finance-provider receivable and fee handling.
+- Multi-device repair lifecycle and partial delivery.
+- Repair-parts inventory rules.
+- Opening balance and account-specific cutover.
+- Legacy payment/debt classification.
+- Database-level multi-company protection.
+- Refund, reversal, credit note, return and write-off separation.
+- Specific PostgreSQL concurrency and lock-order strategy.
+- Idempotency payload fingerprint.
+- Single financial write path after cutover.
+- TC21–TC36.
+
+## Repository changes in P0.1
+
+Documentation only:
+
+- docs/MTL_V2_BUSINESS_UPGRADE_ANALYSIS.md.
+- docs/MTL_V2_BUSINESS_UPGRADE_ANALYSIS_V2.md.
+- AGENTS.md.
+- docs/IMPLEMENTATION_PLAN.md.
+- docs/IMPLEMENTATION_STATUS.md.
+
+At the P0.1 checkpoint no source code, entity, API behavior, migration or database change was authorized. P0.2-A and P0.2-B were later completed and approved. On 02/12/2026 the user explicitly authorized P0.2-C Financial Services while keeping migration creation/execution, writer cutover and production deployment outside scope.
+
+## Remaining/deferred user decisions
+
+- Opening balances and cutover dates per account, based on P0.3 reconciliation evidence.
+- Branch model and future BranchId boundary.
+- Concrete role assignments and approval thresholds for delivery with debt, refund, credit note, write-off and period reopen.
+- Reservation expiry.
+- CCCD image retention and access.
+
+## P0.2-A checkpoint
+
+Completed:
+
+- Created `docs/FINANCIAL_CORE_CONTRACTS.md` as the canonical P0.2 contract.
+- Normalized payment/refund/reversal statuses, formulas, routes, DTO rules, party foreign keys, period locking, idempotency lifecycle, finance-provider settlement and historical effective dates.
+- Added `MTL.Application` with Financial Core options, error codes, transaction/lock interfaces and pure invariant calculations.
+- Added `MTL.Application.Tests` with invariant and feature-flag tests.
+- Added granular financial permission constants.
+- Bound the `FinancialCore` options section in the API; default remains `Enabled: false`.
+- Added PostgreSQL test safety infrastructure, an isolated PostgreSQL 18 compose file and a connectivity smoke test.
+- Updated the API Dockerfile for the new project reference.
+- Did not add entities, persistence configuration, services, controllers, migrations or a new financial writer.
+
+Actual verification:
+
+- Host `dotnet build`: blocked because only .NET SDK 9.0.x is installed while `global.json` requires 10.0.100.
+- Dockerized .NET 10 build: passed, 0 warnings and 0 errors.
+- Dockerized solution tests: 24 passed, 1 skipped. The skipped test was the PostgreSQL connectivity test when no connection variable was supplied.
+- PostgreSQL 18 connectivity smoke test with the isolated test container: 1 passed.
+- API Docker image build/publish check: passed; the temporary verification image was removed afterward.
+- Frontend production build: passed.
+- Frontend lint: passed with one pre-existing warning in `EmployeesPage.tsx`.
+- `dotnet format --verify-no-changes` scoped to P0.2-A files: passed.
+- Full-solution format verification: blocked by pre-existing whitespace/import and migration encoding findings in unrelated files; they were not modified in this checkpoint.
+
+Known test limitation:
+
+- Several pre-existing infrastructure tests return early when `MTL_TEST_CONNECTION_STRING` is absent and are therefore reported as passed without exercising PostgreSQL. New Financial Core PostgreSQL tests must use `PostgresFact`/the explicit test environment and must not silently return.
+- P0.2-B now adds database-shape and constraint tests. Financial concurrency, allocation, refund, period-close and atomic rollback tests still require the P0.2-C service transaction boundaries.
+
+Remaining blockers/decisions:
+
+- Opening balances and CutoverAt values are not supplied and remain intentionally deferred.
+- The separate P0.2-C approval was granted on 02/12/2026 and the result is recorded below.
+- No EF migration may be created or run without separate approval.
+
+## P0.2-B checkpoint
+
+Completed:
+
+- Extended the existing `PaymentAccount` as the Financial Account source with account type, currency, optional opening/cutover metadata and optimistic concurrency.
+- Added domain foundations for Payment, explicit sales/purchase/trade-in allocations, repair allocation attribution, schedules and refunds.
+- Added FinancialLedgerEntry, InternalTransfer, RevenueEvent, FinancialPeriod, DailyCashClosing and IdempotencyRequest.
+- Added CreditNote, WriteOff, DocumentOffset, FinanceReceivable and FinanceDisbursement foundations required by the canonical contracts.
+- Added EF Core configuration for `numeric(18,2)` money, enum storage, indexes, unique constraints, check constraints and concurrency tokens.
+- Added composite foreign keys carrying CompanyId so financial relationships cannot cross tenants at database level.
+- Added same-invoice constraints for repair attribution and RevenueEvent-to-RepairOrder relationships.
+- Added PostgreSQL tests for physical schema creation, cross-company rejection, duplicate idempotency rejection and positive payment amounts.
+- Preserved the existing writer and kept `FinancialCore.Enabled` defaulted to false.
+- Did not create or execute an EF migration and did not change production data.
+
+Technical decisions:
+
+- Existing `PaymentAccount` is reused; no duplicate financial-account catalog was introduced.
+- Repair payments settle the SalesInvoice. `PaymentRepairAllocationDetail` only attributes part of that allocation to a RepairOrder and carries SalesInvoiceId to enforce the same invoice.
+- Every new financial aggregate has the existing soft-delete/audit fields for compatibility, while immutable Posted behavior remains a P0.2-C service responsibility.
+- OpeningBalance/LedgerStartAt/CutoverAt remain nullable until P0.3 reconciliation.
+- Database check constraints protect structural invariants; allocation/refund balance formulas and lock ordering remain service-level work in P0.2-C.
+
+Actual verification:
+
+- Dockerized .NET 10 solution build: passed, 0 warnings and 0 errors.
+- Dockerized full solution tests without a PostgreSQL connection: 27 passed, 2 explicitly skipped (the connectivity smoke test and the financial PostgreSQL test).
+- Financial EF model tests without PostgreSQL: 3 passed; the PostgreSQL test was explicitly skipped because no test connection was supplied.
+- Financial PostgreSQL 18 constraint suite against the disposable tmpfs database: 4 passed, 0 skipped.
+- `dotnet format --verify-no-changes` scoped to the P0.2-B code/test files: passed.
+- API Docker image build/publish check with the P0.2-B domain/persistence model: passed; the temporary image was removed.
+- The PostgreSQL container and volumes were removed after the test.
+- No migration file was generated or changed.
+
+Not run/not yet applicable:
+
+- Payment/allocation/ledger service tests were deferred from P0.2-B and are now covered by the P0.2-C checkpoint below.
+- Migration dry-run, rollback rehearsal and legacy reconciliation require separate P0.3/migration approval.
+- Production deployment and production database checks were not run.
+
+Risks assigned to P0.2-C and disposition:
+
+- Posted mutation/delete risk is addressed by the persistence immutability guard and PostgreSQL tests.
+- Aggregate allocation/refund limits are rechecked under transaction locks and covered by sequential/concurrent tests.
+- Period/account consistency is enforced by advisory and row locks plus close/reopen tests.
+- Existing SalesPayment/PurchasePayment writers intentionally remain active; switching them still requires P0.3/cutover approval.
+
+## P0.2-C checkpoint
+
+Completed:
+
+- Added application contracts for posting payments, later allocations, refunds, reversals, internal transfers, revenue events and financial-period close/reopen operations.
+- Added one transaction boundary that validates the default-off feature flag and authenticated tenant/actor, stores payload fingerprints, serializes commands by idempotency key and replays committed responses safely.
+- Added PostgreSQL advisory/row lock ordering for periods, financial accounts, payments, business documents and inventory resources.
+- Added centralized Payment, Allocation and Ledger posting services with atomic document-balance checks.
+- Added partial-refund and full-reversal services; corrections create linked counter-transactions instead of mutating monetary facts.
+- Added balanced internal transfers, revenue recognition/adjustment/reversal and account/company period protection with daily cash closing.
+- Added a persistence guard that blocks direct edit/delete of Posted financial records while allowing only approved lifecycle projections used by refund/reversal services.
+- Registered Financial Services in dependency injection without adding controllers, switching the existing writer or enabling `FinancialCore` by default.
+- Preserved `FinancialCore.Enabled: false`, the current legacy writers and all P0.3 opening/cutover fields as unverified/null.
+- Did not create or execute an EF migration and did not change production data.
+
+PostgreSQL verification:
+
+- Financial PostgreSQL suite: 16 passed, 0 failed, 0 skipped.
+- Service scenarios cover atomic payment/allocation/ledger posting, committed-request replay, fingerprint conflict, grouped over-allocation rollback, direct Posted mutation/delete rejection, partial/full refund, concurrent refund, full reversal, later allocation without a second cash entry, balanced transfer/reversal, revenue recognition/reversal without cashflow, closed-period rejection/reopen, concurrent collection and scheduled-payment isolation.
+- Schema scenarios continue to cover exact money precision, tenant-scoped foreign keys, same-invoice repair attribution, idempotency uniqueness, cross-company rejection and positive-amount constraints.
+- Dockerized .NET 10 solution build: passed with 0 warnings and 0 errors.
+- API Docker image build/publish verification for the P0.2-C service graph: passed; no container was deployed.
+- Full solution tests without an external PostgreSQL connection: 27 passed and 14 explicitly skipped; the skipped tests are the isolated PostgreSQL connectivity/financial tests and are executed separately above.
+- Scoped `dotnet format --verify-no-changes`: passed.
+
+Safety boundaries retained:
+
+- No Financial Core API/controller or adapter has been exposed to the current sales/repair writers.
+- No legacy writer has been switched, disabled or dual-written.
+- No migration, historical backfill, opening balance, cutover date or production deployment was created or executed.
+- Replay-after-commit is covered as the unknown-response recovery path; destructive network-fault injection remains a later resilience test.
+
+## P0.3-A reconciliation/cutover source checkpoint
+
+Authorization:
+
+- On 02/12/2026 the user approved P0.3 reconciliation/cutover.
+- No separate permission was given to create/run an EF migration, backfill real data, set real opening balances, deploy or enable the production writer. Those operations remain excluded.
+
+Completed:
+
+- Added safe read/write modes: `LegacyOnly`, `DualCompare`, `FinancialCoreOnly` and `Legacy`/`FinancialCore` writer selection.
+- Added startup validation that rejects dual/core modes while disabled, rejects Core-only reads with the legacy writer and rejects a Core writer without cutover timestamp plus approval reference.
+- Added dual-read services for sales invoices, purchase invoices and financial accounts. `DualCompare` keeps legacy as the selected value while exposing Core totals and discrepancies.
+- Added account-balance cutover rules: explicit opening balance plus only `Posted + Verified` non-opening ledger entries from LedgerStartAt/CutoverAt.
+- Added detection of a duplicated opening balance represented both on `PaymentAccount` and by an OpeningBalance ledger entry.
+- Added a read-only reconciliation report with account readiness, legacy candidate summary, schedule parity, review rows and explicit cutover blockers.
+- Classified legacy rows as Verified, Scheduled, NeedsReview or Invalid. Scheduled rows never become cash; rows without a valid Financial Account remain excluded from operational balances.
+- Added read-only endpoints under `/api/financial-reconciliation`, protected by `finance.read` and `finance.cutover.manage`.
+- Added a legacy writer guard to Sales and Purchases create/payment/update/delete paths. Defaults continue current behavior; after configured cutover or Core writer selection, the old mutation path returns HTTP 409.
+- Kept `FinancialCore.Enabled=false`, `ReadMode=LegacyOnly` and `WriteMode=Legacy` as code defaults.
+- Added `docs/P03_RECONCILIATION_CUTOVER_RUNBOOK.md`.
+
+Verification:
+
+- Dockerized .NET 10 solution build: passed, 0 warnings and 0 errors.
+- Unit/non-PostgreSQL suite: 31 passed, 0 failed.
+- Financial PostgreSQL regression suite: 22 passed, 0 failed, including the two new P0.3 tests.
+- Scoped `dotnet format` completed for all P0.3 source and test files.
+- API Docker image build/publish verification passed; the temporary image was removed and nothing was deployed.
+- New PostgreSQL coverage proves scheduled rows are excluded from actual receipts, `Unverified` ledger entries are excluded from balance, dual-read parity is calculated, NeedsReview rows block cutover and duplicated opening balances are detected without being added twice.
+- The PostgreSQL test was run in the isolated `mtl-p03` Docker network/database; no application or production container was modified.
+- No file under `Persistence/Migrations` was created or changed.
+
+P0.3 gates recorded at the P0.3-A checkpoint (resolved in P0.3-B unless noted):
+
+- Additive migration review and isolated-copy execution: completed.
+- Dry-run and idempotent backfill on the isolated production-data copy: completed.
+- Per-account OpeningBalance, LedgerStartAt/CutoverAt and references: completed under documented management zero-opening directive.
+- NeedsReview/Invalid resolution and explicit exclusion list: completed.
+- Final zero-blocker rehearsal report: completed.
+- Actual production migration/backfill, writer switch and deployment: still require separate approvals.
+
+## Next gate
+
+Obtain a separate approval for production additive migration/backfill. After production reconciliation independently reaches zero blockers, obtain another separate approval for the writer switch and deployment.
+
+## P0.3-B additive migration and rehearsal checkpoint
+
+Completed on 02/12/2026:
+
+- Generated additive migration `20261202051944_AddFinancialCoreFoundation` with 19 new tables, Financial Account metadata, same-company foreign keys, indexes and constraints.
+- Added `LegacyFinancialDecisions` to persist mapping/exclusion decisions with batch, reason, evidence and approval timestamp.
+- Generated an idempotent SQL migration artifact; its Up script has no `DROP` statement.
+- Restored a 108.9 MB read-only source dump into isolated PostgreSQL database `mtl_v2_rehearsal` and applied the migration there only.
+- Rehearsed migration Down then Up. Before/after legacy totals stayed at 8,065 sales rows / 41,854,270,400 VND and 1 purchase row / 1,130,000 VND.
+- Added `tools/MTL.FinancialRehearsal`, which refuses non-test/non-rehearsal database names and requires an explicit isolated-copy confirmation for apply.
+- Added deterministic Payment, Allocation, Ledger, Period, Schedule and decision identifiers so retrying one approved batch is idempotent.
+- Dry-run classified 8,063 positive candidates totaling 41,862,700,400 VND and three negative rows totaling -7,300,000 VND; no unmapped candidate remains in the proposed plan.
+- PostgreSQL integration coverage proves audited mapping/exclusion can produce a zero-blocker report and proves an applied backfill is idempotent.
+- Full solution verification against a clean isolated PostgreSQL database passed: 49 tests, 0 failed, 0 skipped; build passed with 0 warnings and 0 errors.
+- Hardened PostgreSQL test isolation so all database-dependent test classes run serially and initialize their own test schema/company state.
+- Published the conditional rehearsal result in `docs/reconciliation/P03_REHEARSAL_REPORT.md`.
+- Confirmed the safety gate by attempting apply with the incomplete real-data manifest: the tool rejected 15 blockers and left all new payment/allocation/ledger/decision tables empty.
+- Recorded user approval for the rehearsal boundary, `CASH-MAIN` creation and legacy Sales/Purchase Cash mappings. The follow-up dry-run has 13 remaining evidence blockers, all limited to five opening-balance packages and three negative-row decisions.
+- Recorded the later management directive to open all five accounts at 0 VND on 01/12/2026. The next dry-run has only three blockers, corresponding exactly to the three negative legacy rows; no financial rows were written.
+- Recorded explicit approval to exclude the three pre-cutover negative rows while preserving legacy source data.
+- Final dry-run reached zero plan blockers. First isolated-copy apply inserted 8,063 Payments, 8,063 allocations, 8,063 ledger entries and 8,066 audited decisions.
+- Idempotent reapply inserted zero additional rows; final reconciliation has zero blockers and `IsCutoverReady=true`.
+- Published `docs/reconciliation/P03_ZERO_BLOCKER_RECONCILIATION_REPORT.md`. Production migration/backfill and writer switch still require separate approvals.
+
+Evidence gate outcome:
+
+- Management approved a zero opening for all five accounts at 01/12/2026; this is explicitly documented as policy rather than independent balance verification.
+- Cash mapping and all three negative-row exclusions have traceable approval references.
+- Isolated-copy apply and idempotent reapply completed with zero blockers; production remains unchanged.

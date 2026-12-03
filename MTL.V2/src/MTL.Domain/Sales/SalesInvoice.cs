@@ -1,4 +1,5 @@
 using MTL.Domain.Common;
+using MTL.Domain.Finance;
 
 namespace MTL.Domain.Sales;
 
@@ -121,12 +122,20 @@ public sealed class SalesDiscountLine : CompanyOwnedEntity
 
 public sealed class PaymentAccount : CompanyOwnedEntity
 {
+    public string? Code { get; set; }
     public string Name { get; set; } = string.Empty;
+    public FinancialAccountType AccountType { get; set; } = FinancialAccountType.Bank;
+    public string Currency { get; set; } = "VND";
     public string BankName { get; set; } = string.Empty;
     public string AccountNumber { get; set; } = string.Empty;
     public string AccountHolder { get; set; } = string.Empty;
+    public decimal? OpeningBalance { get; set; }
+    public DateTimeOffset? LedgerStartAtUtc { get; set; }
+    public DateTimeOffset? CutoverAtUtc { get; set; }
+    public string? ReconciliationReference { get; set; }
     public bool IsActive { get; set; } = true;
     public int DisplayOrder { get; set; }
+    public Guid ConcurrencyToken { get; set; } = Guid.NewGuid();
 }
 
 public sealed class InstallmentProvider : CompanyOwnedEntity

@@ -5,6 +5,7 @@ PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 COMPOSE_FILE=${COMPOSE_FILE:-$PROJECT_DIR/compose.prod.yml}
 ENV_FILE=${ENV_FILE:-$PROJECT_DIR/.env}
 IMAGE_TAG=${1:-main}
+RECOVERY_AGENT_TAG=${RECOVERY_AGENT_TAG:-$IMAGE_TAG}
 
 cd "$PROJECT_DIR"
 
@@ -19,6 +20,7 @@ if grep -q 'CHANGE_ME_' "$ENV_FILE"; then
 fi
 
 export IMAGE_TAG
+export RECOVERY_AGENT_TAG
 
 "$PROJECT_DIR/scripts/backup-postgres.sh"
 

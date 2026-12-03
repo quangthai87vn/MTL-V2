@@ -4,6 +4,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MTL.Domain.Catalog;
+using MTL.Domain.Companies;
+using MTL.Domain.Integrations;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Integrations.WooCommerce;
 using MTL.Infrastructure.Persistence;
@@ -12,6 +14,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public sealed class WooProductCreationTests
 {
     private const long RemoteProductId = 9_876_543_210;
@@ -366,11 +369,37 @@ public sealed class WooProductCreationTests
                 .UseNpgsql(connectionString)
                 .Options;
             await using var discovery = new AppDbContext(discoveryOptions, new TestCurrentUser(Guid.Empty));
-            var companyId = await discovery.Companies.Select(company => company.Id).FirstAsync();
+            await discovery.Database.EnsureCreatedAsync();
+            var companyId = await discovery.Companies.Select(company => company.Id).FirstOrDefaultAsync();
+            if (companyId == Guid.Empty)
+            {
+                companyId = Guid.NewGuid();
+                discovery.Companies.Add(new Company
+                {
+                    Id = companyId,
+                    Name = "WooCommerce Test Company",
+                    Code = $"WOO-{companyId:N}"
+                });
+                await discovery.SaveChangesAsync();
+            }
 
             var currentUser = new TestCurrentUser(companyId);
             var db = new AppDbContext(discoveryOptions, currentUser);
             var transaction = await db.Database.BeginTransactionAsync();
+            if (!await db.WooCommerceConnections.AnyAsync())
+            {
+                db.WooCommerceConnections.Add(new WooCommerceConnection
+                {
+                    CompanyId = companyId,
+                    BaseUrl = "https://example.test",
+                    ConsumerKeyCiphertext = "test-consumer-key",
+                    ConsumerSecretCiphertext = "test-consumer-secret",
+                    WebhookSecretCiphertext = "test-webhook-secret",
+                    IsEnabled = true
+                });
+                await db.SaveChangesAsync();
+            }
+
             return new TestFixture(db, currentUser, transaction);
         }
 

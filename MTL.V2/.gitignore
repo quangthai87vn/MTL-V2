@@ -22,6 +22,7 @@ logs/
 
 data/
 backups/
+recovery-state/
 
 .DS_Store
 Thumbs.db

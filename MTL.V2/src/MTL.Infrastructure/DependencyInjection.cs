@@ -2,6 +2,9 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using MTL.Application.Financial;
+using MTL.Infrastructure.Financial;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Integrations.WooCommerce;
 using MTL.Infrastructure.Persistence;
@@ -21,6 +24,23 @@ public static class DependencyInjection
         services.AddHttpContextAccessor();
         services.AddScoped<ICurrentUser, CurrentUser>();
         services.AddScoped<ISecretProtector, SecretProtector>();
+        services.AddSingleton<IFinancialClock, SystemFinancialClock>();
+        services.AddSingleton<IValidateOptions<FinancialCoreOptions>, FinancialCoreOptionsValidator>();
+        services.AddScoped<IFinancialAuthorization, FinancialAuthorization>();
+        services.AddScoped<ILegacyFinancialWriteGuard, LegacyFinancialWriteGuard>();
+        services.AddScoped<IFinancialReadService, FinancialReadService>();
+        services.AddScoped<IFinancialReconciliationService, FinancialReconciliationService>();
+        services.AddScoped<IFinancialCommandExecutor, FinancialCommandExecutor>();
+        services.AddScoped<IFinancialPeriodGuard, FinancialPeriodGuard>();
+        services.AddScoped<IFinancialLockManager, FinancialLockManager>();
+        services.AddScoped<IFinancialPostingService, FinancialPostingService>();
+        services.AddScoped<FinancialPositionReader>();
+        services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IPaymentAllocationService, PaymentAllocationService>();
+        services.AddScoped<IPaymentAdjustmentService, PaymentAdjustmentService>();
+        services.AddScoped<IInternalTransferService, InternalTransferService>();
+        services.AddScoped<IRevenueRecognitionService, RevenueRecognitionService>();
+        services.AddScoped<IFinancialPeriodService, FinancialPeriodService>();
 
         services.AddDbContext<AppDbContext>(options =>
             options.UseNpgsql(connectionString, npgsql =>

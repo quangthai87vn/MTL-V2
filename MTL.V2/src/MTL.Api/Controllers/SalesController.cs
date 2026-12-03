@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MTL.Application.Financial;
 using MTL.Domain.Catalog;
 using MTL.Domain.Crm;
 using MTL.Domain.Identity;
@@ -15,7 +16,10 @@ namespace MTL.Api.Controllers;
 
 [ApiController]
 [Route("api/sales")]
-public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) : ControllerBase
+public sealed class SalesController(
+    AppDbContext db,
+    ICurrentUser currentUser,
+    ILegacyFinancialWriteGuard legacyFinancialWriteGuard) : ControllerBase
 {
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet]
@@ -318,6 +322,19 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
         CancellationToken cancellationToken)
     {
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        if (request.IsInstallment || request.Payments.Any(item => item.Amount > 0m))
+        {
+            var financialEffectiveAtUtc = request.Payments
+                .Where(item => item.Amount > 0m)
+                .Select(item => item.PaidAtUtc ?? request.InvoiceDateUtc ?? DateTimeOffset.UtcNow)
+                .Append(request.PaymentDueDateUtc ?? request.InvoiceDateUtc ?? DateTimeOffset.UtcNow)
+                .Max()
+                .ToUniversalTime();
+            var writeDecision = legacyFinancialWriteGuard.Check(financialEffectiveAtUtc, "lưu thanh toán hóa đơn");
+            if (!writeDecision.IsAllowed)
+                return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
+
         await EnsureDefaultServiceTypesAsync(companyId, cancellationToken);
         await EnsureDefaultInstallmentProvidersAsync(companyId, cancellationToken);
         var activeServiceTypes = await db.ServiceTypes.Where(x => x.IsActive).ToDictionaryAsync(x => x.Id, cancellationToken);
@@ -631,6 +648,16 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var financialEffectiveAtUtc = request.Payments
+            .Where(item => item.Amount > 0m)
+            .Select(item => item.PaidAtUtc ?? request.InvoiceDateUtc ?? invoice.InvoiceDateUtc)
+            .Append(request.PaymentDueDateUtc ?? request.InvoiceDateUtc ?? invoice.InvoiceDateUtc)
+            .Max()
+            .ToUniversalTime();
+        var writeDecision = legacyFinancialWriteGuard.Check(financialEffectiveAtUtc, "cập nhật hóa đơn bằng luồng cũ");
+        if (!writeDecision.IsAllowed)
+            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+
         if (request.Type != invoice.Type)
             return BadRequest(new { message = "Không thể đổi loại hóa đơn sau khi đã tạo." });
         if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
@@ -1001,6 +1028,10 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var writeDecision = legacyFinancialWriteGuard.Check(DateTimeOffset.UtcNow, "xóa hóa đơn bằng luồng cũ");
+        if (!writeDecision.IsAllowed)
+            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var productLines = invoice.Lines.Where(x => x.ProductId.HasValue).ToList();
@@ -1049,6 +1080,11 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             .Include(x => x.ServiceTypes).ThenInclude(x => x.ServiceType)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var paymentEffectiveAtUtc = (request.PaidAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var writeDecision = legacyFinancialWriteGuard.Check(paymentEffectiveAtUtc, "thu thêm tiền hóa đơn");
+        if (!writeDecision.IsAllowed)
+            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+
         if (invoice.IsInstallment)
             return BadRequest(new { message = "Nguồn tiền trả góp đã được hệ thống tự động phân bổ. Hãy sửa hóa đơn nếu cần đổi tiền trả trước, tài khoản hoặc ngày nhận tiền góp." });
         if (request.Amount <= 0 || request.Amount > invoice.TotalAmount - invoice.PaidAmount)
@@ -1070,7 +1106,7 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             PaymentAccountId = account?.Id,
             PaymentAccount = account,
             Amount = request.Amount,
-            PaidAtUtc = (request.PaidAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime(),
+            PaidAtUtc = paymentEffectiveAtUtc,
             IsScheduled = false,
             Reference = Clean(request.Reference),
             Notes = Clean(request.Notes)
@@ -1570,50 +1606,50 @@ public sealed class SalesController(AppDbContext db, ICurrentUser currentUser) :
             switch (discountRequest.Source)
             {
                 case SalesDiscountSource.Promotion:
-                {
-                    if (!discountRequest.PromotionId.HasValue)
-                        return "Dòng khuyến mãi chưa chọn chương trình.";
-                    var promotion = await db.Promotions.SingleOrDefaultAsync(
-                        x => x.Id == discountRequest.PromotionId.Value && x.IsActive,
-                        cancellationToken);
-                    if (promotion is null || !IsAvailable(promotion.StartsAtUtc, promotion.EndsAtUtc, now) || invoice.Subtotal < promotion.MinimumOrderAmount)
-                        return "Có chương trình khuyến mãi không còn hợp lệ cho hóa đơn này.";
-                    if (!seenPromotions.Add(promotion.Id))
-                        return $"Khuyến mãi {promotion.Name} đã được thêm trùng.";
-                    promotionId = promotion.Id;
-                    name = promotion.Name;
-                    amount = CalculateDiscount(promotion.DiscountType, promotion.Value, promotion.MaximumDiscountAmount, invoice.Subtotal);
-                    invoice.PromotionId ??= promotion.Id;
-                    invoice.PromotionName = JoinDiscountNames(invoice.PromotionName, promotion.Name);
-                    break;
-                }
+                    {
+                        if (!discountRequest.PromotionId.HasValue)
+                            return "Dòng khuyến mãi chưa chọn chương trình.";
+                        var promotion = await db.Promotions.SingleOrDefaultAsync(
+                            x => x.Id == discountRequest.PromotionId.Value && x.IsActive,
+                            cancellationToken);
+                        if (promotion is null || !IsAvailable(promotion.StartsAtUtc, promotion.EndsAtUtc, now) || invoice.Subtotal < promotion.MinimumOrderAmount)
+                            return "Có chương trình khuyến mãi không còn hợp lệ cho hóa đơn này.";
+                        if (!seenPromotions.Add(promotion.Id))
+                            return $"Khuyến mãi {promotion.Name} đã được thêm trùng.";
+                        promotionId = promotion.Id;
+                        name = promotion.Name;
+                        amount = CalculateDiscount(promotion.DiscountType, promotion.Value, promotion.MaximumDiscountAmount, invoice.Subtotal);
+                        invoice.PromotionId ??= promotion.Id;
+                        invoice.PromotionName = JoinDiscountNames(invoice.PromotionName, promotion.Name);
+                        break;
+                    }
                 case SalesDiscountSource.Voucher:
-                {
-                    if (string.IsNullOrWhiteSpace(discountRequest.VoucherCode))
-                        return "Dòng voucher chưa có mã.";
-                    var voucherResult = await FindValidVoucher(discountRequest.VoucherCode, invoice.Subtotal, now, cancellationToken);
-                    if (voucherResult.Error is not null) return voucherResult.Error;
-                    var voucher = voucherResult.Voucher!;
-                    if (!seenVouchers.Add(voucher.Id))
-                        return $"Voucher {voucher.Code} đã được thêm trùng.";
-                    voucherId = voucher.Id;
-                    code = voucher.Code;
-                    name = voucher.Name;
-                    amount = CalculateDiscount(voucher.DiscountType, voucher.Value, voucher.MaximumDiscountAmount, invoice.Subtotal);
-                    voucher.UsedCount++;
-                    invoice.VoucherId ??= voucher.Id;
-                    invoice.VoucherCode = JoinDiscountNames(invoice.VoucherCode, voucher.Code);
-                    break;
-                }
+                    {
+                        if (string.IsNullOrWhiteSpace(discountRequest.VoucherCode))
+                            return "Dòng voucher chưa có mã.";
+                        var voucherResult = await FindValidVoucher(discountRequest.VoucherCode, invoice.Subtotal, now, cancellationToken);
+                        if (voucherResult.Error is not null) return voucherResult.Error;
+                        var voucher = voucherResult.Voucher!;
+                        if (!seenVouchers.Add(voucher.Id))
+                            return $"Voucher {voucher.Code} đã được thêm trùng.";
+                        voucherId = voucher.Id;
+                        code = voucher.Code;
+                        name = voucher.Name;
+                        amount = CalculateDiscount(voucher.DiscountType, voucher.Value, voucher.MaximumDiscountAmount, invoice.Subtotal);
+                        voucher.UsedCount++;
+                        invoice.VoucherId ??= voucher.Id;
+                        invoice.VoucherCode = JoinDiscountNames(invoice.VoucherCode, voucher.Code);
+                        break;
+                    }
                 case SalesDiscountSource.Manual:
-                {
-                    if (discountRequest.Amount <= 0)
-                        return "Số tiền giảm nhập tay phải lớn hơn 0.";
-                    name = Clean(discountRequest.Name) ?? "Giảm giá nhập tay";
-                    amount = discountRequest.Amount;
-                    invoice.PromotionName = JoinDiscountNames(invoice.PromotionName, name);
-                    break;
-                }
+                    {
+                        if (discountRequest.Amount <= 0)
+                            return "Số tiền giảm nhập tay phải lớn hơn 0.";
+                        name = Clean(discountRequest.Name) ?? "Giảm giá nhập tay";
+                        amount = discountRequest.Amount;
+                        invoice.PromotionName = JoinDiscountNames(invoice.PromotionName, name);
+                        break;
+                    }
                 default:
                     return "Loại giảm giá không hợp lệ.";
             }

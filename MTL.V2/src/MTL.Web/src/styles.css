@@ -635,6 +635,45 @@ a { color: inherit; text-decoration: none; }
 .settings-nav button:disabled { opacity: .42; cursor: not-allowed; }
 .settings-form { padding: 25px; }
 .settings-form .form-stack { margin-top: 24px; }
+.recovery-settings-form { min-width: 0; }
+.recovery-guard { margin: 22px 0 16px; padding: 15px 16px; display: flex; align-items: center; gap: 12px; border: 1px solid; border-radius: 12px; }
+.recovery-guard.is-safe { color: #08714e; background: #eaf8f3; border-color: #bfe8d8; }
+.recovery-guard.is-blocked { color: #a8181e; background: #fff1f1; border-color: #ffc9cc; }
+.recovery-guard div { display: grid; gap: 3px; }
+.recovery-guard span { color: #626873; font-size: 12px; }
+.recovery-release-card { padding: 18px; background: #f7f8fa; border: 1px solid var(--line); border-radius: 13px; }
+.recovery-release-card > div:first-child > span, .recovery-check-grid span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.recovery-release-card h3 { margin: 5px 0 7px; font-size: 20px; }
+.recovery-release-card code { font-size: 12px; overflow-wrap: anywhere; }
+.recovery-release-links { margin-top: 13px; display: flex; gap: 15px; }
+.recovery-release-links a { display: inline-flex; align-items: center; gap: 5px; color: var(--red-dark); font-size: 12px; font-weight: 700; text-decoration: none; }
+.recovery-release-card dl { margin: 17px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.recovery-release-card dl div { min-width: 0; padding: 10px 12px; background: white; border: 1px solid #e3e5e9; border-radius: 9px; }
+.recovery-release-card dt { margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+.recovery-release-card dd { margin: 0; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
+.recovery-release-card > p { margin: 14px 0 0; color: #656b75; font-size: 12px; line-height: 1.55; }
+.recovery-check-grid { margin-top: 14px; display: grid; grid-template-columns: 1.6fr .7fr 1.2fr; gap: 10px; }
+.recovery-check-grid article { min-width: 0; padding: 14px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 11px; }
+.recovery-check-grid article > div { min-width: 0; display: grid; gap: 4px; }
+.recovery-check-grid strong { font-size: 12px; overflow-wrap: anywhere; }
+.recovery-check-list { margin-top: 14px; display: grid; gap: 7px; }
+.recovery-check-list > div { padding: 10px 12px; display: flex; align-items: flex-start; gap: 8px; color: #08714e; background: #f1faf7; border-radius: 9px; font-size: 12px; }
+.recovery-check-list > div.is-blocker { color: #a8181e; background: #fff2f2; }
+.recovery-operation { margin-top: 14px; padding: 14px 15px; border: 1px solid #d8dce3; border-radius: 11px; }
+.recovery-operation > div { display: flex; align-items: center; gap: 8px; }
+.recovery-operation p { margin: 8px 0 5px; font-size: 13px; }
+.recovery-operation small { color: var(--muted); }
+.recovery-operation.is-succeeded { color: #08714e; background: #effaf6; border-color: #c4eadc; }
+.recovery-operation.is-failed { color: #a8181e; background: #fff1f1; border-color: #ffc9cc; }
+.recovery-warning { margin-top: 14px; padding: 13px 15px; display: flex; align-items: flex-start; gap: 10px; color: #7a5700; background: #fff9e8; border: 1px solid #f0dfad; border-radius: 11px; }
+.recovery-warning p { margin: 0; font-size: 12px; line-height: 1.55; }
+.danger-button { min-height: 42px; padding: 0 17px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: white; background: #c4141c; border: 1px solid #c4141c; border-radius: 9px; font-weight: 700; }
+.danger-button:disabled { opacity: .42; cursor: not-allowed; }
+.recovery-confirm-dialog { width: min(620px, 100%); }
+.recovery-confirm-dialog .form-stack { margin-top: 18px; }
+.recovery-confirm-code { margin: 7px 0; padding: 9px 11px; display: block; color: #a8181e; background: #fff2f2; border-radius: 7px; font-size: 12px; overflow-wrap: anywhere; }
+.spin { animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .invoice-setting-card { margin-top: 24px; padding: 20px; display: grid; grid-template-columns: minmax(220px, 360px) minmax(0, 1fr); align-items: end; gap: 20px; background: #fafbfc; border: 1px solid #e0e3e7; border-radius: 13px; }
 .invoice-setting-card label { display: grid; gap: 8px; }
 .invoice-setting-card label > span { color: #4f5661; font-size: 13px; font-weight: 750; }
@@ -1746,6 +1785,7 @@ a { color: inherit; text-decoration: none; }
   .form-grid .full { grid-column: auto; }
   .settings-grid { grid-template-columns: 1fr; }
   .settings-nav { display: flex; overflow-x: auto; }
+  .recovery-release-card dl, .recovery-check-grid { grid-template-columns: 1fr; }
   .roadmap-panel { padding: 24px; flex-direction: column; }
   .table-toolbar { align-items: stretch; flex-direction: column; }
   .search-box { width: 100%; }

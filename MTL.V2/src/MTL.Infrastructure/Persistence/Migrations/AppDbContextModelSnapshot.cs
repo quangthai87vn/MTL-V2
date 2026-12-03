@@ -664,6 +664,1735 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("Customers");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Finance.CreditNote", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PurchaseInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("ReversalOfCreditNoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "PurchaseInvoiceId");
+
+                    b.HasIndex("CompanyId", "ReversalOfCreditNoteId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId");
+
+                    b.ToTable("CreditNotes", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CreditNotes_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_CreditNotes_ExactlyOneDocument", "(CASE WHEN \"SalesInvoiceId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"PurchaseInvoiceId\" IS NULL THEN 0 ELSE 1 END) = 1");
+
+                            t.HasCheckConstraint("CK_CreditNotes_Reversal_NotSelf", "\"ReversalOfCreditNoteId\" IS NULL OR \"ReversalOfCreditNoteId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.DailyCashClosing", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("ClosedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("CountedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("Difference")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("DifferenceReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("FinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FinancialPeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("LedgerClosingBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("ReopenReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ReopenedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReopenedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal>("TotalInflow")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("TotalOutflow")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("TransferIn")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("TransferOut")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "FinancialPeriodId");
+
+                    b.HasIndex("CompanyId", "FinancialAccountId", "BusinessDate")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("DailyCashClosings", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DailyCashClosings_TotalInflow_NonNegative", "\"TotalInflow\" >= 0");
+
+                            t.HasCheckConstraint("CK_DailyCashClosings_TotalOutflow_NonNegative", "\"TotalOutflow\" >= 0");
+
+                            t.HasCheckConstraint("CK_DailyCashClosings_TransferIn_NonNegative", "\"TransferIn\" >= 0");
+
+                            t.HasCheckConstraint("CK_DailyCashClosings_TransferOut_NonNegative", "\"TransferOut\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.DocumentOffset", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("ReversalOfDocumentOffsetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("TradeInReceiptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "ReversalOfDocumentOffsetId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "TradeInReceiptId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "TradeInReceiptId");
+
+                    b.ToTable("DocumentOffsets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DocumentOffsets_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_DocumentOffsets_Reversal_NotSelf", "\"ReversalOfDocumentOffsetId\" IS NULL OR \"ReversalOfDocumentOffsetId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceDisbursement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BankReference")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FinanceReceivableId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal>("NetCashAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReversalOfFinanceDisbursementId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("WithheldFeeAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "PaymentId")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "ReversalOfFinanceDisbursementId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "FinanceReceivableId", "EffectiveAtUtc");
+
+                    b.ToTable("FinanceDisbursements", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FinanceDisbursements_AmountEquation", "\"GrossAmount\" = \"WithheldFeeAmount\" + \"NetCashAmount\"");
+
+                            t.HasCheckConstraint("CK_FinanceDisbursements_GrossAmount_Positive", "\"GrossAmount\" > 0");
+
+                            t.HasCheckConstraint("CK_FinanceDisbursements_NetCashAmount_NonNegative", "\"NetCashAmount\" >= 0");
+
+                            t.HasCheckConstraint("CK_FinanceDisbursements_Reversal_NotSelf", "\"ReversalOfFinanceDisbursementId\" IS NULL OR \"ReversalOfFinanceDisbursementId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_FinanceDisbursements_WithheldFeeAmount_NonNegative", "\"WithheldFeeAmount\" >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceReceivable", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("ApprovedGrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DueAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FinanceProviderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "FinanceProviderId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "FinanceProviderId")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "Status", "DueAtUtc");
+
+                    b.ToTable("FinanceReceivables", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FinanceReceivables_ApprovedGrossAmount_Positive", "\"ApprovedGrossAmount\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialLedgerEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<string>("DataQualityStatus")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EntryType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("FinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FinancialPeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("InternalTransferId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("ReversalOfLedgerEntryId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("TransactionGroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "FinancialPeriodId");
+
+                    b.HasIndex("CompanyId", "PaymentId")
+                        .IsUnique()
+                        .HasFilter("\"PaymentId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "ReversalOfLedgerEntryId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "TransactionGroupId");
+
+                    b.HasIndex("CompanyId", "FinancialAccountId", "EffectiveAtUtc");
+
+                    b.HasIndex("CompanyId", "InternalTransferId", "FinancialAccountId")
+                        .IsUnique()
+                        .HasFilter("\"InternalTransferId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.ToTable("FinancialLedgerEntries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FinancialLedgerEntries_Reversal_NotSelf", "\"ReversalOfLedgerEntryId\" IS NULL OR \"ReversalOfLedgerEntryId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("CK_FinancialLedgerEntries_SignedAmount_NonZero", "\"SignedAmount\" <> 0");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialPeriod", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("CloseReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ClosedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ClosedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ReopenReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ReopenedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReopenedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "BusinessDate")
+                        .IsUnique()
+                        .HasFilter("\"Scope\" = 'Company' AND \"FinancialAccountId\" IS NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "FinancialAccountId", "BusinessDate")
+                        .IsUnique()
+                        .HasFilter("\"Scope\" = 'FinancialAccount' AND \"FinancialAccountId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.ToTable("FinancialPeriods", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_FinancialPeriods_Scope", "(\"Scope\" = 'Company' AND \"FinancialAccountId\" IS NULL) OR (\"Scope\" = 'FinancialAccount' AND \"FinancialAccountId\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.IdempotencyRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("HttpStatusCode")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("PayloadFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("ResourceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ResourceType")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("ResponseJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("Scope")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "ExpiresAtUtc");
+
+                    b.HasIndex("CompanyId", "Scope", "IdempotencyKey")
+                        .IsUnique();
+
+                    b.ToTable("IdempotencyRequests", (string)null);
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.InternalTransfer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FromFinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset?>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("ReversalOfInternalTransferId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("ToFinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "EffectiveAtUtc");
+
+                    b.HasIndex("CompanyId", "FromFinancialAccountId");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "ReversalOfInternalTransferId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "ToFinancialAccountId");
+
+                    b.ToTable("InternalTransfers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_InternalTransfers_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_InternalTransfers_DifferentAccounts", "\"FromFinancialAccountId\" <> \"ToFinancialAccountId\"");
+
+                            t.HasCheckConstraint("CK_InternalTransfers_Reversal_NotSelf", "\"ReversalOfInternalTransferId\" IS NULL OR \"ReversalOfInternalTransferId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.LegacyFinancialDecision", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ApprovedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BatchId")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DecisionType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceReference")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
+
+                    b.Property<Guid?>("FinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("LegacyRecordId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "BatchId");
+
+                    b.HasIndex("CompanyId", "FinancialAccountId");
+
+                    b.HasIndex("CompanyId", "Source", "LegacyRecordId")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.ToTable("LegacyFinancialDecisions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_LegacyFinancialDecisions_Target", "(\"DecisionType\" = 'MapToFinancialAccount' AND \"FinancialAccountId\" IS NOT NULL) OR (\"DecisionType\" = 'Exclude' AND \"FinancialAccountId\" IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.Payment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("BankReference")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
+
+                    b.Property<string>("BusinessSource")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CorrelationId")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("CounterpartyName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DataQualityStatus")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FinanceProviderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("PaidAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PartyKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset?>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ReversalOfPaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("SupplierId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "CorrelationId")
+                        .HasFilter("\"CorrelationId\" IS NOT NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "CustomerId");
+
+                    b.HasIndex("CompanyId", "FinanceProviderId");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "ReversalOfPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "SupplierId");
+
+                    b.HasIndex("CompanyId", "FinancialAccountId", "PaidAtUtc");
+
+                    b.HasIndex("CompanyId", "Status", "PostedAtUtc");
+
+                    b.ToTable("Payments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Payments_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_Payments_Party", "(\"PartyKind\" = 'Customer' AND \"CustomerId\" IS NOT NULL AND \"SupplierId\" IS NULL AND \"FinanceProviderId\" IS NULL) OR (\"PartyKind\" = 'Supplier' AND \"CustomerId\" IS NULL AND \"SupplierId\" IS NOT NULL AND \"FinanceProviderId\" IS NULL) OR (\"PartyKind\" = 'FinanceProvider' AND \"CustomerId\" IS NULL AND \"SupplierId\" IS NULL AND \"FinanceProviderId\" IS NOT NULL) OR (\"PartyKind\" = 'Other' AND \"CustomerId\" IS NULL AND \"SupplierId\" IS NULL AND \"FinanceProviderId\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_Payments_Reversal_NotSelf", "\"ReversalOfPaymentId\" IS NULL OR \"ReversalOfPaymentId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentPurchaseAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PurchaseInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("ReversalOfAllocationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "PaymentId");
+
+                    b.HasIndex("CompanyId", "ReversalOfAllocationId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "PurchaseInvoiceId", "Status");
+
+                    b.ToTable("PaymentPurchaseAllocations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentPurchaseAllocations_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_PaymentPurchaseAllocations_Reversal_NotSelf", "\"ReversalOfAllocationId\" IS NULL OR \"ReversalOfAllocationId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentRefund", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CreditNoteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("OriginalPaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("RefundPaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "CreditNoteId");
+
+                    b.HasIndex("CompanyId", "RefundPaymentId")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "OriginalPaymentId", "EffectiveAtUtc");
+
+                    b.ToTable("PaymentRefunds", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentRefunds_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_PaymentRefunds_DifferentPayments", "\"OriginalPaymentId\" <> \"RefundPaymentId\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentRepairAllocationDetail", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("PaymentSalesAllocationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RepairOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "PaymentSalesAllocationId");
+
+                    b.HasIndex("CompanyId", "RepairOrderId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "PaymentSalesAllocationId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "RepairOrderId");
+
+                    b.ToTable("PaymentRepairAllocationDetails", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentRepairAllocationDetails_Amount_Positive", "\"Amount\" > 0");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentSalesAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("ReversalOfAllocationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "PaymentId");
+
+                    b.HasIndex("CompanyId", "ReversalOfAllocationId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "Status");
+
+                    b.ToTable("PaymentSalesAllocations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentSalesAllocations_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_PaymentSalesAllocations_Reversal_NotSelf", "\"ReversalOfAllocationId\" IS NULL OR \"ReversalOfAllocationId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentSchedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ActualPaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CustomerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("ExpectedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<DateTimeOffset>("ExpectedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ExpectedFinancialAccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExpectedMethod")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("FinanceProviderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("text");
+
+                    b.Property<string>("PayerKind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
+
+                    b.HasIndex("CompanyId", "ActualPaymentId");
+
+                    b.HasIndex("CompanyId", "CustomerId");
+
+                    b.HasIndex("CompanyId", "ExpectedFinancialAccountId");
+
+                    b.HasIndex("CompanyId", "FinanceProviderId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "ExpectedAtUtc");
+
+                    b.HasIndex("CompanyId", "Status", "ExpectedAtUtc");
+
+                    b.ToTable("PaymentSchedules", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentSchedules_ExpectedAmount_Positive", "\"ExpectedAmount\" > 0");
+
+                            t.HasCheckConstraint("CK_PaymentSchedules_Payer", "(\"PayerKind\" = 'Customer' AND \"CustomerId\" IS NOT NULL AND \"FinanceProviderId\" IS NULL) OR (\"PayerKind\" = 'FinanceProvider' AND \"CustomerId\" IS NULL AND \"FinanceProviderId\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentTradeInAllocation", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EnteredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("PaymentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("ReversalOfAllocationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("TradeInReceiptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "PaymentId");
+
+                    b.HasIndex("CompanyId", "ReversalOfAllocationId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "TradeInReceiptId", "Status");
+
+                    b.ToTable("PaymentTradeInAllocations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentTradeInAllocations_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_PaymentTradeInAllocations_Reversal_NotSelf", "\"ReversalOfAllocationId\" IS NULL OR \"ReversalOfAllocationId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.RevenueEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ConfirmedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("RepairOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("RevenueDateUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReversalOfRevenueEventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "RevenueDateUtc");
+
+                    b.HasIndex("CompanyId", "ReversalOfRevenueEventId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "RepairOrderId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "Status");
+
+                    b.ToTable("RevenueEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_RevenueEvents_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_RevenueEvents_Reversal_NotSelf", "\"ReversalOfRevenueEventId\" IS NULL OR \"ReversalOfRevenueEventId\" <> \"Id\"");
+                        });
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.WriteOff", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid?>("ApprovedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("EffectiveAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<DateTimeOffset>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("PurchaseInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid?>("ReversalOfWriteOffId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid?>("TradeInReceiptId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Number")
+                        .IsUnique()
+                        .HasFilter("\"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "PurchaseInvoiceId");
+
+                    b.HasIndex("CompanyId", "ReversalOfWriteOffId")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId");
+
+                    b.HasIndex("CompanyId", "TradeInReceiptId");
+
+                    b.ToTable("WriteOffs", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WriteOffs_Amount_Positive", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("CK_WriteOffs_ExactlyOneDocument", "(CASE WHEN \"SalesInvoiceId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"PurchaseInvoiceId\" IS NULL THEN 0 ELSE 1 END + CASE WHEN \"TradeInReceiptId\" IS NULL THEN 0 ELSE 1 END) = 1");
+
+                            t.HasCheckConstraint("CK_WriteOffs_Reversal_NotSelf", "\"ReversalOfWriteOffId\" IS NULL OR \"ReversalOfWriteOffId\" <> \"Id\"");
+                        });
+                });
+
             modelBuilder.Entity("MTL.Domain.Integrations.SyncJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1333,12 +3062,25 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("AccountType")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<string>("BankName")
                         .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<string>("Code")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
                     b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
                         .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
@@ -1346,6 +3088,14 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<DateTimeOffset?>("CutoverAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("DeletedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -1359,10 +3109,21 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTimeOffset?>("LedgerStartAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
+
+                    b.Property<decimal?>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<string>("ReconciliationReference")
+                        .HasMaxLength(250)
+                        .HasColumnType("character varying(250)");
 
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -1371,6 +3132,10 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CompanyId", "Code")
+                        .IsUnique()
+                        .HasFilter("\"Code\" IS NOT NULL AND \"IsDeleted\" = false");
 
                     b.HasIndex("CompanyId", "IsActive", "DisplayOrder");
 
@@ -1514,6 +3279,8 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasAlternateKey("CompanyId", "Id");
 
                     b.HasIndex("SalesInvoiceId");
 
@@ -2522,6 +4289,517 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Navigation("Product");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Finance.CreditNote", b =>
+                {
+                    b.HasOne("MTL.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "PurchaseInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Finance.CreditNote", "ReversalOfCreditNote")
+                        .WithOne("ReversedByCreditNote")
+                        .HasForeignKey("MTL.Domain.Finance.CreditNote", "CompanyId", "ReversalOfCreditNoteId")
+                        .HasPrincipalKey("MTL.Domain.Finance.CreditNote", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("ReversalOfCreditNote");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.DailyCashClosing", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.FinancialPeriod", "FinancialPeriod")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialPeriodId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("FinancialAccount");
+
+                    b.Navigation("FinancialPeriod");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.DocumentOffset", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.DocumentOffset", "ReversalOfDocumentOffset")
+                        .WithOne("ReversedByDocumentOffset")
+                        .HasForeignKey("MTL.Domain.Finance.DocumentOffset", "CompanyId", "ReversalOfDocumentOffsetId")
+                        .HasPrincipalKey("MTL.Domain.Finance.DocumentOffset", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.TradeIns.TradeInReceipt", "TradeInReceipt")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "TradeInReceiptId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ReversalOfDocumentOffset");
+
+                    b.Navigation("SalesInvoice");
+
+                    b.Navigation("TradeInReceipt");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceDisbursement", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.FinanceReceivable", "FinanceReceivable")
+                        .WithMany("Disbursements")
+                        .HasForeignKey("CompanyId", "FinanceReceivableId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.Payment", "Payment")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "PaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.FinanceDisbursement", "ReversalOfFinanceDisbursement")
+                        .WithOne("ReversedByFinanceDisbursement")
+                        .HasForeignKey("MTL.Domain.Finance.FinanceDisbursement", "CompanyId", "ReversalOfFinanceDisbursementId")
+                        .HasPrincipalKey("MTL.Domain.Finance.FinanceDisbursement", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("FinanceReceivable");
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("ReversalOfFinanceDisbursement");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceReceivable", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.InstallmentProvider", "FinanceProvider")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinanceProviderId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("FinanceProvider");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialLedgerEntry", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.FinancialPeriod", "FinancialPeriod")
+                        .WithMany("LedgerEntries")
+                        .HasForeignKey("CompanyId", "FinancialPeriodId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.InternalTransfer", "InternalTransfer")
+                        .WithMany("LedgerEntries")
+                        .HasForeignKey("CompanyId", "InternalTransferId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Finance.Payment", "Payment")
+                        .WithMany("LedgerEntries")
+                        .HasForeignKey("CompanyId", "PaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Finance.FinancialLedgerEntry", "ReversalOfLedgerEntry")
+                        .WithOne("ReversedByLedgerEntry")
+                        .HasForeignKey("MTL.Domain.Finance.FinancialLedgerEntry", "CompanyId", "ReversalOfLedgerEntryId")
+                        .HasPrincipalKey("MTL.Domain.Finance.FinancialLedgerEntry", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("FinancialAccount");
+
+                    b.Navigation("FinancialPeriod");
+
+                    b.Navigation("InternalTransfer");
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("ReversalOfLedgerEntry");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialPeriod", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("FinancialAccount");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.InternalTransfer", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FromFinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FromFinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.InternalTransfer", "ReversalOfInternalTransfer")
+                        .WithOne("ReversedByInternalTransfer")
+                        .HasForeignKey("MTL.Domain.Finance.InternalTransfer", "CompanyId", "ReversalOfInternalTransferId")
+                        .HasPrincipalKey("MTL.Domain.Finance.InternalTransfer", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "ToFinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "ToFinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("FromFinancialAccount");
+
+                    b.Navigation("ReversalOfInternalTransfer");
+
+                    b.Navigation("ToFinancialAccount");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.LegacyFinancialDecision", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("FinancialAccount");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.Payment", b =>
+                {
+                    b.HasOne("MTL.Domain.Crm.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "CustomerId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.InstallmentProvider", "FinanceProvider")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinanceProviderId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "FinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.Payment", "ReversalOfPayment")
+                        .WithOne("ReversedByPayment")
+                        .HasForeignKey("MTL.Domain.Finance.Payment", "CompanyId", "ReversalOfPaymentId")
+                        .HasPrincipalKey("MTL.Domain.Finance.Payment", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Purchasing.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SupplierId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("FinanceProvider");
+
+                    b.Navigation("FinancialAccount");
+
+                    b.Navigation("ReversalOfPayment");
+
+                    b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentPurchaseAllocation", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.Payment", "Payment")
+                        .WithMany("PurchaseAllocations")
+                        .HasForeignKey("CompanyId", "PaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "PurchaseInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.PaymentPurchaseAllocation", "ReversalOfAllocation")
+                        .WithOne("ReversedByAllocation")
+                        .HasForeignKey("MTL.Domain.Finance.PaymentPurchaseAllocation", "CompanyId", "ReversalOfAllocationId")
+                        .HasPrincipalKey("MTL.Domain.Finance.PaymentPurchaseAllocation", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("ReversalOfAllocation");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentRefund", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.CreditNote", "CreditNote")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "CreditNoteId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Finance.Payment", "OriginalPayment")
+                        .WithMany("Refunds")
+                        .HasForeignKey("CompanyId", "OriginalPaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.Payment", "RefundPayment")
+                        .WithOne("RefundOf")
+                        .HasForeignKey("MTL.Domain.Finance.PaymentRefund", "CompanyId", "RefundPaymentId")
+                        .HasPrincipalKey("MTL.Domain.Finance.Payment", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("CreditNote");
+
+                    b.Navigation("OriginalPayment");
+
+                    b.Navigation("RefundPayment");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentRepairAllocationDetail", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.PaymentSalesAllocation", "PaymentSalesAllocation")
+                        .WithMany("RepairDetails")
+                        .HasForeignKey("CompanyId", "SalesInvoiceId", "PaymentSalesAllocationId")
+                        .HasPrincipalKey("CompanyId", "SalesInvoiceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Sales.RepairOrder", "RepairOrder")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId", "RepairOrderId")
+                        .HasPrincipalKey("CompanyId", "SalesInvoiceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PaymentSalesAllocation");
+
+                    b.Navigation("RepairOrder");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentSalesAllocation", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.Payment", "Payment")
+                        .WithMany("SalesAllocations")
+                        .HasForeignKey("CompanyId", "PaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.PaymentSalesAllocation", "ReversalOfAllocation")
+                        .WithOne("ReversedByAllocation")
+                        .HasForeignKey("MTL.Domain.Finance.PaymentSalesAllocation", "CompanyId", "ReversalOfAllocationId")
+                        .HasPrincipalKey("MTL.Domain.Finance.PaymentSalesAllocation", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("ReversalOfAllocation");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentSchedule", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.Payment", "ActualPayment")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "ActualPaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Crm.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "CustomerId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.PaymentAccount", "ExpectedFinancialAccount")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "ExpectedFinancialAccountId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.InstallmentProvider", "FinanceProvider")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "FinanceProviderId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ActualPayment");
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("ExpectedFinancialAccount");
+
+                    b.Navigation("FinanceProvider");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentTradeInAllocation", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.Payment", "Payment")
+                        .WithMany("TradeInAllocations")
+                        .HasForeignKey("CompanyId", "PaymentId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Finance.PaymentTradeInAllocation", "ReversalOfAllocation")
+                        .WithOne("ReversedByAllocation")
+                        .HasForeignKey("MTL.Domain.Finance.PaymentTradeInAllocation", "CompanyId", "ReversalOfAllocationId")
+                        .HasPrincipalKey("MTL.Domain.Finance.PaymentTradeInAllocation", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.TradeIns.TradeInReceipt", "TradeInReceipt")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "TradeInReceiptId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("ReversalOfAllocation");
+
+                    b.Navigation("TradeInReceipt");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.RevenueEvent", b =>
+                {
+                    b.HasOne("MTL.Domain.Finance.RevenueEvent", "ReversalOfRevenueEvent")
+                        .WithOne("ReversedByRevenueEvent")
+                        .HasForeignKey("MTL.Domain.Finance.RevenueEvent", "CompanyId", "ReversalOfRevenueEventId")
+                        .HasPrincipalKey("MTL.Domain.Finance.RevenueEvent", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Sales.RepairOrder", "RepairOrder")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId", "RepairOrderId")
+                        .HasPrincipalKey("CompanyId", "SalesInvoiceId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("RepairOrder");
+
+                    b.Navigation("ReversalOfRevenueEvent");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.WriteOff", b =>
+                {
+                    b.HasOne("MTL.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "PurchaseInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Finance.WriteOff", "ReversalOfWriteOff")
+                        .WithOne("ReversedByWriteOff")
+                        .HasForeignKey("MTL.Domain.Finance.WriteOff", "CompanyId", "ReversalOfWriteOffId")
+                        .HasPrincipalKey("MTL.Domain.Finance.WriteOff", "CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "SalesInvoiceId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.TradeIns.TradeInReceipt", "TradeInReceipt")
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "TradeInReceiptId")
+                        .HasPrincipalKey("CompanyId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("ReversalOfWriteOff");
+
+                    b.Navigation("SalesInvoice");
+
+                    b.Navigation("TradeInReceipt");
+                });
+
             modelBuilder.Entity("MTL.Domain.Purchasing.PurchaseInvoice", b =>
                 {
                     b.HasOne("MTL.Domain.Purchasing.Supplier", "Supplier")
@@ -2743,6 +5021,87 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Navigation("Variants");
 
                     b.Navigation("WooLink");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.CreditNote", b =>
+                {
+                    b.Navigation("ReversedByCreditNote");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.DocumentOffset", b =>
+                {
+                    b.Navigation("ReversedByDocumentOffset");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceDisbursement", b =>
+                {
+                    b.Navigation("ReversedByFinanceDisbursement");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinanceReceivable", b =>
+                {
+                    b.Navigation("Disbursements");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialLedgerEntry", b =>
+                {
+                    b.Navigation("ReversedByLedgerEntry");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.FinancialPeriod", b =>
+                {
+                    b.Navigation("LedgerEntries");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.InternalTransfer", b =>
+                {
+                    b.Navigation("LedgerEntries");
+
+                    b.Navigation("ReversedByInternalTransfer");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.Payment", b =>
+                {
+                    b.Navigation("LedgerEntries");
+
+                    b.Navigation("PurchaseAllocations");
+
+                    b.Navigation("RefundOf");
+
+                    b.Navigation("Refunds");
+
+                    b.Navigation("ReversedByPayment");
+
+                    b.Navigation("SalesAllocations");
+
+                    b.Navigation("TradeInAllocations");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentPurchaseAllocation", b =>
+                {
+                    b.Navigation("ReversedByAllocation");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentSalesAllocation", b =>
+                {
+                    b.Navigation("RepairDetails");
+
+                    b.Navigation("ReversedByAllocation");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.PaymentTradeInAllocation", b =>
+                {
+                    b.Navigation("ReversedByAllocation");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.RevenueEvent", b =>
+                {
+                    b.Navigation("ReversedByRevenueEvent");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Finance.WriteOff", b =>
+                {
+                    b.Navigation("ReversedByWriteOff");
                 });
 
             modelBuilder.Entity("MTL.Domain.Purchasing.PurchaseInvoice", b =>

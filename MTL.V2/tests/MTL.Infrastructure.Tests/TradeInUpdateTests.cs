@@ -9,6 +9,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public sealed class TradeInUpdateTests
 {
     [Fact]
