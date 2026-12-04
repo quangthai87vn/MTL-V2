@@ -63,6 +63,7 @@ type PaymentDraft = {
   paymentAccountId: string
   amount: number
   reference: string
+  notes: string
 }
 
 type DiscountDraft = {
@@ -74,7 +75,7 @@ type DiscountDraft = {
   amount: number
 }
 
-const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '' })
+const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '', notes: '' })
 const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', services: [] })
 
 export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill') => void }) {
@@ -83,6 +84,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const paymentDueCustomized = useRef(false)
   const editorForm = useRef<HTMLFormElement | null>(null)
   const pendingPrintMode = useRef<'a4' | 'bill' | undefined>(undefined)
+  const requestIdentity = useRef<{ fingerprint: string; key: string } | undefined>(undefined)
   const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>('Sale')
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
@@ -200,7 +202,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       amount: discount.amount,
     })))
     const immediatePayments = invoice.payments.filter((payment) => !payment.isScheduled)
-    const hydratedPayments = immediatePayments.length > 0 ? immediatePayments.map((payment) => ({ key: payment.id, method: payment.method, paymentAccountId: payment.paymentAccountId ?? '', amount: payment.amount, reference: payment.reference ?? '' })) : [newPayment()]
+    const hydratedPayments = immediatePayments.length > 0 ? immediatePayments.map((payment) => ({ key: payment.id, method: payment.method, paymentAccountId: payment.paymentAccountId ?? '', amount: payment.amount, reference: payment.reference ?? '', notes: payment.notes ?? '' })) : [newPayment()]
     setPayments(hydratedPayments)
     const hasCash = hydratedPayments.some((payment) => payment.method === 'Cash')
     const hasBank = hydratedPayments.some((payment) => payment.method === 'BankTransfer')
@@ -261,12 +263,13 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const resolvedPayments = useMemo(() => {
     const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
     const bank = payments.find((payment) => payment.method === 'BankTransfer') ?? newPayment('BankTransfer')
+    if (invoiceType === 'Repair' && repairStatus !== 'Returned') return []
     if (isInstallment) return [{ ...cash, amount: Math.max(0, cash.amount || 0), reference: '' }]
     if (paymentMode === 'Cash') return [{ ...cash, amount: total, reference: '' }]
     if (paymentMode === 'BankTransfer') return [{ ...bank, amount: total, reference: '' }]
     const cashAmount = Math.min(total, Math.max(0, cash.amount || 0))
     return [{ ...cash, amount: cashAmount, reference: '' }, { ...bank, amount: total - cashAmount, reference: '' }]
-  }, [isInstallment, paymentMode, payments, total])
+  }, [invoiceType, isInstallment, paymentMode, payments, repairStatus, total])
   const paid = resolvedPayments.reduce((sum, payment) => sum + Math.max(0, payment.amount || 0), 0)
   const outstanding = Math.max(0, total - paid)
   const suggestedNotes = useMemo(() => {
@@ -302,7 +305,12 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   })
 
   const createMutation = useMutation({
-    mutationFn: (body: object) => invoiceId ? api.put<{ id: string }>(`/api/sales/${invoiceId}`, body) : api.post<{ id: string }>('/api/sales', body),
+    mutationFn: (body: object) => {
+      const fingerprint = JSON.stringify(body)
+      if (requestIdentity.current?.fingerprint !== fingerprint) requestIdentity.current = { fingerprint, key: crypto.randomUUID() }
+      const options = { idempotencyKey: requestIdentity.current.key }
+      return invoiceId ? api.put<{ id: string }>(`/api/sales/${invoiceId}`, body, options) : api.post<{ id: string }>('/api/sales', body, options)
+    },
     onSuccess: (invoice) => {
       const printMode = pendingPrintMode.current
       pendingPrintMode.current = undefined
@@ -505,7 +513,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
         amount: payment.amount,
         paidAtUtc: fromDateTimeLocal(invoiceDate),
         reference: null,
-        notes: null,
+        notes: payment.notes.trim() || null,
       })),
       isInstallment,
       installmentProvider: installmentProvider || null,
@@ -571,6 +579,9 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     }
     const invalidBankPayment = resolvedPayments.find((payment) => payment.method === 'BankTransfer' && payment.amount > 0 && !payment.paymentAccountId)
     if (invalidBankPayment) return 'Mỗi khoản chuyển khoản cần chọn tài khoản ngân hàng nhận tiền.'
+    const missingBackdateReason = isPastLocalBusinessDate(invoiceDate)
+      && resolvedPayments.some((payment) => payment.amount > 0 && !payment.notes.trim())
+    if (missingBackdateReason) return 'Giao dịch có ngày thực nhận trước hôm nay cần nhập lý do lùi ngày.'
     return ''
   }
 
@@ -634,6 +645,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       const bank = resolvedPayments.find((payment) => payment.method === 'BankTransfer')!
       return <div className="payment-simple-grid mixed"><label><span>Số tiền mặt *</span><MoneyInput value={cash.amount} onChange={(value) => updatePayment(cash.key, { amount: value })} /></label><div className="payment-readonly"><span>Chuyển khoản tự tính</span><strong>{currency.format(bank.amount)}</strong></div><label><span>Tài khoản nhận tiền *</span><select value={bank.paymentAccountId} onChange={(event) => updatePayment(bank.key, { paymentAccountId: event.target.value })}><option value="">Chọn tài khoản ngân hàng…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName} · {account.accountNumber}</option>)}</select></label></div>
     })()}
+    {isPastLocalBusinessDate(invoiceDate) && resolvedPayments.some((payment) => payment.amount > 0) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
   </section>
 
   if (invoiceId && invoiceQuery.isLoading) return <div className="sales-editor-backdrop"><div className="sales-editor-loading">Đang tải hóa đơn để chỉnh sửa…</div></div>
@@ -968,6 +980,12 @@ function parseVietnameseDate(value: string, existingValue: string) {
 
 function datePartFromLocalDateTime(value: string) {
   return value.match(/^(\d{4}-\d{2}-\d{2})/)?.[1] ?? ''
+}
+
+function isPastLocalBusinessDate(value: string) {
+  const selectedDate = datePartFromLocalDateTime(value)
+  const today = datePartFromLocalDateTime(toDateTimeLocal(new Date()))
+  return Boolean(selectedDate && selectedDate < today)
 }
 
 function mergeDateWithExistingTime(date: string, existingValue: string) {

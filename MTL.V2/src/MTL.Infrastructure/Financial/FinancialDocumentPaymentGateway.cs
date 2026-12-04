@@ -20,6 +20,91 @@ internal sealed class FinancialDocumentPaymentGateway(
 
     public bool IsFinancialCoreWriter => options.Value.WriteMode == FinancialWriteMode.FinancialCore;
 
+    public async Task<FinancialDocumentRequestClaim> BeginDocumentRequestAsync(
+        string scope,
+        string idempotencyKey,
+        object payload,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureCoreWriter();
+        if (db.Database.CurrentTransaction is null)
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.ResourceStateInvalid,
+                "Document idempotency must run inside the document transaction.");
+        }
+
+        var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        var normalizedScope = $"document:{scope.Trim()}";
+        var normalizedKey = idempotencyKey.Trim();
+        if (normalizedScope.Length > 100 || normalizedKey.Length is 0 or > 200)
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.IdempotencyKeyRequired,
+                "A valid document idempotency scope and key are required.");
+        }
+
+        var fingerprint = Fingerprint(payload);
+        var lockKey = $"{companyId:N}:{normalizedScope}:{normalizedKey}";
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT pg_advisory_xact_lock(hashtextextended({lockKey}, 0))",
+            cancellationToken);
+
+        var existing = await db.IdempotencyRequests
+            .IgnoreQueryFilters()
+            .SingleOrDefaultAsync(item =>
+                item.CompanyId == companyId &&
+                item.Scope == normalizedScope &&
+                item.IdempotencyKey == normalizedKey,
+                cancellationToken);
+        if (existing is not null)
+        {
+            if (!string.Equals(existing.PayloadFingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                throw new FinancialServiceException(
+                    FinancialErrorCodes.IdempotencyFingerprintConflict,
+                    "The document idempotency key was already used with a different payload.");
+            }
+
+            if (existing.Status != IdempotencyRequestStatus.Succeeded || !existing.ResourceId.HasValue)
+            {
+                throw new FinancialServiceException(
+                    FinancialErrorCodes.ConcurrencyConflict,
+                    "An unfinished document request already owns this idempotency key.");
+            }
+
+            return new FinancialDocumentRequestClaim(existing.Id, true, existing.ResourceId);
+        }
+
+        var claim = new IdempotencyRequest
+        {
+            CompanyId = companyId,
+            Scope = normalizedScope,
+            IdempotencyKey = normalizedKey,
+            PayloadFingerprint = fingerprint,
+            Status = IdempotencyRequestStatus.Processing,
+            ResourceType = "BusinessDocument"
+        };
+        db.IdempotencyRequests.Add(claim);
+        await db.SaveChangesAsync(cancellationToken);
+        return new FinancialDocumentRequestClaim(claim.Id, false, null);
+    }
+
+    public async Task CompleteDocumentRequestAsync(
+        Guid claimId,
+        Guid resourceId,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureCoreWriter();
+        var claim = await db.IdempotencyRequests.SingleAsync(item => item.Id == claimId, cancellationToken);
+        claim.Status = IdempotencyRequestStatus.Succeeded;
+        claim.ResourceId = resourceId;
+        claim.HttpStatusCode = 200;
+        claim.ResponseJson = JsonSerializer.Serialize(new { id = resourceId }, SerializerOptions);
+        claim.CompletedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<FinancialDocumentPaymentState> GetSalesAsync(
         Guid salesInvoiceId,
         CancellationToken cancellationToken = default)
@@ -41,7 +126,7 @@ internal sealed class FinancialDocumentPaymentGateway(
                 allocation.Payment.Id,
                 allocation.Payment.Method,
                 allocation.Payment.FinancialAccountId,
-                allocation.Payment.FinancialAccount.Name,
+                null,
                 allocation.Amount,
                 allocation.EffectiveAtUtc,
                 false,
@@ -61,13 +146,16 @@ internal sealed class FinancialDocumentPaymentGateway(
                 schedule.Id,
                 schedule.ExpectedMethod ?? FinancialPaymentMethod.Other,
                 schedule.ExpectedFinancialAccountId,
-                schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.Name,
+                null,
                 schedule.ExpectedAmount,
                 schedule.ExpectedAtUtc,
                 true,
                 null,
                 schedule.Notes))
             .ToListAsync(cancellationToken);
+
+        actual = await HydrateAccountNamesAsync(actual, cancellationToken);
+        schedules = await HydrateAccountNamesAsync(schedules, cancellationToken);
 
         return new FinancialDocumentPaymentState(
             actual.Sum(item => item.Amount),
@@ -96,13 +184,15 @@ internal sealed class FinancialDocumentPaymentGateway(
                 allocation.Payment.Id,
                 allocation.Payment.Method,
                 allocation.Payment.FinancialAccountId,
-                allocation.Payment.FinancialAccount.Name,
+                null,
                 allocation.Amount,
                 allocation.EffectiveAtUtc,
                 false,
                 allocation.Payment.BankReference,
                 allocation.Payment.Notes))
             .ToListAsync(cancellationToken);
+
+        actual = await HydrateAccountNamesAsync(actual, cancellationToken);
 
         return new FinancialDocumentPaymentState(
             actual.Sum(item => item.Amount),
@@ -335,6 +425,31 @@ internal sealed class FinancialDocumentPaymentGateway(
         (currentUser.CompanyId ?? throw new UnauthorizedAccessException(),
             currentUser.UserId ?? throw new UnauthorizedAccessException());
 
+    private async Task<List<FinancialDocumentPaymentItem>> HydrateAccountNamesAsync(
+        List<FinancialDocumentPaymentItem> items,
+        CancellationToken cancellationToken)
+    {
+        var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        var accountIds = items
+            .Where(item => item.FinancialAccountId.HasValue)
+            .Select(item => item.FinancialAccountId!.Value)
+            .Distinct()
+            .ToList();
+        if (accountIds.Count == 0) return items;
+
+        var accountNames = await db.PaymentAccounts
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(account => account.CompanyId == companyId && accountIds.Contains(account.Id))
+            .ToDictionaryAsync(account => account.Id, account => account.Name, cancellationToken);
+        return items.Select(item => item with
+        {
+            FinancialAccountName = item.FinancialAccountId.HasValue
+                ? accountNames.GetValueOrDefault(item.FinancialAccountId.Value)
+                : null
+        }).ToList();
+    }
+
     private void EnsureCoreWriter()
     {
         if (!IsFinancialCoreWriter)
@@ -389,7 +504,9 @@ internal sealed class FinancialDocumentPaymentGateway(
         return $"{prefix}-{invoiceNumber}-{index + 1:00}-{suffix}";
     }
 
-    private static string Fingerprint(PostPaymentCommand command) =>
+    private static string Fingerprint(PostPaymentCommand command) => Fingerprint((object)command);
+
+    private static string Fingerprint(object value) =>
         Convert.ToHexString(SHA256.HashData(
-            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command, SerializerOptions))));
+            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, SerializerOptions))));
 }

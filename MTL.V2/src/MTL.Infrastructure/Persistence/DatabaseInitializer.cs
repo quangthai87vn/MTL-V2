@@ -61,6 +61,7 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsRead,
             Permissions.SalesRead,
             Permissions.SalesManage,
+            Permissions.PaymentsPost,
             Permissions.TradeInsRead,
             Permissions.TradeInsManage,
             Permissions.CustomersRead,
@@ -74,6 +75,7 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsManage,
             Permissions.PurchasesRead,
             Permissions.PurchasesManage,
+            Permissions.PaymentsPost,
             Permissions.InventoryRead,
             Permissions.InventoryManage
         ], cancellationToken);

@@ -6,6 +6,19 @@ internal sealed class TestFinancialDocumentPaymentGateway : IFinancialDocumentPa
 {
     public bool IsFinancialCoreWriter => false;
 
+    public Task<FinancialDocumentRequestClaim> BeginDocumentRequestAsync(
+        string scope,
+        string idempotencyKey,
+        object payload,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
+    public Task CompleteDocumentRequestAsync(
+        Guid claimId,
+        Guid resourceId,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+
     public Task<FinancialDocumentPaymentState> GetSalesAsync(
         Guid salesInvoiceId,
         CancellationToken cancellationToken = default) =>

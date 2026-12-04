@@ -153,6 +153,11 @@ public sealed record FinancialDocumentPaymentState(
     decimal ScheduledAmount,
     IReadOnlyList<FinancialDocumentPaymentItem> Items);
 
+public sealed record FinancialDocumentRequestClaim(
+    Guid Id,
+    bool IsReplay,
+    Guid? ResourceId);
+
 public sealed record FinancialSalesPaymentRequest(
     Guid SalesInvoiceId,
     Guid? CustomerId,
@@ -184,6 +189,17 @@ public sealed record FinancialSalesScheduleRequest(
 public interface IFinancialDocumentPaymentGateway
 {
     bool IsFinancialCoreWriter { get; }
+
+    Task<FinancialDocumentRequestClaim> BeginDocumentRequestAsync(
+        string scope,
+        string idempotencyKey,
+        object payload,
+        CancellationToken cancellationToken = default);
+
+    Task CompleteDocumentRequestAsync(
+        Guid claimId,
+        Guid resourceId,
+        CancellationToken cancellationToken = default);
 
     Task<FinancialDocumentPaymentState> GetSalesAsync(
         Guid salesInvoiceId,

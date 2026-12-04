@@ -243,13 +243,11 @@ public sealed class PurchasesController(
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
         }
         var financialIdempotencyKey = GetFinancialIdempotencyKey();
-        if (financialPayments.IsFinancialCoreWriter &&
-            request.Payments.Any(item => item.Amount > 0m) &&
-            financialIdempotencyKey is null)
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
         {
             return BadRequest(new
             {
-                message = "Yêu cầu ghi nhận thanh toán cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                message = "Yêu cầu tạo phiếu nhập cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
                 code = "idempotency_key_required"
             });
         }
@@ -259,6 +257,21 @@ public sealed class PurchasesController(
         if (error is not null) return BadRequest(new { message = error });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                "purchase-create",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         db.PurchaseInvoices.Add(invoice);
         if (invoice.Status == PurchaseInvoiceStatus.Processed)
         {
@@ -283,6 +296,8 @@ public sealed class PurchasesController(
             invoice.PaidAmount = state.SettledAmount;
             await db.SaveChangesAsync(cancellationToken);
         }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
     }
@@ -296,17 +311,20 @@ public sealed class PurchasesController(
             .Include(x => x.Supplier).Include(x => x.Lines).Include(x => x.Payments).ThenInclude(x => x.PaymentAccount)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var financialIdempotencyKey = GetFinancialIdempotencyKey();
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
+        {
+            return BadRequest(new
+            {
+                message = "Yêu cầu cập nhật phiếu nhập cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                code = "idempotency_key_required"
+            });
+        }
         if (financialPayments.IsFinancialCoreWriter)
         {
             var state = await financialPayments.GetPurchaseAsync(invoice.Id, cancellationToken);
             if (state.SettledAmount > 0m)
-            {
-                return Conflict(new
-                {
-                    message = "Phiếu nhập đã có giao dịch Financial Core đã ghi sổ nên không thể sửa bằng cách dựng lại. Hãy dùng nghiệp vụ chi thêm, hoàn/đảo hoặc điều chỉnh riêng.",
-                    code = "posted_financial_records_are_immutable"
-                });
-            }
+                return await UpdatePostedPurchaseOperationsAsync(invoice, request, state, financialIdempotencyKey!, cancellationToken);
         }
         var effectiveAtUtc = request.Payments
             .Where(item => item.Amount > 0m)
@@ -320,19 +338,22 @@ public sealed class PurchasesController(
             if (!writeDecision.IsAllowed)
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
         }
-        var financialIdempotencyKey = GetFinancialIdempotencyKey();
-        if (financialPayments.IsFinancialCoreWriter &&
-            request.Payments.Any(item => item.Amount > 0m) &&
-            financialIdempotencyKey is null)
-        {
-            return BadRequest(new
-            {
-                message = "Yêu cầu ghi nhận thanh toán cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
-                code = "idempotency_key_required"
-            });
-        }
-
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                $"purchase-update:{invoice.Id:N}",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         if (invoice.InventoryPosted)
         {
             var reverseError = await ReverseInventory(invoice, cancellationToken);
@@ -371,8 +392,82 @@ public sealed class PurchasesController(
             invoice.PaidAmount = state.SettledAmount;
             await db.SaveChangesAsync(cancellationToken);
         }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Ok(await ToDetailsAsync(invoice, cancellationToken));
+    }
+
+    private async Task<ActionResult<PurchaseDetails>> UpdatePostedPurchaseOperationsAsync(
+        PurchaseInvoice invoice,
+        SavePurchaseRequest request,
+        FinancialDocumentPaymentState state,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        var requestedPayments = request.Payments.Where(item => item.Amount > 0m).Sum(item => item.Amount);
+        var requestedSubtotal = request.Lines.Sum(item => item.Quantity * item.UnitCost);
+        var requestedDiscount = request.Lines.Sum(item => Math.Min(item.Quantity * item.UnitCost, item.DiscountAmount));
+        var requestedTax = request.Lines.Sum(item =>
+        {
+            var taxable = item.Quantity * item.UnitCost - Math.Min(item.Quantity * item.UnitCost, item.DiscountAmount);
+            return taxable * (item.VatRate ?? 0m) / 100m;
+        });
+        var requestedTotal = requestedSubtotal - requestedDiscount + requestedTax;
+        if (request.SupplierId != invoice.SupplierId ||
+            requestedPayments != state.SettledAmount ||
+            requestedTotal != invoice.TotalAmount ||
+            request.Lines.Count != invoice.Lines.Count)
+        {
+            return Conflict(new
+            {
+                message = "Phiếu đã ghi sổ chỉ cho phép cập nhật trạng thái nhận hàng, ngày chứng từ và ghi chú; nhà cung cấp, hàng hóa, giá trị và thanh toán phải giữ nguyên.",
+                code = "posted_financial_shape_changed"
+            });
+        }
+
+        if (invoice.InventoryPosted && request.Status != invoice.Status)
+        {
+            return Conflict(new
+            {
+                message = "Phiếu đã nhập kho không thể đổi trạng thái trực tiếp. Hãy dùng nghiệp vụ hoàn/đảo kho riêng.",
+                code = "inventory_posting_is_immutable"
+            });
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync(
+            $"purchase-operations:{invoice.Id:N}",
+            idempotencyKey,
+            request,
+            cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        invoice.InvoiceDateUtc = request.InvoiceDateUtc.ToUniversalTime();
+        invoice.ReceivedAtUtc = request.ReceivedAtUtc.ToUniversalTime();
+        invoice.DueDateUtc = request.DueDateUtc?.ToUniversalTime();
+        invoice.SupplierInvoiceNumber = Clean(request.SupplierInvoiceNumber);
+        invoice.SupplierInvoiceSeries = Clean(request.SupplierInvoiceSeries);
+        invoice.WarehouseReceiptNumber = Clean(request.WarehouseReceiptNumber) ?? invoice.WarehouseReceiptNumber;
+        invoice.Notes = Clean(request.Notes);
+        invoice.Status = request.Status;
+        if (invoice.Status == PurchaseInvoiceStatus.Processed && !invoice.InventoryPosted)
+        {
+            var inventoryError = await PostInventory(invoice, cancellationToken);
+            if (inventoryError is not null) return BadRequest(new { message = inventoryError });
+        }
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        db.ChangeTracker.Clear();
+        return await GetById(invoice.Id, cancellationToken);
     }
 
     [Authorize(Policy = Permissions.PurchasesManage)]
@@ -493,7 +588,18 @@ public sealed class PurchasesController(
             return Ok(await ToDetailsAsync(invoice, cancellationToken));
         }
 
-        invoice.Payments.Add(new PurchasePayment
+        await using var legacyTransaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"PurchaseInvoices\" WHERE \"Id\" = {invoice.Id} FOR UPDATE",
+            cancellationToken);
+        await db.Entry(invoice).ReloadAsync(cancellationToken);
+        var lockedPaidAmount = await db.PurchasePayments
+            .Where(payment => payment.PurchaseInvoiceId == invoice.Id)
+            .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
+        if (request.Amount > invoice.TotalAmount - lockedPaidAmount)
+            return BadRequest(new { message = "Số tiền chi không hợp lệ hoặc vượt quá công nợ nhà cung cấp." });
+
+        db.PurchasePayments.Add(new PurchasePayment
         {
             CompanyId = invoice.CompanyId,
             PurchaseInvoiceId = invoice.Id,
@@ -504,9 +610,20 @@ public sealed class PurchasesController(
             PaidAtUtc = paidAtUtc,
             Notes = Clean(request.Notes)
         });
-        invoice.PaidAmount += request.Amount;
+        var newPaidAmount = lockedPaidAmount + request.Amount;
+        var updatedAtUtc = DateTimeOffset.UtcNow;
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE \"PurchaseInvoices\" SET \"PaidAmount\" = {newPaidAmount}, \"UpdatedAtUtc\" = {updatedAtUtc}, \"UpdatedByUserId\" = {currentUser.UserId} WHERE \"Id\" = {invoice.Id}",
+            cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(await ToDetailsAsync(invoice, cancellationToken));
+        await legacyTransaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        var refreshed = await db.PurchaseInvoices
+            .Include(item => item.Supplier)
+            .Include(item => item.Lines)
+            .Include(item => item.Payments).ThenInclude(item => item.PaymentAccount)
+            .SingleAsync(item => item.Id == invoice.Id, cancellationToken);
+        return Ok(await ToDetailsAsync(refreshed, cancellationToken));
     }
 
     private async Task<string?> PopulateInvoice(PurchaseInvoice invoice, SavePurchaseRequest request, Guid companyId, CancellationToken cancellationToken)

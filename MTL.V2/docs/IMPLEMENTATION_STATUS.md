@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-C – Production additive migration and audited backfill completed on 03/12/2026. The production apply and idempotent reapply reached zero blockers with `IsCutoverReady=true`; Financial Core writer cutover remains prohibited pending separate approval.
+P0.3-D – Financial Core writer integration release candidate completed locally on 04/12/2026. Production additive migration/backfill remains reconciled, but production still runs `WriteMode=Legacy`; the new release must be deployed under Legacy mode and pass the final incremental reconciliation before writer cutover.
 
 ## Authorization
 
@@ -20,7 +20,7 @@ P0.3-C – Production additive migration and audited backfill completed on 03/12
 | P0.3 reconciliation/cutover | Production migration/backfill and idempotency proof completed; writer cutover remains gated |
 | Database migration creation | Approved; additive draft created and reviewed |
 | Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
-| Production application deployment | Completed with the default-locked Recovery Center; production backfill completed, writer switch prohibited |
+| Production application deployment | Recovery Center release deployed; P0.3-D writer-integration release is not deployed yet and writer switch remains prohibited |
 
 ## Approved architecture decisions
 
@@ -93,7 +93,7 @@ At the P0.1 checkpoint no source code, entity, API behavior, migration or databa
 
 ## Remaining/deferred user decisions
 
-- Opening balances and cutover dates per account, based on P0.3 reconciliation evidence.
+- Final production cutover window and operator approval after the incremental zero-blocker reconciliation.
 - Branch model and future BranchId boundary.
 - Concrete role assignments and approval thresholds for delivery with debt, refund, credit note, write-off and period reopen.
 - Reservation expiry.
@@ -320,6 +320,13 @@ Completed locally on 04/12/2026:
 - Added browser-generated `Idempotency-Key` headers to mutating Web requests. Replaying the same canonical payment request returns the committed result and does not create a second Payment, Allocation or Ledger entry.
 - Protected the canonical cash account from the banking catalog. Cash accounts are excluded from bank selectors, cannot be used for bank-transfer postings and cannot be edited/deleted through the legacy banking endpoints.
 - Posted canonical payments make document financial history immutable. Existing invoices with posted core settlements reject rebuild/delete; later collection/disbursement must use the dedicated payment operation and future corrections must use refund/reversal/adjustment services.
+- Added document-level idempotency for Sales and Purchases create/update commands. A retry with the same key and payload replays the committed document; a changed payload with the same key is rejected.
+- Stopped planned/in-progress repair intake from creating fake cash. Repair payment is posted only when the repair is returned, while paid repair records still permit operational status/date/note updates without rebuilding financial rows.
+- Allowed prepaid purchases to transition from InProgress to Processed without recreating settlement rows, while preserving the immutable financial shape and protected inventory rules.
+- Required an audit reason for every actual backdated payment and exposed the reason in Sales, purchase-invoice and later supplier-payment forms.
+- Preserved historical account names after account soft deletion, prevented deleting accounts referenced by canonical rows, and made reversal movements appear on their actual historical dates without changing the original receipt date.
+- Added a row lock and guarded balance update to the Legacy supplier-payment path so concurrent requests cannot overpay while the production writer still remains Legacy.
+- Granted `payments.post` to the existing Sales and Warehouse roles so approved operational users can reach the canonical writer after cutover without receiving an authorization failure.
 - Did not create or change a migration, did not change production configuration and did not switch the production writer.
 
 Verification:
@@ -327,12 +334,13 @@ Verification:
 - .NET solution build: passed with 0 warnings and 0 errors.
 - Web production build: passed. Vite reported only the existing non-blocking chunk-size advisory.
 - Web lint: 0 errors; one pre-existing `EmployeesPage.tsx` hook-dependency warning remains outside this change.
-- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 57 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 47 Infrastructure).
-- PostgreSQL integration coverage proves document/payment/ledger atomicity, absence of legacy payment rows, same-key replay, concurrent over-collection protection, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
+- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 62 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 52 Infrastructure).
+- PostgreSQL integration coverage proves document/payment/ledger atomicity, document and payment replay, backdate-reason enforcement, no cash at repair intake, paid-repair operational updates, prepaid-purchase processing, concurrent Legacy supplier-payment protection, historical soft-deleted account reads, historical reversal reporting, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
+- Scoped `dotnet format --verify-no-changes` passed for every modified .NET source/test file.
 
 Production gate still required:
 
-1. Publish this writer-integration release while production remains `WriteMode=Legacy` and run API/Web smoke tests.
+1. Merge and publish this writer-integration release while production remains `WriteMode=Legacy`; verify startup configuration and run API/Web smoke tests without creating canonical writer transactions.
 2. Freeze legacy financial writes for the final cutover window.
 3. Run one final incremental reconciliation/backfill from the P0.3-C snapshot through the frozen `AsOfUtc`.
 4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check.

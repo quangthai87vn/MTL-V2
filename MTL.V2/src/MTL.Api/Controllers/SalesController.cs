@@ -504,13 +504,11 @@ public sealed class SalesController(
         }
 
         var financialIdempotencyKey = GetFinancialIdempotencyKey();
-        if (financialPayments.IsFinancialCoreWriter &&
-            request.Payments.Any(item => item.Amount > 0m) &&
-            financialIdempotencyKey is null)
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
         {
             return BadRequest(new
             {
-                message = "Yêu cầu ghi nhận thanh toán cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                message = "Yêu cầu tạo hóa đơn cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
                 code = "idempotency_key_required"
             });
         }
@@ -547,6 +545,21 @@ public sealed class SalesController(
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                "sales-create",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         if (customer is null)
         {
             customer = new Customer
@@ -757,7 +770,9 @@ public sealed class SalesController(
         invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : invoice.Payments.Sum(x => x.Amount);
         if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        if (!invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
+        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
+            invoice.RepairStatus == RepairStatus.Returned;
+        if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
         if (invoice.IsInstallment && immediatePaymentTotal <= 0)
             return BadRequest(new { message = "Hóa đơn trả góp cần nhập số tiền mặt khách trả trước." });
@@ -834,6 +849,8 @@ public sealed class SalesController(
             invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
             await db.SaveChangesAsync(cancellationToken);
         }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
@@ -863,18 +880,21 @@ public sealed class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var financialIdempotencyKey = GetFinancialIdempotencyKey();
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
+        {
+            return BadRequest(new
+            {
+                message = "Yêu cầu cập nhật hóa đơn cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                code = "idempotency_key_required"
+            });
+        }
         FinancialDocumentPaymentState? existingCoreState = null;
         if (financialPayments.IsFinancialCoreWriter)
         {
             existingCoreState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
             if (existingCoreState.SettledAmount > 0m)
-            {
-                return Conflict(new
-                {
-                    message = "Hóa đơn đã có giao dịch Financial Core đã ghi sổ nên không thể sửa bằng cách dựng lại hóa đơn. Hãy dùng nghiệp vụ thu thêm, hoàn tiền hoặc điều chỉnh riêng.",
-                    code = "posted_financial_records_are_immutable"
-                });
-            }
+                return await UpdatePostedSalesOperationsAsync(invoice, request, existingCoreState, financialIdempotencyKey!, cancellationToken);
         }
         var financialEffectiveAtUtc = request.Payments
             .Where(item => item.Amount > 0m)
@@ -888,18 +908,6 @@ public sealed class SalesController(
             if (!writeDecision.IsAllowed)
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
         }
-        var financialIdempotencyKey = GetFinancialIdempotencyKey();
-        if (financialPayments.IsFinancialCoreWriter &&
-            request.Payments.Any(item => item.Amount > 0m) &&
-            financialIdempotencyKey is null)
-        {
-            return BadRequest(new
-            {
-                message = "Yêu cầu ghi nhận thanh toán cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
-                code = "idempotency_key_required"
-            });
-        }
-
         if (request.Type != invoice.Type)
             return BadRequest(new { message = "Không thể đổi loại hóa đơn sau khi đã tạo." });
         if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
@@ -924,6 +932,21 @@ public sealed class SalesController(
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                $"sales-update:{invoice.Id:N}",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         var oldTotal = invoice.TotalAmount;
         var oldWasProcessed = IsProcessed(invoice);
         var oldCustomer = invoice.CustomerId.HasValue
@@ -1197,7 +1220,9 @@ public sealed class SalesController(
         invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : immediatePaymentTotal;
         if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        if (!invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
+        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
+            invoice.RepairStatus == RepairStatus.Returned;
+        if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
         if (invoice.IsInstallment && immediatePaymentTotal <= 0)
             return BadRequest(new { message = "Hóa đơn trả góp cần nhập số tiền mặt khách trả trước." });
@@ -1279,6 +1304,8 @@ public sealed class SalesController(
             invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
             await db.SaveChangesAsync(cancellationToken);
         }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -1291,6 +1318,67 @@ public sealed class SalesController(
             .Include(x => x.ServiceTypes).ThenInclude(x => x.ServiceType)
             .SingleAsync(x => x.Id == id, cancellationToken);
         return Ok(await ToDetailsAsync(refreshed, cancellationToken));
+    }
+
+    private async Task<ActionResult<SalesInvoiceDetails>> UpdatePostedSalesOperationsAsync(
+        SalesInvoice invoice,
+        CreateSalesInvoiceRequest request,
+        FinancialDocumentPaymentState state,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        if (invoice.Type != SalesInvoiceType.Repair || request.Type != invoice.Type)
+        {
+            return Conflict(new
+            {
+                message = "Hóa đơn bán hàng đã ghi sổ chỉ được thay đổi qua nghiệp vụ điều chỉnh riêng.",
+                code = "posted_financial_records_are_immutable"
+            });
+        }
+
+        var requestedPayments = request.Payments.Where(item => item.Amount > 0m).Sum(item => item.Amount);
+        var requestedRepairs = GetRepairRequests(request);
+        if (request.CustomerId != invoice.CustomerId ||
+            request.IsInstallment != invoice.IsInstallment ||
+            requestedPayments != state.SettledAmount ||
+            requestedRepairs.Count != invoice.Repairs.Count)
+        {
+            return Conflict(new
+            {
+                message = "Phiếu đã ghi sổ chỉ cho phép cập nhật trạng thái sửa chữa, ngày hẹn và ghi chú; khách hàng, giá trị và thanh toán phải giữ nguyên.",
+                code = "posted_financial_shape_changed"
+            });
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync(
+            $"sales-operations:{invoice.Id:N}",
+            idempotencyKey,
+            request,
+            cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        invoice.RepairStatus = NormalizeProcessingStatus(request.RepairStatus ?? invoice.RepairStatus);
+        invoice.ExpectedReturnAtUtc = request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc;
+        invoice.Notes = Clean(request.Notes);
+        invoice.PrintNotes = Clean(request.PrintNotes);
+        foreach (var repair in invoice.Repairs)
+        {
+            repair.Status = invoice.RepairStatus ?? repair.Status;
+            repair.ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc;
+        }
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        db.ChangeTracker.Clear();
+        return await GetById(invoice.Id, cancellationToken);
     }
 
     [Authorize(Policy = Permissions.SalesManage)]
@@ -1515,6 +1603,11 @@ public sealed class SalesController(
         if (account is null) return NotFound();
         if (account.AccountType == FinancialAccountType.Cash)
             return Conflict(new { message = "Quỹ tiền mặt do Financial Core quản lý và không thể xóa từ danh mục banking." });
+        var isReferenced = await db.FinancialPayments.AnyAsync(payment => payment.FinancialAccountId == id, cancellationToken) ||
+            await db.PaymentSchedules.AnyAsync(schedule => schedule.ExpectedFinancialAccountId == id, cancellationToken) ||
+            await db.FinancialLedgerEntries.AnyAsync(entry => entry.FinancialAccountId == id, cancellationToken);
+        if (isReferenced)
+            return Conflict(new { message = "Tài khoản đã có giao dịch tài chính. Hãy ngừng hoạt động thay vì xóa để giữ lịch sử đối soát." });
         db.PaymentAccounts.Remove(account);
         await db.SaveChangesAsync(cancellationToken);
         return NoContent();
@@ -2189,13 +2282,7 @@ public sealed class SalesController(
     private static string NormalizePhone(string value) => new(value.Where(char.IsDigit).ToArray());
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string JoinDiscountNames(string? current, string next) => string.IsNullOrWhiteSpace(current) ? next : $"{current} + {next}";
-    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status switch
-    {
-        null => RepairStatus.Returned,
-        RepairStatus.Returned => RepairStatus.Returned,
-        RepairStatus.Cancelled => RepairStatus.Cancelled,
-        _ => RepairStatus.InProgress
-    };
+    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status ?? RepairStatus.Returned;
     private static bool IsProcessed(SalesInvoice invoice) => invoice.RepairStatus == RepairStatus.Returned;
     private static TimeZoneInfo GetBusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
 

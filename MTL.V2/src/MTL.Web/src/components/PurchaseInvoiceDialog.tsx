@@ -1,6 +1,6 @@
 import { Banknote, Building2, PackagePlus, Plus, Save, Trash2, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import type { PagedResult, PaymentAccount, PaymentMethod, Product, PurchaseInvoiceDetails, PurchaseStatus, Supplier } from '../types'
 
@@ -30,6 +30,7 @@ export function PurchaseInvoiceDialog({ invoiceId, onClose, onSaved }: { invoice
   const [productSearch, setProductSearch] = useState('')
   const [showSupplierForm, setShowSupplierForm] = useState(false)
   const [supplierForm, setSupplierForm] = useState({ name: '', taxCode: '', phone: '', address: '' })
+  const requestIdentity = useRef<{ fingerprint: string; key: string } | undefined>(undefined)
 
   const invoiceQuery = useQuery({ queryKey: ['purchase-edit', invoiceId], queryFn: () => api.get<PurchaseInvoiceDetails>(`/api/purchases/${invoiceId}`), enabled: Boolean(invoiceId) })
   const suppliersQuery = useQuery({ queryKey: ['purchase-suppliers'], queryFn: () => api.get<Supplier[]>('/api/purchases/suppliers') })
@@ -61,6 +62,7 @@ export function PurchaseInvoiceDialog({ invoiceId, onClose, onSaved }: { invoice
     return { subtotal: result.subtotal + gross, discount: result.discount + discount, tax: result.tax + tax, total: result.total + taxable + tax }
   }, { subtotal: 0, discount: 0, tax: 0, total: 0 }), [lines])
   const paid = payments.reduce((sum, payment) => sum + payment.amount, 0)
+  const missingBackdateReason = payments.some((payment) => payment.amount > 0 && isPastLocalDateTime(payment.paidAt) && !payment.notes.trim())
 
   const saveMutation = useMutation({
     mutationFn: () => {
@@ -73,7 +75,10 @@ export function PurchaseInvoiceDialog({ invoiceId, onClose, onSaved }: { invoice
         payments: payments.map((payment) => ({ method: payment.method, paymentAccountId: payment.paymentAccountId || null,
           amount: payment.amount, paidAtUtc: fromLocal(payment.paidAt), notes: payment.notes })),
       }
-      return invoiceId ? api.put<PurchaseInvoiceDetails>(`/api/purchases/${invoiceId}`, payload) : api.post<PurchaseInvoiceDetails>('/api/purchases', payload)
+      const fingerprint = JSON.stringify(payload)
+      if (requestIdentity.current?.fingerprint !== fingerprint) requestIdentity.current = { fingerprint, key: crypto.randomUUID() }
+      const options = { idempotencyKey: requestIdentity.current.key }
+      return invoiceId ? api.put<PurchaseInvoiceDetails>(`/api/purchases/${invoiceId}`, payload, options) : api.post<PurchaseInvoiceDetails>('/api/purchases', payload, options)
     },
     onSuccess: (invoice) => { void queryClient.invalidateQueries({ queryKey: ['purchases'] }); void queryClient.invalidateQueries({ queryKey: ['products'] }); onSaved(invoice.id) },
   })
@@ -136,11 +141,15 @@ export function PurchaseInvoiceDialog({ invoiceId, onClose, onSaved }: { invoice
 
         <section className="purchase-form-card">
           <div className="purchase-card-title"><div><h3>THANH TOÁN NHÀ CUNG CẤP</h3><p>Có thể để trống để theo dõi công nợ, hoặc ghi nhiều khoản tiền mặt/chuyển khoản.</p></div><div><button type="button" className="secondary-button" onClick={() => addPayment('Cash')}><Banknote size={16} /> Tiền mặt</button><button type="button" className="secondary-button" onClick={() => addPayment('BankTransfer')}><Building2 size={16} /> Chuyển khoản</button></div></div>
-          <div className="purchase-payments">{payments.map((payment) => <div key={payment.key} className="purchase-payment-row"><select value={payment.method} onChange={(e) => patchPayment(payment.key, { method: e.target.value as PaymentMethod })}><option value="Cash">Tiền mặt</option><option value="BankTransfer">Chuyển khoản</option></select>{payment.method === 'BankTransfer' && <select value={payment.paymentAccountId} onChange={(e) => patchPayment(payment.key, { paymentAccountId: e.target.value })} required><option value="">Tài khoản chi…</option>{accountsQuery.data?.filter((x) => x.isActive).map((x) => <option value={x.id} key={x.id}>{x.name} · {x.bankName}</option>)}</select>}<MoneyInput value={payment.amount} onChange={(value) => patchPayment(payment.key, { amount: value })} /><input type="datetime-local" value={payment.paidAt} onChange={(e) => patchPayment(payment.key, { paidAt: e.target.value })} /><button type="button" className="icon-button danger" onClick={() => setPayments((items) => items.filter((x) => x.key !== payment.key))}><Trash2 size={16} /></button></div>)}{payments.length === 0 && <div className="purchase-empty compact">Chưa thanh toán — toàn bộ giá trị sẽ là công nợ nhà cung cấp.</div>}</div>
+          <div className="purchase-payments">{payments.map((payment) => {
+            const requiresBackdateReason = payment.amount > 0 && isPastLocalDateTime(payment.paidAt)
+            return <div key={payment.key} className="purchase-payment-row"><select value={payment.method} onChange={(e) => patchPayment(payment.key, { method: e.target.value as PaymentMethod })}><option value="Cash">Tiền mặt</option><option value="BankTransfer">Chuyển khoản</option></select>{payment.method === 'BankTransfer' && <select value={payment.paymentAccountId} onChange={(e) => patchPayment(payment.key, { paymentAccountId: e.target.value })} required><option value="">Tài khoản chi…</option>{accountsQuery.data?.filter((x) => x.isActive).map((x) => <option value={x.id} key={x.id}>{x.name} · {x.bankName}</option>)}</select>}<MoneyInput value={payment.amount} onChange={(value) => patchPayment(payment.key, { amount: value })} /><input type="datetime-local" value={payment.paidAt} onChange={(e) => patchPayment(payment.key, { paidAt: e.target.value })} /><input className="purchase-payment-reason" value={payment.notes} onChange={(e) => patchPayment(payment.key, { notes: e.target.value })} placeholder={requiresBackdateReason ? 'Lý do nhập lùi ngày *' : 'Ghi chú thanh toán'} required={requiresBackdateReason} /><button type="button" className="icon-button danger" onClick={() => setPayments((items) => items.filter((x) => x.key !== payment.key))}><Trash2 size={16} /></button></div>
+          })}{payments.length === 0 && <div className="purchase-empty compact">Chưa thanh toán — toàn bộ giá trị sẽ là công nợ nhà cung cấp.</div>}</div>
+          {missingBackdateReason && <div className="form-alert">Mỗi khoản thanh toán lùi ngày cần có lý do để phục vụ kiểm tra và audit.</div>}
           <label className="purchase-notes"><span>Ghi chú phiếu nhập</span><textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         </section>
       </div>
-      <footer><div className="purchase-totals"><span>Tạm tính <b>{currency.format(totals.subtotal)}</b></span><span>Chiết khấu <b>− {currency.format(totals.discount)}</b></span><span>VAT <b>{currency.format(totals.tax)}</b></span><span className="total">Tổng nhập <b>{currency.format(totals.total)}</b></span><span>Đã trả <b>{currency.format(paid)}</b></span><span>Còn nợ <b>{currency.format(Math.max(0, totals.total - paid))}</b></span></div><div><button type="button" className="secondary-button" onClick={onClose}>Đóng</button><button className="primary-button" disabled={saveMutation.isPending || lines.length === 0 || !supplierId}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật phiếu nhập' : 'Lưu phiếu nhập'}</button></div></footer>
+      <footer><div className="purchase-totals"><span>Tạm tính <b>{currency.format(totals.subtotal)}</b></span><span>Chiết khấu <b>− {currency.format(totals.discount)}</b></span><span>VAT <b>{currency.format(totals.tax)}</b></span><span className="total">Tổng nhập <b>{currency.format(totals.total)}</b></span><span>Đã trả <b>{currency.format(paid)}</b></span><span>Còn nợ <b>{currency.format(Math.max(0, totals.total - paid))}</b></span></div><div><button type="button" className="secondary-button" onClick={onClose}>Đóng</button><button className="primary-button" disabled={saveMutation.isPending || lines.length === 0 || !supplierId || missingBackdateReason}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật phiếu nhập' : 'Lưu phiếu nhập'}</button></div></footer>
     </form>
   </div>
 }
@@ -149,3 +158,4 @@ function MoneyInput({ value, onChange }: { value: number; onChange: (value: numb
 function NumberInput({ value, onChange }: { value: number; onChange: (value: number) => void }) { return <input type="number" min="0" step="0.001" value={value} onChange={(e) => onChange(Number(e.target.value) || 0)} /> }
 function toLocal(date: Date) { const offset = date.getTimezoneOffset(); return new Date(date.getTime() - offset * 60_000).toISOString().slice(0, 16) }
 function fromLocal(value: string) { return new Date(value).toISOString() }
+function isPastLocalDateTime(value: string) { return Boolean(value && value.slice(0, 10) < toLocal(new Date()).slice(0, 10)) }

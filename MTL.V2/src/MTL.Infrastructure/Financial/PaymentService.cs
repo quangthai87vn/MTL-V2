@@ -28,6 +28,14 @@ internal sealed class PaymentService(
             authorization,
             Permissions.PaymentsBackdate,
             cancellationToken);
+        if (FinancialBusinessTime.ToBusinessDate(command.PaidAtUtc) <
+            FinancialBusinessTime.ToBusinessDate(clock.UtcNow) &&
+            string.IsNullOrWhiteSpace(command.Notes))
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.ValidationFailed,
+                "Backdated payments require an audit reason in notes.");
+        }
         Validate(command);
         FinancialServiceSupport.EnsureContextDate(context, command.PaidAtUtc);
 

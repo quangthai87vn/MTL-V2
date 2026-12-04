@@ -155,7 +155,7 @@ public sealed class ReportsController(
         if (useFinancialCore)
         {
             var paymentBase = ApplyCorePaymentFilters(
-                ValidCoreSalesAllocations(db).Where(allocation => allocation.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                CoreSalesAllocationMovements(db).Where(allocation => allocation.SalesInvoice.RepairStatus == RepairStatus.Returned),
                 type,
                 source.Value,
                 paymentAccountId,
@@ -183,7 +183,7 @@ public sealed class ReportsController(
                     allocation.Payment.FinancialAccount.BankName,
                     allocation.Payment.FinancialAccount.AccountNumber,
                     allocation.Payment.FinancialAccount.AccountHolder,
-                    allocation.Amount,
+                    allocation.ReversalOfAllocationId.HasValue ? -allocation.Amount : allocation.Amount,
                     allocation.EffectiveAtUtc,
                     false))
                 .ToListAsync(cancellationToken);
@@ -206,7 +206,7 @@ public sealed class ReportsController(
                     .ToListAsync(cancellationToken);
             previousCollected = await paymentBase
                 .Where(allocation => allocation.EffectiveAtUtc >= previousFromUtc && allocation.EffectiveAtUtc < previousToUtcExclusive)
-                .SumAsync(allocation => (decimal?)allocation.Amount, cancellationToken) ?? 0;
+                .SumAsync(allocation => (decimal?)(allocation.ReversalOfAllocationId.HasValue ? -allocation.Amount : allocation.Amount), cancellationToken) ?? 0;
         }
         else
         {
@@ -431,6 +431,11 @@ public sealed class ReportsController(
             !db.PaymentSalesAllocations.Any(reversal =>
                 reversal.ReversalOfAllocationId == allocation.Id &&
                 reversal.Status == FinancialRecordStatus.Posted));
+
+    private static IQueryable<PaymentSalesAllocation> CoreSalesAllocationMovements(AppDbContext db) =>
+        db.PaymentSalesAllocations.AsNoTracking().Where(allocation =>
+            allocation.Status == FinancialRecordStatus.Posted &&
+            allocation.Payment.Status != PaymentStatus.Failed);
 
     private static IQueryable<PaymentSalesAllocation> ApplyCorePaymentFilters(
         IQueryable<PaymentSalesAllocation> query,

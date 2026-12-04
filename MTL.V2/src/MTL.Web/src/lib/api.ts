@@ -35,9 +35,6 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     headers.set('X-CSRF-TOKEN', await ensureCsrfToken())
-    if (!headers.has('Idempotency-Key')) {
-      headers.set('Idempotency-Key', crypto.randomUUID())
-    }
   }
 
   const response = await fetch(path, {
@@ -60,6 +57,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
 
   return data as T
+}
+
+type ApiMutationOptions = {
+  idempotencyKey?: string
+}
+
+function mutationHeaders(options?: ApiMutationOptions) {
+  return options?.idempotencyKey
+    ? { 'Idempotency-Key': options.idempotencyKey }
+    : undefined
 }
 
 function getApiErrorMessage(data: unknown, status: number) {
@@ -87,10 +94,10 @@ function getApiErrorMessage(data: unknown, status: number) {
 
 export const api = {
   get: <T>(path: string) => apiFetch<T>(path),
-  post: <T>(path: string, body?: unknown) =>
-    apiFetch<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
-  put: <T>(path: string, body: unknown) =>
-    apiFetch<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
-  delete: <T>(path: string) => apiFetch<T>(path, { method: 'DELETE' }),
+  post: <T>(path: string, body?: unknown, options?: ApiMutationOptions) =>
+    apiFetch<T>(path, { method: 'POST', headers: mutationHeaders(options), body: body === undefined ? undefined : JSON.stringify(body) }),
+  put: <T>(path: string, body: unknown, options?: ApiMutationOptions) =>
+    apiFetch<T>(path, { method: 'PUT', headers: mutationHeaders(options), body: JSON.stringify(body) }),
+  delete: <T>(path: string, options?: ApiMutationOptions) => apiFetch<T>(path, { method: 'DELETE', headers: mutationHeaders(options) }),
 }
 

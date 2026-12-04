@@ -48,6 +48,33 @@ public sealed class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public async Task BackdatedPayment_RequiresAuditReason()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var backdatedAt = EffectiveAtUtc.AddDays(-1);
+        var withoutReason = Receipt(seed, "PT-BACKDATE-NO-REASON", 100_000m) with
+        {
+            PaidAtUtc = backdatedAt,
+            Notes = null
+        };
+
+        var rejected = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+            services.Payment.PostAsync(
+                CommandContext(seed, "payment-post", "backdate-no-reason", backdatedAt, '4'),
+                withoutReason));
+        Assert.Equal(FinancialErrorCodes.ValidationFailed, rejected.Code);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+
+        var accepted = withoutReason with { Number = "PT-BACKDATE-WITH-REASON", Notes = "Đối soát sao kê ngày trước" };
+        await services.Payment.PostAsync(
+            CommandContext(seed, "payment-post", "backdate-with-reason", backdatedAt, '5'),
+            accepted);
+        Assert.Equal(1, await db.FinancialPayments.CountAsync());
+    }
+
+    [PostgresFact]
     public async Task DocumentGateway_UsesAmbientTransaction_AndNeverWritesLegacyPaymentRows()
     {
         var seed = await ResetDatabaseAsync();
@@ -106,6 +133,37 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
         Assert.Equal(1, await db.IdempotencyRequests.CountAsync());
         Assert.Equal(0, await db.SalesPayments.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task DocumentGateway_PreservesHistoricalAccountNameAfterAccountIsRetired()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        await gateway.PostSalesAsync(new FinancialSalesPaymentRequest(
+            seed.InvoiceId,
+            seed.CustomerId,
+            "Financial Test Customer",
+            "HD-HISTORICAL-ACCOUNT",
+            FinancialBusinessSource.Sale,
+            FinancialPaymentPurpose.ImmediatePayment,
+            [new FinancialDocumentPaymentDraft(FinancialPaymentMethod.BankTransfer, seed.BankAccountId, 100_000m, EffectiveAtUtc)],
+            "historical-account-payment",
+            "historical-account-correlation"));
+
+        var account = await db.PaymentAccounts.SingleAsync(item => item.Id == seed.BankAccountId);
+        var accountName = account.Name;
+        account.IsActive = false;
+        account.IsDeleted = true;
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var state = await gateway.GetSalesAsync(seed.InvoiceId);
+        var payment = Assert.Single(state.Items, item => !item.IsScheduled);
+        Assert.Equal(accountName, payment.FinancialAccountName);
+        Assert.Equal(seed.BankAccountId, payment.FinancialAccountId);
     }
 
     [PostgresFact]
@@ -200,9 +258,12 @@ public sealed class FinancialServicesPostgresTests
         };
 
         var action = await controller.Create(request, CancellationToken.None);
+        var replay = await controller.Create(request, CancellationToken.None);
 
         var created = Assert.IsType<CreatedAtActionResult>(action.Result);
         var invoice = Assert.IsType<SalesInvoiceDetails>(created.Value);
+        var replayedInvoice = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replay.Result).Value);
+        Assert.Equal(invoice.Id, replayedInvoice.Id);
         Assert.Equal(100_000m, invoice.PaidAmount);
         Assert.Equal(0m, invoice.OutstandingAmount);
         Assert.Single(invoice.Payments);
@@ -210,6 +271,130 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(1, await db.PaymentSalesAllocations.CountAsync(item => item.SalesInvoiceId == invoice.Id));
         Assert.Equal(1, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == invoice.Id)));
         Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync(item => item.Payment != null && item.Payment.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == invoice.Id)));
+        Assert.Equal(1, await db.SalesInvoices.CountAsync(item => item.Id == invoice.Id));
+    }
+
+    [PostgresFact]
+    public async Task SalesApi_RepairIntake_DoesNotCreateActualCashBeforeReturn()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var serviceType = new ServiceType
+        {
+            CompanyId = seed.CompanyId,
+            Name = "Kiểm tra sửa chữa",
+            Code = "TEST-REPAIR",
+            IsActive = true
+        };
+        db.ServiceTypes.Add(serviceType);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "repair-intake-no-cash";
+        controller.HttpContext.TraceIdentifier = "repair-intake-no-cash-correlation";
+        var request = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [],
+            null,
+            null,
+            0m,
+            null,
+            [],
+            false,
+            null,
+            null,
+            null,
+            null,
+            "Tiếp nhận máy")
+        {
+            CustomerId = seed.CustomerId,
+            RepairStatus = RepairStatus.InProgress,
+            Repairs =
+            [
+                new CreateRepairOrderRequest("Laptop test", null, null, "Không lên nguồn", null, null, 500_000m, null, null)
+                {
+                    Services = [new CreateRepairServiceRequest(serviceType.Id, 500_000m, "Kiểm tra", "3 tháng")]
+                }
+            ]
+        };
+
+        var action = await controller.Create(request, CancellationToken.None);
+        var invoice = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(action.Result).Value);
+        Assert.Equal(RepairStatus.InProgress, invoice.RepairStatus);
+        Assert.Equal(0m, invoice.PaidAmount);
+        Assert.Equal(500_000m, invoice.OutstandingAmount);
+        Assert.Empty(invoice.Payments);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task SalesApi_PaidRepair_AllowsOperationalStatusUpdateWithoutRewritingPayment()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var serviceType = new ServiceType
+        {
+            CompanyId = seed.CompanyId,
+            Name = "Sửa nguồn test",
+            Code = "TEST-PAID-REPAIR",
+            IsActive = true
+        };
+        db.ServiceTypes.Add(serviceType);
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-create";
+        controller.HttpContext.TraceIdentifier = "paid-repair-correlation";
+        var repair = new CreateRepairOrderRequest("Laptop paid test", null, null, "Mất nguồn", null, null, 500_000m, null, null)
+        {
+            Services = [new CreateRepairServiceRequest(serviceType.Id, 500_000m, null, "3 tháng")]
+        };
+        var createRequest = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair, "Financial Test Customer", "0900000000", null, null, null, EffectiveAtUtc,
+            [], null, null, 0m, null,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa")],
+            false, null, null, null, null, "Đang sửa")
+        {
+            CustomerId = seed.CustomerId,
+            RepairStatus = RepairStatus.InProgress,
+            Repairs = [repair]
+        };
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
+
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-operation-update";
+        var updateRequest = createRequest with { Notes = "Đã sửa xong, chờ khách nhận" };
+        updateRequest = updateRequest with
+        {
+            RepairStatus = RepairStatus.ReadyForReturn,
+            Repairs = [repair with { Status = RepairStatus.ReadyForReturn }]
+        };
+        var updated = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, updateRequest, CancellationToken.None)).Result).Value);
+
+        Assert.Equal(RepairStatus.ReadyForReturn, updated.RepairStatus);
+        Assert.Equal(100_000m, updated.PaidAmount);
+        Assert.Equal(1, await db.FinancialPayments.CountAsync());
+        Assert.Equal(1, await db.PaymentSalesAllocations.CountAsync());
+        Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
     }
 
     [PostgresFact]
@@ -252,9 +437,12 @@ public sealed class FinancialServicesPostgresTests
             [new SavePurchasePaymentRequest(PaymentMethod.Cash, null, 100_000m, EffectiveAtUtc, null)]);
 
         var action = await controller.Create(request, CancellationToken.None);
+        var replay = await controller.Create(request, CancellationToken.None);
 
         var created = Assert.IsType<CreatedAtActionResult>(action.Result);
         var invoice = Assert.IsType<PurchaseDetails>(created.Value);
+        var replayedInvoice = Assert.IsType<PurchaseDetails>(Assert.IsType<OkObjectResult>(replay.Result).Value);
+        Assert.Equal(invoice.Id, replayedInvoice.Id);
         Assert.Equal(100_000m, invoice.PaidAmount);
         Assert.Single(invoice.Payments);
         Assert.Equal(0, await db.PurchasePayments.CountAsync(item => item.PurchaseInvoiceId == invoice.Id));
@@ -263,6 +451,64 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(-100_000m, await db.FinancialLedgerEntries
             .Where(item => item.Payment != null && item.Payment.PurchaseAllocations.Any(allocation => allocation.PurchaseInvoiceId == invoice.Id))
             .SumAsync(item => item.SignedAmount));
+        Assert.Equal(1, await db.PurchaseInvoices.CountAsync(item => item.Id == invoice.Id));
+
+        controller.Request.Headers["Idempotency-Key"] = "purchase-api-process-after-prepayment";
+        var processed = Assert.IsType<PurchaseDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(invoice.Id, request with { Status = PurchaseInvoiceStatus.Processed }, CancellationToken.None)).Result).Value);
+        Assert.Equal(PurchaseInvoiceStatus.Processed, processed.Status);
+        Assert.Equal(100_000m, processed.PaidAmount);
+        Assert.Equal(1, await db.FinancialPayments.CountAsync());
+        Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task LegacyPurchasePayments_UseRowLockToPreventConcurrentOverpayment()
+    {
+        var seed = await ResetDatabaseAsync();
+        Guid purchaseId;
+        await using (var setup = CreateContext(seed))
+        {
+            var invoice = new PurchaseInvoice
+            {
+                CompanyId = seed.CompanyId,
+                SupplierId = seed.SupplierId,
+                Number = "PN-LEGACY-CONCURRENT",
+                InvoiceDateUtc = EffectiveAtUtc,
+                ReceivedAtUtc = EffectiveAtUtc,
+                Status = PurchaseInvoiceStatus.InProgress,
+                Subtotal = 100_000m,
+                TotalAmount = 100_000m
+            };
+            setup.PurchaseInvoices.Add(invoice);
+            await setup.SaveChangesAsync();
+            purchaseId = invoice.Id;
+        }
+
+        async Task<bool> PayAsync(string suffix)
+        {
+            await using var context = CreateContext(seed);
+            var controller = new PurchasesController(
+                context,
+                new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+                new TestLegacyFinancialWriteGuard(),
+                new TestFinancialDocumentPaymentGateway())
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            controller.HttpContext.TraceIdentifier = $"legacy-purchase-{suffix}";
+            var result = await controller.AddPayment(
+                purchaseId,
+                new AddPurchasePaymentRequest(PaymentMethod.Cash, null, 70_000m, EffectiveAtUtc, "Concurrent test"),
+                CancellationToken.None);
+            return result.Result is OkObjectResult;
+        }
+
+        var outcomes = await Task.WhenAll(PayAsync("a"), PayAsync("b"));
+        Assert.Equal(1, outcomes.Count(item => item));
+        await using var verify = CreateContext(seed);
+        Assert.Equal(70_000m, await verify.PurchasePayments.Where(item => item.PurchaseInvoiceId == purchaseId).SumAsync(item => item.Amount));
+        Assert.Equal(70_000m, (await verify.PurchaseInvoices.SingleAsync(item => item.Id == purchaseId)).PaidAmount);
     }
 
     [PostgresFact]
@@ -282,6 +528,7 @@ public sealed class FinancialServicesPostgresTests
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
         controller.HttpContext.TraceIdentifier = "purchase-add-payment-correlation";
+        controller.Request.Headers["Idempotency-Key"] = "purchase-create-unpaid";
         var create = await controller.Create(
             new SavePurchaseRequest(
                 seed.SupplierId,
@@ -518,9 +765,10 @@ public sealed class FinancialServicesPostgresTests
             Receipt(seed, "PT-REVERSE-SOURCE", 1_000_000m,
                 [new SalesPaymentAllocationRequest(seed.InvoiceId, 1_000_000m, FinancialAllocationPurpose.Settlement)]));
 
+        var reversedAtUtc = EffectiveAtUtc.AddDays(1);
         await services.Adjustment.ReverseAsync(
-            CommandContext(seed, "payment-reverse", "reverse-payment", EffectiveAtUtc, '3'),
-            new ReversePaymentCommand(posted.Value.PaymentId, "DP-001", EffectiveAtUtc, "Operator correction"));
+            CommandContext(seed, "payment-reverse", "reverse-payment", reversedAtUtc, '3'),
+            new ReversePaymentCommand(posted.Value.PaymentId, "DP-001", reversedAtUtc, "Operator correction"));
 
         db.ChangeTracker.Clear();
         var source = await db.FinancialPayments.SingleAsync(item => item.Id == posted.Value.PaymentId);
@@ -530,6 +778,14 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.Equal(2, await db.PaymentSalesAllocations.CountAsync());
         Assert.Equal(1_000_000m, await new FinancialPositionReader(db).GetSalesOutstandingAsync(seed.InvoiceId, default));
+
+        var reports = new ReportsController(db, CreateCoreGateway(db, seed, services.Payment));
+        var receiptDay = Assert.IsType<RevenueReportResponse>(Assert.IsType<OkObjectResult>((await reports.GetRevenue(
+            "2026-12-02", "2026-12-02", "day", null, null, null, null, CancellationToken.None)).Result).Value);
+        var reversalDay = Assert.IsType<RevenueReportResponse>(Assert.IsType<OkObjectResult>((await reports.GetRevenue(
+            "2026-12-03", "2026-12-03", "day", null, null, null, null, CancellationToken.None)).Result).Value);
+        Assert.Equal(1_000_000m, receiptDay.Summary.CollectedAmount);
+        Assert.Equal(-1_000_000m, reversalDay.Summary.CollectedAmount);
     }
 
     [PostgresFact]
