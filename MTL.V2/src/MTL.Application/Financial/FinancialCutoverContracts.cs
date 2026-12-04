@@ -1,3 +1,5 @@
+using MTL.Domain.Finance;
+
 namespace MTL.Application.Financial;
 
 public enum FinancialDocumentType
@@ -124,6 +126,84 @@ public interface IFinancialReadService
     Task<FinancialAccountReadResult> GetAccountAsync(
         Guid financialAccountId,
         DateTimeOffset asOfUtc,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed record FinancialDocumentPaymentDraft(
+    FinancialPaymentMethod Method,
+    Guid? FinancialAccountId,
+    decimal Amount,
+    DateTimeOffset PaidAtUtc,
+    string? Reference = null,
+    string? Notes = null);
+
+public sealed record FinancialDocumentPaymentItem(
+    Guid Id,
+    FinancialPaymentMethod Method,
+    Guid? FinancialAccountId,
+    string? FinancialAccountName,
+    decimal Amount,
+    DateTimeOffset EffectiveAtUtc,
+    bool IsScheduled,
+    string? Reference,
+    string? Notes);
+
+public sealed record FinancialDocumentPaymentState(
+    decimal SettledAmount,
+    decimal ScheduledAmount,
+    IReadOnlyList<FinancialDocumentPaymentItem> Items);
+
+public sealed record FinancialSalesPaymentRequest(
+    Guid SalesInvoiceId,
+    Guid? CustomerId,
+    string CustomerName,
+    string InvoiceNumber,
+    FinancialBusinessSource BusinessSource,
+    FinancialPaymentPurpose Purpose,
+    IReadOnlyList<FinancialDocumentPaymentDraft> Payments,
+    string IdempotencyKey,
+    string CorrelationId);
+
+public sealed record FinancialPurchasePaymentRequest(
+    Guid PurchaseInvoiceId,
+    Guid SupplierId,
+    string InvoiceNumber,
+    IReadOnlyList<FinancialDocumentPaymentDraft> Payments,
+    string IdempotencyKey,
+    string CorrelationId);
+
+public sealed record FinancialSalesScheduleRequest(
+    Guid SalesInvoiceId,
+    Guid? CustomerId,
+    Guid? FinanceProviderId,
+    Guid ExpectedFinancialAccountId,
+    decimal ExpectedAmount,
+    DateTimeOffset ExpectedAtUtc,
+    string? Notes);
+
+public interface IFinancialDocumentPaymentGateway
+{
+    bool IsFinancialCoreWriter { get; }
+
+    Task<FinancialDocumentPaymentState> GetSalesAsync(
+        Guid salesInvoiceId,
+        CancellationToken cancellationToken = default);
+
+    Task<FinancialDocumentPaymentState> GetPurchaseAsync(
+        Guid purchaseInvoiceId,
+        CancellationToken cancellationToken = default);
+
+    Task<FinancialDocumentPaymentState> PostSalesAsync(
+        FinancialSalesPaymentRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<FinancialDocumentPaymentState> PostPurchaseAsync(
+        FinancialPurchasePaymentRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task ReplacePendingSalesScheduleAsync(
+        FinancialSalesScheduleRequest? request,
+        Guid salesInvoiceId,
         CancellationToken cancellationToken = default);
 }
 

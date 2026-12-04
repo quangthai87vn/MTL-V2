@@ -2,16 +2,21 @@ using System.Globalization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MTL.Application.Financial;
+using MTL.Domain.Finance;
 using MTL.Domain.Identity;
 using MTL.Domain.Sales;
 using MTL.Infrastructure.Persistence;
+using LegacyPaymentMethod = MTL.Domain.Sales.PaymentMethod;
 
 namespace MTL.Api.Controllers;
 
 [ApiController]
 [Route("api/reports")]
 [Authorize(Policy = Permissions.ReportsRead)]
-public sealed class ReportsController(AppDbContext db) : ControllerBase
+public sealed class ReportsController(
+    AppDbContext db,
+    IFinancialDocumentPaymentGateway financialPayments) : ControllerBase
 {
     [HttpGet("filter-options")]
     public async Task<ActionResult<RevenueReportFilterOptions>> GetFilterOptions(CancellationToken cancellationToken)
@@ -27,6 +32,7 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
             .Select(user => new RevenueReportCreatorOption(user.Id, user.FullName))
             .ToListAsync(cancellationToken);
         var accounts = await db.PaymentAccounts.AsNoTracking()
+            .Where(account => account.AccountType != FinancialAccountType.Cash)
             .OrderByDescending(account => account.IsActive)
             .ThenBy(account => account.DisplayOrder)
             .ThenBy(account => account.BankName)
@@ -84,12 +90,15 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
         var previousFromUtc = ToUtcStart(previousFromDate, timeZone);
         var previousToUtcExclusive = ToUtcStart(previousToDate.AddDays(1), timeZone);
 
+        var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var invoiceBase = ApplyInvoiceFilters(
             db.SalesInvoices.AsNoTracking().Where(invoice => invoice.RepairStatus == RepairStatus.Returned),
             type,
             source.Value,
             paymentAccountId,
-            createdByUserId);
+            createdByUserId,
+            db,
+            useFinancialCore);
 
         var currentInvoices = await invoiceBase
             .Where(invoice => invoice.InvoiceDateUtc >= fromUtc && invoice.InvoiceDateUtc < toUtcExclusive)
@@ -103,53 +112,124 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
                 invoice.TotalAmount,
                 invoice.DiscountAmount,
                 invoice.CreatedByUserId,
-                invoice.Payments.Where(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.Cash)
-                    .Sum(payment => (decimal?)payment.Amount) ?? 0,
-                invoice.Payments.Where(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)
-                    .Sum(payment => (decimal?)payment.Amount) ?? 0))
+                !useFinancialCore
+                    ? invoice.Payments.Where(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.Cash)
+                        .Sum(payment => (decimal?)payment.Amount) ?? 0
+                    : 0,
+                !useFinancialCore
+                    ? invoice.Payments.Where(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.BankTransfer)
+                        .Sum(payment => (decimal?)payment.Amount) ?? 0
+                    : 0))
             .ToListAsync(cancellationToken);
+
+        if (useFinancialCore && currentInvoices.Count > 0)
+        {
+            var invoiceIds = currentInvoices.Select(invoice => invoice.Id).ToList();
+            var receipts = await ValidCoreSalesAllocations(db)
+                .Where(allocation => invoiceIds.Contains(allocation.SalesInvoiceId))
+                .GroupBy(allocation => new { allocation.SalesInvoiceId, allocation.Payment.Method })
+                .Select(group => new
+                {
+                    group.Key.SalesInvoiceId,
+                    group.Key.Method,
+                    Amount = group.Sum(allocation => allocation.Amount)
+                })
+                .ToListAsync(cancellationToken);
+            var receiptMap = receipts.ToDictionary(
+                row => (row.SalesInvoiceId, row.Method),
+                row => row.Amount);
+            currentInvoices = currentInvoices.Select(invoice => invoice with
+            {
+                CashReceived = receiptMap.GetValueOrDefault((invoice.Id, FinancialPaymentMethod.Cash)),
+                BankReceived = receiptMap.GetValueOrDefault((invoice.Id, FinancialPaymentMethod.BankTransfer))
+            }).ToList();
+        }
 
         var previousInvoiceRevenue = await invoiceBase
             .Where(invoice => invoice.InvoiceDateUtc >= previousFromUtc && invoice.InvoiceDateUtc < previousToUtcExclusive)
             .SumAsync(invoice => (decimal?)invoice.TotalAmount, cancellationToken) ?? 0;
 
-        var paymentBase = ApplyPaymentFilters(
-            db.SalesPayments.AsNoTracking().Where(payment =>
-                !payment.IsScheduled &&
-                payment.Amount > 0 &&
-                payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
-            type,
-            source.Value,
-            paymentAccountId,
-            createdByUserId);
-        var scheduledBase = ApplyPaymentFilters(
-            db.SalesPayments.AsNoTracking().Where(payment =>
-                payment.IsScheduled &&
-                payment.Amount > 0 &&
-                payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
-            type,
-            source.Value,
-            paymentAccountId,
-            createdByUserId);
+        List<ReportPaymentRow> currentPayments;
+        List<ReportPaymentRow> scheduledPayments;
+        decimal previousCollected;
+        if (useFinancialCore)
+        {
+            var paymentBase = ApplyCorePaymentFilters(
+                ValidCoreSalesAllocations(db).Where(allocation => allocation.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                type,
+                source.Value,
+                paymentAccountId,
+                createdByUserId,
+                db);
+            var scheduledBase = ApplyCoreScheduleFilters(
+                db.PaymentSchedules.AsNoTracking().Where(schedule =>
+                    schedule.Status == PaymentScheduleStatus.Pending &&
+                    schedule.ActualPaymentId == null &&
+                    schedule.ExpectedAmount > 0 &&
+                    schedule.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                type,
+                source.Value,
+                paymentAccountId,
+                createdByUserId);
 
-        var currentPayments = await paymentBase
-            .Where(payment => payment.PaidAtUtc >= fromUtc && payment.PaidAtUtc < toUtcExclusive)
-            .Select(payment => new ReportPaymentRow(
-                payment.SalesInvoiceId,
-                payment.SalesInvoice.Number,
-                payment.Method,
-                payment.PaymentAccountId,
-                payment.PaymentAccount == null ? null : payment.PaymentAccount.Name,
-                payment.PaymentAccount == null ? null : payment.PaymentAccount.BankName,
-                payment.PaymentAccount == null ? null : payment.PaymentAccount.AccountNumber,
-                payment.PaymentAccount == null ? null : payment.PaymentAccount.AccountHolder,
-                payment.Amount,
-                payment.PaidAtUtc,
-                false))
-            .ToListAsync(cancellationToken);
-        var scheduledPayments = source == RevenuePaymentSource.Cash
-            ? []
-            : await scheduledBase
+            currentPayments = await paymentBase
+                .Where(allocation => allocation.EffectiveAtUtc >= fromUtc && allocation.EffectiveAtUtc < toUtcExclusive)
+                .Select(allocation => new ReportPaymentRow(
+                    allocation.SalesInvoiceId,
+                    allocation.SalesInvoice.Number,
+                    allocation.Payment.Method == FinancialPaymentMethod.Cash ? LegacyPaymentMethod.Cash : LegacyPaymentMethod.BankTransfer,
+                    allocation.Payment.FinancialAccountId,
+                    allocation.Payment.FinancialAccount.Name,
+                    allocation.Payment.FinancialAccount.BankName,
+                    allocation.Payment.FinancialAccount.AccountNumber,
+                    allocation.Payment.FinancialAccount.AccountHolder,
+                    allocation.Amount,
+                    allocation.EffectiveAtUtc,
+                    false))
+                .ToListAsync(cancellationToken);
+            scheduledPayments = source == RevenuePaymentSource.Cash
+                ? []
+                : await scheduledBase
+                    .Where(schedule => schedule.ExpectedAtUtc >= fromUtc && schedule.ExpectedAtUtc < toUtcExclusive)
+                    .Select(schedule => new ReportPaymentRow(
+                        schedule.SalesInvoiceId,
+                        schedule.SalesInvoice.Number,
+                        LegacyPaymentMethod.BankTransfer,
+                        schedule.ExpectedFinancialAccountId,
+                        schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.Name,
+                        schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.BankName,
+                        schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.AccountNumber,
+                        schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.AccountHolder,
+                        schedule.ExpectedAmount,
+                        schedule.ExpectedAtUtc,
+                        true))
+                    .ToListAsync(cancellationToken);
+            previousCollected = await paymentBase
+                .Where(allocation => allocation.EffectiveAtUtc >= previousFromUtc && allocation.EffectiveAtUtc < previousToUtcExclusive)
+                .SumAsync(allocation => (decimal?)allocation.Amount, cancellationToken) ?? 0;
+        }
+        else
+        {
+            var paymentBase = ApplyLegacyPaymentFilters(
+                db.SalesPayments.AsNoTracking().Where(payment =>
+                    !payment.IsScheduled &&
+                    payment.Amount > 0 &&
+                    payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                type,
+                source.Value,
+                paymentAccountId,
+                createdByUserId);
+            var scheduledBase = ApplyLegacyPaymentFilters(
+                db.SalesPayments.AsNoTracking().Where(payment =>
+                    payment.IsScheduled &&
+                    payment.Amount > 0 &&
+                    payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                type,
+                source.Value,
+                paymentAccountId,
+                createdByUserId);
+
+            currentPayments = await paymentBase
                 .Where(payment => payment.PaidAtUtc >= fromUtc && payment.PaidAtUtc < toUtcExclusive)
                 .Select(payment => new ReportPaymentRow(
                     payment.SalesInvoiceId,
@@ -162,12 +242,29 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
                     payment.PaymentAccount == null ? null : payment.PaymentAccount.AccountHolder,
                     payment.Amount,
                     payment.PaidAtUtc,
-                    true))
+                    false))
                 .ToListAsync(cancellationToken);
-
-        var previousCollected = await paymentBase
-            .Where(payment => payment.PaidAtUtc >= previousFromUtc && payment.PaidAtUtc < previousToUtcExclusive)
-            .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0;
+            scheduledPayments = source == RevenuePaymentSource.Cash
+                ? []
+                : await scheduledBase
+                    .Where(payment => payment.PaidAtUtc >= fromUtc && payment.PaidAtUtc < toUtcExclusive)
+                    .Select(payment => new ReportPaymentRow(
+                        payment.SalesInvoiceId,
+                        payment.SalesInvoice.Number,
+                        payment.Method,
+                        payment.PaymentAccountId,
+                        payment.PaymentAccount == null ? null : payment.PaymentAccount.Name,
+                        payment.PaymentAccount == null ? null : payment.PaymentAccount.BankName,
+                        payment.PaymentAccount == null ? null : payment.PaymentAccount.AccountNumber,
+                        payment.PaymentAccount == null ? null : payment.PaymentAccount.AccountHolder,
+                        payment.Amount,
+                        payment.PaidAtUtc,
+                        true))
+                    .ToListAsync(cancellationToken);
+            previousCollected = await paymentBase
+                .Where(payment => payment.PaidAtUtc >= previousFromUtc && payment.PaidAtUtc < previousToUtcExclusive)
+                .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0;
+        }
 
         var creatorIds = currentInvoices
             .Where(invoice => invoice.CreatedByUserId.HasValue)
@@ -194,8 +291,8 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
             var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(payment.PaidAtUtc, timeZone).DateTime);
             var bucket = bucketMap[GetPeriodStart(localDate, grouping.Value)];
             bucket.CollectedAmount += payment.Amount;
-            if (payment.Method == PaymentMethod.Cash) bucket.CashAmount += payment.Amount;
-            if (payment.Method == PaymentMethod.BankTransfer) bucket.BankAmount += payment.Amount;
+            if (payment.Method == LegacyPaymentMethod.Cash) bucket.CashAmount += payment.Amount;
+            if (payment.Method == LegacyPaymentMethod.BankTransfer) bucket.BankAmount += payment.Amount;
         }
         foreach (var payment in scheduledPayments)
         {
@@ -224,8 +321,8 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
         var actualTotal = currentPayments.Sum(payment => payment.Amount);
         var paymentSources = new[]
         {
-            BuildSource("cash", "Tiền mặt", currentPayments.Where(payment => payment.Method == PaymentMethod.Cash), actualTotal),
-            BuildSource("bank", "Chuyển khoản", currentPayments.Where(payment => payment.Method == PaymentMethod.BankTransfer), actualTotal)
+            BuildSource("cash", "Tiền mặt", currentPayments.Where(payment => payment.Method == LegacyPaymentMethod.Cash), actualTotal),
+            BuildSource("bank", "Chuyển khoản", currentPayments.Where(payment => payment.Method == LegacyPaymentMethod.BankTransfer), actualTotal)
         };
 
         var banking = BuildBanking(currentPayments, scheduledPayments);
@@ -261,29 +358,49 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
         SalesInvoiceType? type,
         RevenuePaymentSource source,
         Guid? paymentAccountId,
-        Guid? createdByUserId)
+        Guid? createdByUserId,
+        AppDbContext db,
+        bool useFinancialCore)
     {
         if (type.HasValue) query = query.Where(invoice => invoice.Type == type.Value);
         if (createdByUserId.HasValue) query = query.Where(invoice => invoice.CreatedByUserId == createdByUserId.Value);
-        if (paymentAccountId.HasValue)
-            query = query.Where(invoice => invoice.Payments.Any(payment =>
-                !payment.IsScheduled &&
-                payment.Amount > 0 &&
-                payment.Method == PaymentMethod.BankTransfer &&
-                payment.PaymentAccountId == paymentAccountId.Value));
-        query = source switch
+        if (useFinancialCore)
         {
-            RevenuePaymentSource.Cash => query.Where(invoice => invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.Cash)),
-            RevenuePaymentSource.Bank => query.Where(invoice => invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)),
-            RevenuePaymentSource.Mixed => query.Where(invoice =>
-                invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
-                invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)),
-            _ => query
-        };
+            if (paymentAccountId.HasValue)
+                query = query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation =>
+                    allocation.SalesInvoiceId == invoice.Id &&
+                    allocation.Payment.Method == FinancialPaymentMethod.BankTransfer &&
+                    allocation.Payment.FinancialAccountId == paymentAccountId.Value));
+            query = source switch
+            {
+                RevenuePaymentSource.Cash => query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id && allocation.Payment.Method == FinancialPaymentMethod.Cash)),
+                RevenuePaymentSource.Bank => query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)),
+                RevenuePaymentSource.Mixed => query.Where(invoice =>
+                    ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id && allocation.Payment.Method == FinancialPaymentMethod.Cash) &&
+                    ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)),
+                _ => query
+            };
+        }
+        else
+        {
+            if (paymentAccountId.HasValue)
+                query = query.Where(invoice => invoice.Payments.Any(payment =>
+                    !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.BankTransfer &&
+                    payment.PaymentAccountId == paymentAccountId.Value));
+            query = source switch
+            {
+                RevenuePaymentSource.Cash => query.Where(invoice => invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.Cash)),
+                RevenuePaymentSource.Bank => query.Where(invoice => invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.BankTransfer)),
+                RevenuePaymentSource.Mixed => query.Where(invoice =>
+                    invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.Cash) &&
+                    invoice.Payments.Any(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.BankTransfer)),
+                _ => query
+            };
+        }
         return query;
     }
 
-    private static IQueryable<SalesPayment> ApplyPaymentFilters(
+    private static IQueryable<SalesPayment> ApplyLegacyPaymentFilters(
         IQueryable<SalesPayment> query,
         SalesInvoiceType? type,
         RevenuePaymentSource source,
@@ -295,13 +412,60 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
         if (paymentAccountId.HasValue) query = query.Where(payment => payment.PaymentAccountId == paymentAccountId.Value);
         query = source switch
         {
-            RevenuePaymentSource.Cash => query.Where(payment => payment.Method == PaymentMethod.Cash),
-            RevenuePaymentSource.Bank => query.Where(payment => payment.Method == PaymentMethod.BankTransfer),
+            RevenuePaymentSource.Cash => query.Where(payment => payment.Method == LegacyPaymentMethod.Cash),
+            RevenuePaymentSource.Bank => query.Where(payment => payment.Method == LegacyPaymentMethod.BankTransfer),
             RevenuePaymentSource.Mixed => query.Where(payment =>
-                payment.SalesInvoice.Payments.Any(item => !item.IsScheduled && item.Amount > 0 && item.Method == PaymentMethod.Cash) &&
-                payment.SalesInvoice.Payments.Any(item => !item.IsScheduled && item.Amount > 0 && item.Method == PaymentMethod.BankTransfer)),
+                payment.SalesInvoice.Payments.Any(item => !item.IsScheduled && item.Amount > 0 && item.Method == LegacyPaymentMethod.Cash) &&
+                payment.SalesInvoice.Payments.Any(item => !item.IsScheduled && item.Amount > 0 && item.Method == LegacyPaymentMethod.BankTransfer)),
             _ => query
         };
+        return query;
+    }
+
+    private static IQueryable<PaymentSalesAllocation> ValidCoreSalesAllocations(AppDbContext db) =>
+        db.PaymentSalesAllocations.AsNoTracking().Where(allocation =>
+            allocation.Status == FinancialRecordStatus.Posted &&
+            allocation.ReversalOfAllocationId == null &&
+            allocation.Payment.Status != PaymentStatus.Reversed &&
+            allocation.Payment.Status != PaymentStatus.Failed &&
+            !db.PaymentSalesAllocations.Any(reversal =>
+                reversal.ReversalOfAllocationId == allocation.Id &&
+                reversal.Status == FinancialRecordStatus.Posted));
+
+    private static IQueryable<PaymentSalesAllocation> ApplyCorePaymentFilters(
+        IQueryable<PaymentSalesAllocation> query,
+        SalesInvoiceType? type,
+        RevenuePaymentSource source,
+        Guid? paymentAccountId,
+        Guid? createdByUserId,
+        AppDbContext db)
+    {
+        if (type.HasValue) query = query.Where(allocation => allocation.SalesInvoice.Type == type.Value);
+        if (createdByUserId.HasValue) query = query.Where(allocation => allocation.SalesInvoice.CreatedByUserId == createdByUserId.Value);
+        if (paymentAccountId.HasValue) query = query.Where(allocation => allocation.Payment.FinancialAccountId == paymentAccountId.Value);
+        query = source switch
+        {
+            RevenuePaymentSource.Cash => query.Where(allocation => allocation.Payment.Method == FinancialPaymentMethod.Cash),
+            RevenuePaymentSource.Bank => query.Where(allocation => allocation.Payment.Method == FinancialPaymentMethod.BankTransfer),
+            RevenuePaymentSource.Mixed => query.Where(allocation =>
+                ValidCoreSalesAllocations(db).Any(item => item.SalesInvoiceId == allocation.SalesInvoiceId && item.Payment.Method == FinancialPaymentMethod.Cash) &&
+                ValidCoreSalesAllocations(db).Any(item => item.SalesInvoiceId == allocation.SalesInvoiceId && item.Payment.Method == FinancialPaymentMethod.BankTransfer)),
+            _ => query
+        };
+        return query;
+    }
+
+    private static IQueryable<PaymentSchedule> ApplyCoreScheduleFilters(
+        IQueryable<PaymentSchedule> query,
+        SalesInvoiceType? type,
+        RevenuePaymentSource source,
+        Guid? paymentAccountId,
+        Guid? createdByUserId)
+    {
+        if (type.HasValue) query = query.Where(schedule => schedule.SalesInvoice.Type == type.Value);
+        if (createdByUserId.HasValue) query = query.Where(schedule => schedule.SalesInvoice.CreatedByUserId == createdByUserId.Value);
+        if (paymentAccountId.HasValue) query = query.Where(schedule => schedule.ExpectedFinancialAccountId == paymentAccountId.Value);
+        if (source == RevenuePaymentSource.Cash) query = query.Where(_ => false);
         return query;
     }
 
@@ -309,9 +473,9 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
         IReadOnlyList<ReportPaymentRow> actualPayments,
         IReadOnlyList<ReportPaymentRow> scheduledPayments)
     {
-        var actualBanking = actualPayments.Where(payment => payment.Method == PaymentMethod.BankTransfer).ToList();
+        var actualBanking = actualPayments.Where(payment => payment.Method == LegacyPaymentMethod.BankTransfer).ToList();
         var total = actualBanking.Sum(payment => payment.Amount);
-        return actualBanking.Concat(scheduledPayments.Where(payment => payment.Method == PaymentMethod.BankTransfer))
+        return actualBanking.Concat(scheduledPayments.Where(payment => payment.Method == LegacyPaymentMethod.BankTransfer))
             .GroupBy(payment => payment.PaymentAccountId?.ToString() ?? $"legacy:{payment.BankName}:{payment.AccountNumber}")
             .Select(group =>
             {
@@ -426,7 +590,7 @@ public sealed class ReportsController(AppDbContext db) : ControllerBase
     private enum RevenueReportGrouping { Day, Month, Year }
     private sealed record ReportPeriod(DateOnly BucketStart, DateOnly Start, DateOnly End, string Label);
     private sealed record ReportInvoiceRow(Guid Id, string Number, SalesInvoiceType Type, string CustomerName, DateTimeOffset InvoiceDateUtc, decimal TotalAmount, decimal DiscountAmount, Guid? CreatedByUserId, decimal CashReceived, decimal BankReceived);
-    private sealed record ReportPaymentRow(Guid SalesInvoiceId, string InvoiceNumber, PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, string? BankName, string? AccountNumber, string? AccountHolder, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled);
+    private sealed record ReportPaymentRow(Guid SalesInvoiceId, string InvoiceNumber, LegacyPaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, string? BankName, string? AccountNumber, string? AccountHolder, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled);
 
     private sealed class RevenueBucketAccumulator(DateOnly start, DateOnly end, string label)
     {

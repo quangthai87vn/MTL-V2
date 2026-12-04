@@ -305,3 +305,36 @@ Evidence gate outcome:
 - Management approved a zero opening for all five accounts at 01/12/2026; this is explicitly documented as policy rather than independent balance verification.
 - Cash mapping and all three negative-row exclusions have traceable approval references.
 - Isolated-copy apply and idempotent reapply completed with zero blockers; production was unchanged at this historical P0.3-B checkpoint. Production execution is documented separately in P0.3-C.
+
+## P0.3-D Financial Core writer integration checkpoint
+
+Completed locally on 04/12/2026:
+
+- Added a single `IFinancialDocumentPaymentGateway` adapter for Sales and Purchases. When `WriteMode=FinancialCore`, document payments are posted only through Payment Service and atomically create Payment, Allocation, Ledger and idempotency records; no `SalesPayment` or `PurchasePayment` row is written.
+- The gateway also owns a transaction when it is called directly with multiple payment drafts, so a later invalid payment rolls back the entire batch instead of leaving an earlier partial receipt or disbursement.
+- Extended the Financial command executor to participate in an existing document transaction. Invoice, payment, allocation, ledger and idempotency state now commit or roll back together.
+- Kept the Legacy path intact while `WriteMode=Legacy`; no dual-write behavior was introduced.
+- Added canonical read projections for sales lists/details/summary/search/filtering, purchase lists/details/summary/filtering and the revenue report.
+- Kept pending installment schedules separate from actual settlement and cashflow. Reports expose scheduled values without adding them to collected cash or ledger balance.
+- Added an independent `POST /api/purchases/{id}/payments` flow and UI action so later supplier payments do not rebuild a posted purchase invoice.
+- Added browser-generated `Idempotency-Key` headers to mutating Web requests. Replaying the same canonical payment request returns the committed result and does not create a second Payment, Allocation or Ledger entry.
+- Protected the canonical cash account from the banking catalog. Cash accounts are excluded from bank selectors, cannot be used for bank-transfer postings and cannot be edited/deleted through the legacy banking endpoints.
+- Posted canonical payments make document financial history immutable. Existing invoices with posted core settlements reject rebuild/delete; later collection/disbursement must use the dedicated payment operation and future corrections must use refund/reversal/adjustment services.
+- Did not create or change a migration, did not change production configuration and did not switch the production writer.
+
+Verification:
+
+- .NET solution build: passed with 0 warnings and 0 errors.
+- Web production build: passed. Vite reported only the existing non-blocking chunk-size advisory.
+- Web lint: 0 errors; one pre-existing `EmployeesPage.tsx` hook-dependency warning remains outside this change.
+- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 57 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 47 Infrastructure).
+- PostgreSQL integration coverage proves document/payment/ledger atomicity, absence of legacy payment rows, same-key replay, concurrent over-collection protection, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
+
+Production gate still required:
+
+1. Publish this writer-integration release while production remains `WriteMode=Legacy` and run API/Web smoke tests.
+2. Freeze legacy financial writes for the final cutover window.
+3. Run one final incremental reconciliation/backfill from the P0.3-C snapshot through the frozen `AsOfUtc`.
+4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check.
+5. Only then switch to `WriteMode=FinancialCore` plus the approved core read mode, restart API/Web and execute controlled sale, repair, purchase and replay smoke tests.
+6. Keep the old application image available only for code rollback before any new canonical writer transaction exists. After the first new canonical transaction, rollback must preserve Financial Core reads/writes and must not reactivate an incompatible legacy writer.

@@ -29,6 +29,7 @@ public static class DependencyInjection
         services.AddScoped<IFinancialAuthorization, FinancialAuthorization>();
         services.AddScoped<ILegacyFinancialWriteGuard, LegacyFinancialWriteGuard>();
         services.AddScoped<IFinancialReadService, FinancialReadService>();
+        services.AddScoped<IFinancialDocumentPaymentGateway, FinancialDocumentPaymentGateway>();
         services.AddScoped<IFinancialReconciliationService, FinancialReconciliationService>();
         services.AddScoped<IFinancialCommandExecutor, FinancialCommandExecutor>();
         services.AddScoped<IFinancialPeriodGuard, FinancialPeriodGuard>();

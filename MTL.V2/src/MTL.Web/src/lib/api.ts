@@ -35,6 +35,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
     headers.set('X-CSRF-TOKEN', await ensureCsrfToken())
+    if (!headers.has('Idempotency-Key')) {
+      headers.set('Idempotency-Key', crypto.randomUUID())
+    }
   }
 
   const response = await fetch(path, {

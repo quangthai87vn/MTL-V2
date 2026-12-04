@@ -1661,6 +1661,17 @@ a { color: inherit; text-decoration: none; }
 .purchase-notes { margin-top: 15px; }
 .purchase-editor > footer { padding: 14px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: #fff; border-top: 1px solid var(--border); }
 .purchase-editor > footer > div:last-child { display: flex; gap: 10px; }
+.purchase-payment-dialog { width: min(660px, 100%); }
+.purchase-payment-balance { margin: 18px 0; padding: 16px 18px; display: flex; align-items: center; justify-content: space-between; border: 1px solid #fed7aa; border-radius: 12px; background: #fff7ed; }
+.purchase-payment-balance span { color: var(--muted); font-size: 14px; }
+.purchase-payment-balance strong { color: #c2410c; font-size: 22px; }
+.purchase-payment-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.purchase-payment-fields label { display: grid; gap: 7px; }
+.purchase-payment-fields label > span { color: var(--muted); font-size: 13px; font-weight: 700; }
+.purchase-payment-fields label.full { grid-column: 1 / -1; }
+.payment-money-field { position: relative; }
+.payment-money-field svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.payment-money-field input { width: 100%; padding-left: 40px; }
 .purchase-totals { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .purchase-totals span { color: var(--muted); font-size: 13px; }
 .purchase-totals b { margin-left: 5px; color: var(--red-dark); font-weight: 850; }

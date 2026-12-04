@@ -3,11 +3,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Npgsql;
 using MTL.Application.Financial;
 using MTL.Domain.Finance;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
+using Npgsql;
 
 namespace MTL.Infrastructure.Financial;
 
@@ -40,6 +40,16 @@ internal sealed class FinancialCommandExecutor(
                 "The financial command context does not match the authenticated user context.");
         }
 
+        if (db.Database.CurrentTransaction is not null)
+        {
+            return await ExecuteAttemptAsync(
+                context,
+                command,
+                transaction: null,
+                ownsTransaction: false,
+                cancellationToken);
+        }
+
         const int maximumAttempts = 3;
         for (var attempt = 1; attempt <= maximumAttempts; attempt++)
         {
@@ -49,42 +59,12 @@ internal sealed class FinancialCommandExecutor(
 
             try
             {
-                await AcquireIdempotencyLockAsync(context, cancellationToken);
-                var existing = await db.IdempotencyRequests
-                    .IgnoreQueryFilters()
-                    .SingleOrDefaultAsync(
-                        item => item.CompanyId == context.CompanyId &&
-                            item.Scope == context.Scope &&
-                            item.IdempotencyKey == context.IdempotencyKey,
-                        cancellationToken);
-
-                if (existing is not null)
-                {
-                    return await ReplayAsync<T>(existing, context, transaction, cancellationToken);
-                }
-
-                var idempotencyRequest = new IdempotencyRequest
-                {
-                    CompanyId = context.CompanyId,
-                    Scope = context.Scope,
-                    IdempotencyKey = context.IdempotencyKey,
-                    PayloadFingerprint = context.PayloadFingerprint,
-                    Status = IdempotencyRequestStatus.Processing
-                };
-                db.IdempotencyRequests.Add(idempotencyRequest);
-                await db.SaveChangesAsync(cancellationToken);
-
-                var value = await command(cancellationToken);
-                idempotencyRequest.Status = IdempotencyRequestStatus.Succeeded;
-                idempotencyRequest.ResponseJson = JsonSerializer.Serialize(value, SerializerOptions);
-                idempotencyRequest.HttpStatusCode = StatusCodes.Status200OK;
-                idempotencyRequest.CompletedAtUtc = DateTimeOffset.UtcNow;
-                idempotencyRequest.ResourceType = typeof(T).Name;
-                idempotencyRequest.ResourceId = TryGetResourceId(value);
-                await db.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-
-                return new FinancialCommandExecution<T>(value, false, context.CorrelationId);
+                return await ExecuteAttemptAsync(
+                    context,
+                    command,
+                    transaction,
+                    ownsTransaction: true,
+                    cancellationToken);
             }
             catch (Exception exception) when (attempt < maximumAttempts && IsRetryable(exception))
             {
@@ -105,10 +85,59 @@ internal sealed class FinancialCommandExecutor(
             "The financial command could not be completed after safe retries.");
     }
 
+    private async Task<FinancialCommandExecution<T>> ExecuteAttemptAsync<T>(
+        FinancialCommandContext context,
+        Func<CancellationToken, Task<T>> command,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction,
+        bool ownsTransaction,
+        CancellationToken cancellationToken)
+    {
+        await AcquireIdempotencyLockAsync(context, cancellationToken);
+        var existing = await db.IdempotencyRequests
+            .IgnoreQueryFilters()
+            .SingleOrDefaultAsync(
+                item => item.CompanyId == context.CompanyId &&
+                    item.Scope == context.Scope &&
+                    item.IdempotencyKey == context.IdempotencyKey,
+                cancellationToken);
+
+        if (existing is not null)
+        {
+            return await ReplayAsync<T>(existing, context, transaction, ownsTransaction, cancellationToken);
+        }
+
+        var idempotencyRequest = new IdempotencyRequest
+        {
+            CompanyId = context.CompanyId,
+            Scope = context.Scope,
+            IdempotencyKey = context.IdempotencyKey,
+            PayloadFingerprint = context.PayloadFingerprint,
+            Status = IdempotencyRequestStatus.Processing
+        };
+        db.IdempotencyRequests.Add(idempotencyRequest);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var value = await command(cancellationToken);
+        idempotencyRequest.Status = IdempotencyRequestStatus.Succeeded;
+        idempotencyRequest.ResponseJson = JsonSerializer.Serialize(value, SerializerOptions);
+        idempotencyRequest.HttpStatusCode = StatusCodes.Status200OK;
+        idempotencyRequest.CompletedAtUtc = DateTimeOffset.UtcNow;
+        idempotencyRequest.ResourceType = typeof(T).Name;
+        idempotencyRequest.ResourceId = TryGetResourceId(value);
+        await db.SaveChangesAsync(cancellationToken);
+        if (ownsTransaction)
+        {
+            await transaction!.CommitAsync(cancellationToken);
+        }
+
+        return new FinancialCommandExecution<T>(value, false, context.CorrelationId);
+    }
+
     private async Task<FinancialCommandExecution<T>> ReplayAsync<T>(
         IdempotencyRequest existing,
         FinancialCommandContext context,
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction,
+        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction,
+        bool ownsTransaction,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(
@@ -133,7 +162,10 @@ internal sealed class FinancialCommandExecutor(
             ?? throw new FinancialServiceException(
                 FinancialErrorCodes.ResourceStateInvalid,
                 "The stored idempotency response could not be restored.");
-        await transaction.CommitAsync(cancellationToken);
+        if (ownsTransaction)
+        {
+            await transaction!.CommitAsync(cancellationToken);
+        }
         return new FinancialCommandExecution<T>(value, true, context.CorrelationId);
     }
 
