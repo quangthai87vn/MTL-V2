@@ -111,6 +111,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const [manualDiscountAmount, setManualDiscountAmount] = useState(0)
   const [discounts, setDiscounts] = useState<DiscountDraft[]>([])
   const [payments, setPayments] = useState<PaymentDraft[]>([newPayment()])
+  const [paymentReceivedAt, setPaymentReceivedAt] = useState(toDateTimeLocal(new Date()))
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash')
   const [isInstallment, setIsInstallment] = useState(false)
   const [installmentProvider, setInstallmentProvider] = useState('')
@@ -204,6 +205,10 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     const immediatePayments = invoice.payments.filter((payment) => !payment.isScheduled)
     const hydratedPayments = immediatePayments.length > 0 ? immediatePayments.map((payment) => ({ key: payment.id, method: payment.method, paymentAccountId: payment.paymentAccountId ?? '', amount: payment.amount, reference: payment.reference ?? '', notes: payment.notes ?? '' })) : [newPayment()]
     setPayments(hydratedPayments)
+    const latestActualPayment = [...immediatePayments].sort((left, right) => right.paidAtUtc.localeCompare(left.paidAtUtc))[0]
+    setPaymentReceivedAt(invoice.paidAmount >= invoice.totalAmount && latestActualPayment
+      ? toDateTimeLocal(new Date(latestActualPayment.paidAtUtc))
+      : toDateTimeLocal(new Date()))
     const hasCash = hydratedPayments.some((payment) => payment.method === 'Cash')
     const hasBank = hydratedPayments.some((payment) => payment.method === 'BankTransfer')
     setPaymentMode(hasCash && hasBank ? 'Mixed' : hasBank ? 'BankTransfer' : 'Cash')
@@ -260,6 +265,9 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const promotionDiscount = Math.min(subtotal, resolvedDiscounts.filter((item) => item.source !== 'Voucher').reduce((sum, item) => sum + item.amount, 0))
   const voucherDiscount = Math.min(subtotal - promotionDiscount, resolvedDiscounts.filter((item) => item.source === 'Voucher').reduce((sum, item) => sum + item.amount, 0))
   const total = Math.max(0, subtotal - promotionDiscount - voucherDiscount)
+  const existingSettledAmount = invoiceQuery.data?.paidAmount ?? 0
+  const acceptsImmediatePayment = invoiceType === 'Sale' || repairStatus === 'Returned'
+  const canCollectPayment = acceptsImmediatePayment && total > existingSettledAmount
   const resolvedPayments = useMemo(() => {
     const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
     const bank = payments.find((payment) => payment.method === 'BankTransfer') ?? newPayment('BankTransfer')
@@ -270,8 +278,10 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     const cashAmount = Math.min(total, Math.max(0, cash.amount || 0))
     return [{ ...cash, amount: cashAmount, reference: '' }, { ...bank, amount: total - cashAmount, reference: '' }]
   }, [invoiceType, isInstallment, paymentMode, payments, repairStatus, total])
-  const paid = resolvedPayments.reduce((sum, payment) => sum + Math.max(0, payment.amount || 0), 0)
+  const requestedPaymentTotal = resolvedPayments.reduce((sum, payment) => sum + Math.max(0, payment.amount || 0), 0)
+  const paid = Math.max(existingSettledAmount, requestedPaymentTotal)
   const outstanding = Math.max(0, total - paid)
+  const newReceiptAmount = Math.max(0, requestedPaymentTotal - existingSettledAmount)
   const suggestedNotes = useMemo(() => {
     if (invoiceType === 'Repair') {
       const repairDescriptions = repairDevices.map((device, index) => {
@@ -511,7 +521,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
         method: payment.method,
         paymentAccountId: payment.method === 'BankTransfer' ? payment.paymentAccountId || null : null,
         amount: payment.amount,
-        paidAtUtc: fromDateTimeLocal(invoiceDate),
+        paidAtUtc: fromDateTimeLocal(paymentReceivedAt),
         reference: null,
         notes: payment.notes.trim() || null,
       })),
@@ -573,13 +583,13 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     if (isInstallment && outstanding <= 0) return 'Tiền trả trước phải nhỏ hơn tổng hóa đơn trả góp.'
     if (isInstallment && outstanding > 0 && !installmentPaymentAccountId) return 'Hãy chọn tài khoản sẽ nhận tiền góp.'
     if (isInstallment && outstanding > 0 && !paymentDueDate) return 'Hãy chọn ngày dự kiến nhận tiền góp.'
-    if (!isInstallment && paymentMode === 'Mixed') {
+    if (canCollectPayment && !isInstallment && paymentMode === 'Mixed') {
       const cashAmount = resolvedPayments.find((payment) => payment.method === 'Cash')?.amount ?? 0
       if (cashAmount <= 0 || cashAmount >= total) return 'Thanh toán kết hợp cần số tiền mặt lớn hơn 0 và nhỏ hơn tổng hóa đơn.'
     }
     const invalidBankPayment = resolvedPayments.find((payment) => payment.method === 'BankTransfer' && payment.amount > 0 && !payment.paymentAccountId)
     if (invalidBankPayment) return 'Mỗi khoản chuyển khoản cần chọn tài khoản ngân hàng nhận tiền.'
-    const missingBackdateReason = isPastLocalBusinessDate(invoiceDate)
+    const missingBackdateReason = newReceiptAmount > 0 && isPastLocalBusinessDate(paymentReceivedAt)
       && resolvedPayments.some((payment) => payment.amount > 0 && !payment.notes.trim())
     if (missingBackdateReason) return 'Giao dịch có ngày thực nhận trước hôm nay cần nhập lý do lùi ngày.'
     return ''
@@ -619,13 +629,16 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     <div className="summary-payment-title"><span><Banknote size={18} /></span><div><small>THANH TOÁN</small><h3>NGUỒN TIỀN THANH TOÁN</h3></div></div>
     {invoiceType === 'Sale' && <div className="sale-mode-options sale-mode-first"><button type="button" className={!isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(false)}><CheckCircle2 size={17} /><span><strong>Bán trực tiếp</strong></span></button><button type="button" className={isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(true)}><Clock3 size={17} /><span><strong>Bán trả góp</strong></span></button></div>}
 
-    {!isInstallment && <div className="payment-mode-options" role="group" aria-label="Hình thức thanh toán">
+    {!acceptsImmediatePayment && <div className="payment-auto-row"><Clock3 size={18} /><span><strong>Chưa ghi nhận thanh toán</strong><small>Phiếu đang xử lý chỉ lưu giá trị dự kiến, chưa làm tăng quỹ.</small></span></div>}
+    {acceptsImmediatePayment && !canCollectPayment && <div className="payment-auto-row"><CheckCircle2 size={18} /><span><strong>Đã thanh toán đủ</strong><small>{currency.format(existingSettledAmount)}</small></span></div>}
+
+    {canCollectPayment && !isInstallment && <div className="payment-mode-options" role="group" aria-label="Hình thức thanh toán">
       <button type="button" className={paymentMode === 'Cash' ? 'is-active' : ''} onClick={() => changePaymentMode('Cash')}><Banknote size={17} /><span><strong>Tiền mặt</strong></span></button>
       <button type="button" className={paymentMode === 'BankTransfer' ? 'is-active' : ''} onClick={() => changePaymentMode('BankTransfer')}><CreditCard size={17} /><span><strong>Chuyển khoản</strong></span></button>
       <button type="button" className={paymentMode === 'Mixed' ? 'is-active' : ''} onClick={() => changePaymentMode('Mixed')}><Plus size={17} /><span><strong>Tiền mặt + Chuyển khoản</strong></span></button>
     </div>}
 
-    {isInstallment && <div className="installment-flow-card">
+    {canCollectPayment && isInstallment && <div className="installment-flow-card">
       <div className="installment-flow-explainer"><Clock3 size={18} /><span><strong>Phần banking tự động</strong></span><b>{currency.format(outstanding)}</b></div>
       <div className="sales-form-grid installment-fields">
         <label><span>Tiền mặt trả trước *</span><MoneyInput value={resolvedPayments[0]?.amount ?? 0} onChange={(value) => updatePayment(resolvedPayments[0]!.key, { amount: value })} /></label>
@@ -635,17 +648,18 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       </div>
     </div>}
 
-    {!isInstallment && paymentMode === 'Cash' && <div className="payment-auto-row"><Banknote size={18} /><span><strong>Thanh toán 100% tiền mặt</strong><small>{currency.format(total)}</small></span></div>}
-    {!isInstallment && paymentMode === 'BankTransfer' && (() => {
+    {canCollectPayment && !isInstallment && paymentMode === 'Cash' && <div className="payment-auto-row"><Banknote size={18} /><span><strong>Thanh toán tiền mặt</strong><small>{currency.format(newReceiptAmount)}</small></span></div>}
+    {canCollectPayment && !isInstallment && paymentMode === 'BankTransfer' && (() => {
       const bank = resolvedPayments.find((payment) => payment.method === 'BankTransfer')!
       return <div className="payment-simple-grid is-bank-only"><label><span>Tài khoản nhận tiền *</span><select value={bank.paymentAccountId} onChange={(event) => updatePayment(bank.key, { paymentAccountId: event.target.value })}><option value="">Chọn tài khoản ngân hàng…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName} · {account.accountNumber}</option>)}</select></label></div>
     })()}
-    {!isInstallment && paymentMode === 'Mixed' && (() => {
+    {canCollectPayment && !isInstallment && paymentMode === 'Mixed' && (() => {
       const cash = resolvedPayments.find((payment) => payment.method === 'Cash')!
       const bank = resolvedPayments.find((payment) => payment.method === 'BankTransfer')!
       return <div className="payment-simple-grid mixed"><label><span>Số tiền mặt *</span><MoneyInput value={cash.amount} onChange={(value) => updatePayment(cash.key, { amount: value })} /></label><div className="payment-readonly"><span>Chuyển khoản tự tính</span><strong>{currency.format(bank.amount)}</strong></div><label><span>Tài khoản nhận tiền *</span><select value={bank.paymentAccountId} onChange={(event) => updatePayment(bank.key, { paymentAccountId: event.target.value })}><option value="">Chọn tài khoản ngân hàng…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName} · {account.accountNumber}</option>)}</select></label></div>
     })()}
-    {isPastLocalBusinessDate(invoiceDate) && resolvedPayments.some((payment) => payment.amount > 0) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
+    {canCollectPayment && <label className="payment-backdate-reason"><span>Ngày thực nhận *</span><input type="datetime-local" value={paymentReceivedAt} onChange={(event) => setPaymentReceivedAt(event.target.value)} required /><small>Ngày lập phiếu và ngày thực nhận tiền được lưu độc lập.</small></label>}
+    {newReceiptAmount > 0 && isPastLocalBusinessDate(paymentReceivedAt) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
   </section>
 
   if (invoiceId && invoiceQuery.isLoading) return <div className="sales-editor-backdrop"><div className="sales-editor-loading">Đang tải hóa đơn để chỉnh sửa…</div></div>

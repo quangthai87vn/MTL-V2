@@ -1340,7 +1340,7 @@ public sealed class SalesController(
         var requestedRepairs = GetRepairRequests(request);
         if (request.CustomerId != invoice.CustomerId ||
             request.IsInstallment != invoice.IsInstallment ||
-            requestedPayments != state.SettledAmount ||
+            (requestedPayments != 0m && (requestedPayments < state.SettledAmount || requestedPayments > invoice.TotalAmount)) ||
             requestedRepairs.Count != invoice.Repairs.Count)
         {
             return Conflict(new
@@ -1352,7 +1352,7 @@ public sealed class SalesController(
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var claim = await financialPayments.BeginDocumentRequestAsync(
-            $"sales-operations:{invoice.Id:N}",
+            $"sales-update:{invoice.Id:N}",
             idempotencyKey,
             request,
             cancellationToken);
@@ -1361,6 +1361,34 @@ public sealed class SalesController(
             await transaction.CommitAsync(cancellationToken);
             db.ChangeTracker.Clear();
             return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        var additionalPayments = GetAdditionalRepairPayments(request.Payments, state.Items);
+        var additionalAmount = additionalPayments.Sum(item => item.Amount);
+        if (state.SettledAmount + additionalAmount > invoice.TotalAmount)
+        {
+            return Conflict(new
+            {
+                message = "Khoản thu mới vượt số tiền còn phải thu của phiếu sửa chữa.",
+                code = "payment_exceeds_outstanding"
+            });
+        }
+        if (additionalPayments.Count > 0)
+        {
+            state = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    FinancialBusinessSource.Repair,
+                    FinancialPaymentPurpose.DebtCollection,
+                    additionalPayments.Select(ToFinancialDraft).ToList(),
+                    $"{idempotencyKey}:payment",
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+            invoice.PaidAmount = state.SettledAmount;
+            invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
         }
 
         invoice.RepairStatus = NormalizeProcessingStatus(request.RepairStatus ?? invoice.RepairStatus);
@@ -1380,6 +1408,48 @@ public sealed class SalesController(
         db.ChangeTracker.Clear();
         return await GetById(invoice.Id, cancellationToken);
     }
+
+    private static List<CreateSalesPaymentRequest> GetAdditionalRepairPayments(
+        IReadOnlyList<CreateSalesPaymentRequest> requestedPayments,
+        IReadOnlyList<FinancialDocumentPaymentItem> existingItems)
+    {
+        if (requestedPayments.Count == 0) return [];
+        var existing = existingItems
+            .Where(item => !item.IsScheduled)
+            .GroupBy(item =>
+            {
+                var method = ToLegacyPaymentMethod(item.Method);
+                return (Method: method, FinancialAccountId: method == PaymentMethod.BankTransfer ? item.FinancialAccountId : null);
+            })
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Amount));
+        var result = new List<CreateSalesPaymentRequest>();
+        foreach (var requested in requestedPayments.Where(item => item.Amount > 0m))
+        {
+            var accountId = requested.Method == PaymentMethod.BankTransfer ? requested.PaymentAccountId : null;
+            var key = (requested.Method, accountId);
+            var covered = Math.Min(requested.Amount, existing.GetValueOrDefault(key));
+            if (covered > 0m) existing[key] -= covered;
+            var additional = requested.Amount - covered;
+            if (additional > 0m) result.Add(requested with { Amount = additional });
+        }
+
+        if (existing.Values.Any(amount => amount > 0m))
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.ValidationFailed,
+                "Các khoản thanh toán đã ghi sổ phải được giữ nguyên khi cập nhật phiếu sửa chữa.");
+        }
+        return result;
+    }
+
+    private static PaymentMethod ToLegacyPaymentMethod(FinancialPaymentMethod method) => method switch
+    {
+        FinancialPaymentMethod.Cash => PaymentMethod.Cash,
+        FinancialPaymentMethod.BankTransfer => PaymentMethod.BankTransfer,
+        _ => throw new FinancialServiceException(
+            FinancialErrorCodes.ValidationFailed,
+            "Phương thức thanh toán hiện có không thể cập nhật từ biểu mẫu phiếu sửa chữa.")
+    };
 
     [Authorize(Policy = Permissions.SalesManage)]
     [HttpDelete("{id:guid}")]

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using MTL.Api.Controllers;
 using MTL.Application.Financial;
+using MTL.Domain.Catalog;
 using MTL.Domain.Companies;
 using MTL.Domain.Crm;
 using MTL.Domain.Finance;
@@ -381,7 +382,7 @@ public sealed class FinancialServicesPostgresTests
             (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
 
         controller.Request.Headers["Idempotency-Key"] = "paid-repair-operation-update";
-        var updateRequest = createRequest with { Notes = "Đã sửa xong, chờ khách nhận" };
+        var updateRequest = createRequest with { Notes = "Đã sửa xong, chờ khách nhận", Payments = [] };
         updateRequest = updateRequest with
         {
             RepairStatus = RepairStatus.ReadyForReturn,
@@ -395,6 +396,33 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(1, await db.FinancialPayments.CountAsync());
         Assert.Equal(1, await db.PaymentSalesAllocations.CountAsync());
         Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+
+        var returnedAt = EffectiveAtUtc.AddDays(2);
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-return-and-collect";
+        var returnRequest = createRequest with
+        {
+            Notes = "Đã thu đủ và trả máy",
+            RepairStatus = RepairStatus.Returned,
+            Repairs = [repair with { Status = RepairStatus.Returned }],
+            Payments = [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 500_000m, returnedAt, null, "Thu phần còn lại khi trả máy")]
+        };
+        var returned = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, returnRequest, CancellationToken.None)).Result).Value);
+        Assert.Equal(RepairStatus.Returned, returned.RepairStatus);
+        Assert.Equal(500_000m, returned.PaidAmount);
+        Assert.Equal(2, await db.FinancialPayments.CountAsync());
+        Assert.Equal(2, await db.PaymentSalesAllocations.CountAsync());
+        Assert.Equal(2, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(returnedAt, await db.FinancialPayments.OrderByDescending(item => item.PaidAtUtc).Select(item => item.PaidAtUtc).FirstAsync());
+
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-later-note";
+        var laterNoteRequest = returnRequest with { Notes = "Ghi chú mới hơn" };
+        await controller.Update(created.Id, laterNoteRequest, CancellationToken.None);
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-return-and-collect";
+        var replayed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, returnRequest, CancellationToken.None)).Result).Value);
+        Assert.Equal("Ghi chú mới hơn", replayed.Notes);
+        Assert.Equal(2, await db.FinancialPayments.CountAsync());
     }
 
     [PostgresFact]
@@ -460,6 +488,165 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(100_000m, processed.PaidAmount);
         Assert.Equal(1, await db.FinancialPayments.CountAsync());
         Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task PurchaseApi_PrepaidReceipt_AppliesReceivingFieldsOnce_AndReplaysOriginalUpdateSafely()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "SERIAL-PRODUCT",
+            Name = "Sản phẩm nhận kho có serial",
+            Unit = "Cái",
+            CostPrice = 80_000m,
+            TrackInventory = true
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var controller = new PurchasesController(db, user, new TestLegacyFinancialWriteGuard(), gateway)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.HttpContext.TraceIdentifier = "purchase-receipt-fields";
+        var orderedLines = new SavePurchaseLineRequest[]
+        {
+            new(product.Id, product.Sku, product.Name, 2m, 0m, "Cái", 100_000m, 0m, 0m, null, null),
+            new(null, "VAT-SERVICE", "Dịch vụ VAT phân số", 0.333m, 0m, "Dịch vụ", 10_001m, 0m, 8m, null, null)
+        };
+        var total = orderedLines.Sum(line =>
+        {
+            var gross = decimal.Round(line.Quantity * line.UnitCost, 2);
+            var discount = Math.Min(gross, line.DiscountAmount);
+            var taxable = gross - discount;
+            var tax = line.VatRate.HasValue
+                ? decimal.Round(taxable * line.VatRate.Value / 100m, 2)
+                : 0m;
+
+            return taxable + tax;
+        });
+        var createRequest = new SavePurchaseRequest(
+            seed.SupplierId,
+            EffectiveAtUtc,
+            EffectiveAtUtc,
+            null,
+            PurchaseInvoiceStatus.InProgress,
+            null,
+            null,
+            null,
+            "Đã trả trước",
+            orderedLines,
+            [new SavePurchasePaymentRequest(PaymentMethod.Cash, null, total, EffectiveAtUtc, null)]);
+        controller.Request.Headers["Idempotency-Key"] = "purchase-receipt-create";
+        var createAction = await controller.Create(createRequest, CancellationToken.None);
+        if (createAction.Result is BadRequestObjectResult badRequest)
+            throw new Xunit.Sdk.XunitException($"Unexpected purchase create rejection: {badRequest.Value}");
+        var created = Assert.IsType<PurchaseDetails>(Assert.IsType<CreatedAtActionResult>(createAction.Result).Value);
+        Assert.Equal(total, created.TotalAmount);
+
+        var receivedLines = new SavePurchaseLineRequest[]
+        {
+            orderedLines[0] with { ReceivedQuantity = 2m, SerialNumbers = ["SERIAL-001", "SERIAL-002"] },
+            orderedLines[1]
+        };
+        var processRequest = createRequest with
+        {
+            Status = PurchaseInvoiceStatus.Processed,
+            Notes = "Nhận hàng đủ",
+            Lines = receivedLines
+        };
+        controller.Request.Headers["Idempotency-Key"] = "purchase-receipt-process";
+        var processed = Assert.IsType<PurchaseDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, processRequest, CancellationToken.None)).Result).Value);
+        Assert.True(processed.InventoryPosted);
+        Assert.Equal(2m, processed.Lines.Single(item => item.ProductId == product.Id).ReceivedQuantity);
+        Assert.Equal(2m, await db.Products.Where(item => item.Id == product.Id).Select(item => item.StockQuantity).SingleAsync());
+        Assert.Equal(2, await db.ProductSerials.CountAsync(item => item.ProductId == product.Id));
+        Assert.Equal(1, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id));
+
+        controller.Request.Headers["Idempotency-Key"] = "purchase-receipt-later-note";
+        await controller.Update(created.Id, processRequest with { Notes = "Ghi chú mới hơn" }, CancellationToken.None);
+        controller.Request.Headers["Idempotency-Key"] = "purchase-receipt-process";
+        var replayed = Assert.IsType<PurchaseDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, processRequest, CancellationToken.None)).Result).Value);
+        Assert.Equal("Ghi chú mới hơn", replayed.Notes);
+        Assert.Equal(2m, await db.Products.Where(item => item.Id == product.Id).Select(item => item.StockQuantity).SingleAsync());
+        Assert.Equal(2, await db.ProductSerials.CountAsync(item => item.ProductId == product.Id));
+        Assert.Equal(1, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id));
+    }
+
+    [PostgresFact]
+    public async Task PurchaseApi_ConcurrentPrepaidProcessing_PostsInventoryOnlyOnce()
+    {
+        var seed = await ResetDatabaseAsync();
+        Guid productId;
+        Guid purchaseId;
+        SavePurchaseRequest processRequest;
+        await using (var setup = CreateContext(seed))
+        {
+            var product = new Product
+            {
+                CompanyId = seed.CompanyId,
+                Sku = "CONCURRENT-RECEIPT",
+                Name = "Sản phẩm nhận đồng thời",
+                Unit = "Cái",
+                TrackInventory = true
+            };
+            setup.Products.Add(product);
+            await setup.SaveChangesAsync();
+            productId = product.Id;
+            var services = CreateServices(setup, seed);
+            var controller = new PurchasesController(
+                setup,
+                new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+                new TestLegacyFinancialWriteGuard(),
+                CreateCoreGateway(setup, seed, services.Payment))
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            var line = new SavePurchaseLineRequest(product.Id, product.Sku, product.Name, 10m, 0m, "Cái", 50_000m, 0m, 0m, null, null);
+            var createRequest = new SavePurchaseRequest(
+                seed.SupplierId, EffectiveAtUtc, EffectiveAtUtc, null, PurchaseInvoiceStatus.InProgress,
+                null, null, null, null, [line],
+                [new SavePurchasePaymentRequest(PaymentMethod.Cash, null, 500_000m, EffectiveAtUtc, null)]);
+            controller.Request.Headers["Idempotency-Key"] = "concurrent-receipt-create";
+            var created = Assert.IsType<PurchaseDetails>(Assert.IsType<CreatedAtActionResult>(
+                (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
+            purchaseId = created.Id;
+            processRequest = createRequest with
+            {
+                Status = PurchaseInvoiceStatus.Processed,
+                Lines = [line with { ReceivedQuantity = 10m }]
+            };
+        }
+
+        async Task ProcessAsync(string key)
+        {
+            await using var context = CreateContext(seed);
+            var services = CreateServices(context, seed);
+            var controller = new PurchasesController(
+                context,
+                new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+                new TestLegacyFinancialWriteGuard(),
+                CreateCoreGateway(context, seed, services.Payment))
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            controller.Request.Headers["Idempotency-Key"] = key;
+            var result = await controller.Update(purchaseId, processRequest, CancellationToken.None);
+            Assert.IsType<OkObjectResult>(result.Result);
+        }
+
+        await Task.WhenAll(ProcessAsync("concurrent-receipt-a"), ProcessAsync("concurrent-receipt-b"));
+        await using var verify = CreateContext(seed);
+        Assert.Equal(10m, await verify.Products.Where(item => item.Id == productId).Select(item => item.StockQuantity).SingleAsync());
+        Assert.Equal(1, await verify.StockMovements.CountAsync(item => item.ReferenceId == purchaseId));
     }
 
     [PostgresFact]

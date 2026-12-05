@@ -308,7 +308,7 @@ Evidence gate outcome:
 
 ## P0.3-D Financial Core writer integration checkpoint
 
-Completed locally on 04/12/2026:
+Completed locally on 04/12/2026 and review-hardened on 05/12/2026:
 
 - Added a single `IFinancialDocumentPaymentGateway` adapter for Sales and Purchases. When `WriteMode=FinancialCore`, document payments are posted only through Payment Service and atomically create Payment, Allocation, Ledger and idempotency records; no `SalesPayment` or `PurchasePayment` row is written.
 - The gateway also owns a transaction when it is called directly with multiple payment drafts, so a later invalid payment rolls back the entire batch instead of leaving an earlier partial receipt or disbursement.
@@ -326,7 +326,9 @@ Completed locally on 04/12/2026:
 - Required an audit reason for every actual backdated payment and exposed the reason in Sales, purchase-invoice and later supplier-payment forms.
 - Preserved historical account names after account soft deletion, prevented deleting accounts referenced by canonical rows, and made reversal movements appear on their actual historical dates without changing the original receipt date.
 - Added a row lock and guarded balance update to the Legacy supplier-payment path so concurrent requests cannot overpay while the production writer still remains Legacy.
-- Granted `payments.post` to the existing Sales and Warehouse roles so approved operational users can reach the canonical writer after cutover without receiving an authorization failure.
+- Granted `payments.post` additively to both newly seeded and already-existing Sales and Warehouse roles so approved operational users can reach the canonical writer after cutover without losing custom claims.
+- Unified create/update idempotency scopes so replaying an older operational request cannot overwrite a newer status or note. Repair returns now post only the additional receipt, preserve earlier deposits, and store the actual receipt date independently from the invoice date.
+- Locked prepaid purchase processing at the database row level, applied corrected receiving quantities/serials before the first inventory posting, and rejected later receiving edits so concurrent requests cannot post stock twice.
 - Did not create or change a migration, did not change production configuration and did not switch the production writer.
 
 Verification:
@@ -334,8 +336,8 @@ Verification:
 - .NET solution build: passed with 0 warnings and 0 errors.
 - Web production build: passed. Vite reported only the existing non-blocking chunk-size advisory.
 - Web lint: 0 errors; one pre-existing `EmployeesPage.tsx` hook-dependency warning remains outside this change.
-- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 62 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 52 Infrastructure).
-- PostgreSQL integration coverage proves document/payment/ledger atomicity, document and payment replay, backdate-reason enforcement, no cash at repair intake, paid-repair operational updates, prepaid-purchase processing, concurrent Legacy supplier-payment protection, historical soft-deleted account reads, historical reversal reporting, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
+- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 64 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 54 Infrastructure).
+- PostgreSQL integration coverage proves document/payment/ledger atomicity, document and payment replay, backdate-reason enforcement, no cash at repair intake, incremental repair collection on the actual receipt date, paid-repair operational updates, prepaid-purchase receiving fields, concurrent single inventory posting, concurrent Legacy supplier-payment protection, historical soft-deleted account reads, historical reversal reporting, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
 - Scoped `dotnet format --verify-no-changes` passed for every modified .NET source/test file.
 
 Production gate still required:

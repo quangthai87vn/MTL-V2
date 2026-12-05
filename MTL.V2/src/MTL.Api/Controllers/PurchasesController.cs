@@ -405,18 +405,29 @@ public sealed class PurchasesController(
         string idempotencyKey,
         CancellationToken cancellationToken)
     {
-        var requestedPayments = request.Payments.Where(item => item.Amount > 0m).Sum(item => item.Amount);
-        var requestedSubtotal = request.Lines.Sum(item => item.Quantity * item.UnitCost);
-        var requestedDiscount = request.Lines.Sum(item => Math.Min(item.Quantity * item.UnitCost, item.DiscountAmount));
-        var requestedTax = request.Lines.Sum(item =>
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync(
+            $"purchase-update:{invoice.Id:N}",
+            idempotencyKey,
+            request,
+            cancellationToken);
+        if (claim.IsReplay)
         {
-            var taxable = item.Quantity * item.UnitCost - Math.Min(item.Quantity * item.UnitCost, item.DiscountAmount);
-            return taxable * (item.VatRate ?? 0m) / 100m;
-        });
-        var requestedTotal = requestedSubtotal - requestedDiscount + requestedTax;
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM \"PurchaseInvoices\" WHERE \"Id\" = {invoice.Id} FOR UPDATE",
+            cancellationToken);
+        await db.Entry(invoice).ReloadAsync(cancellationToken);
+        foreach (var line in invoice.Lines)
+            await db.Entry(line).ReloadAsync(cancellationToken);
+
+        var requestedPayments = request.Payments.Where(item => item.Amount > 0m).Sum(item => item.Amount);
         if (request.SupplierId != invoice.SupplierId ||
-            requestedPayments != state.SettledAmount ||
-            requestedTotal != invoice.TotalAmount ||
+            (requestedPayments != 0m && requestedPayments != state.SettledAmount) ||
             request.Lines.Count != invoice.Lines.Count)
         {
             return Conflict(new
@@ -435,17 +446,14 @@ public sealed class PurchasesController(
             });
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var claim = await financialPayments.BeginDocumentRequestAsync(
-            $"purchase-operations:{invoice.Id:N}",
-            idempotencyKey,
-            request,
-            cancellationToken);
-        if (claim.IsReplay)
+        var lineError = ApplyPostedPurchaseReceivingFields(invoice, request.Lines);
+        if (lineError is not null)
         {
-            await transaction.CommitAsync(cancellationToken);
-            db.ChangeTracker.Clear();
-            return await GetById(claim.ResourceId!.Value, cancellationToken);
+            return Conflict(new
+            {
+                message = lineError,
+                code = invoice.InventoryPosted ? "inventory_posting_is_immutable" : "posted_financial_shape_changed"
+            });
         }
 
         invoice.InvoiceDateUtc = request.InvoiceDateUtc.ToUniversalTime();
@@ -468,6 +476,69 @@ public sealed class PurchasesController(
 
         db.ChangeTracker.Clear();
         return await GetById(invoice.Id, cancellationToken);
+    }
+
+    private static string? ApplyPostedPurchaseReceivingFields(
+        PurchaseInvoice invoice,
+        IReadOnlyList<SavePurchaseLineRequest> requestedLines)
+    {
+        var remaining = invoice.Lines.ToList();
+        var matched = new List<(PurchaseInvoiceLine Stored, SavePurchaseLineRequest Requested, List<string> Serials)>();
+        var allSerials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var requested in requestedLines)
+        {
+            var stored = remaining.FirstOrDefault(line => HasSamePurchaseFinancialShape(line, requested));
+            if (stored is null)
+                return "Hàng hóa, số lượng hóa đơn, đơn giá, chiết khấu hoặc VAT đã thay đổi sau khi phiếu được ghi sổ.";
+            remaining.Remove(stored);
+
+            if (requested.ReceivedQuantity < 0m || requested.ReceivedQuantity > requested.Quantity)
+                return "Số lượng thực nhập phải từ 0 đến số lượng theo hóa đơn.";
+            var serials = NormalizeSerials(requested.SerialNumbers);
+            if (serials.Count > requested.ReceivedQuantity)
+                return $"Số serial của {stored.ProductName} vượt số lượng thực nhập.";
+            foreach (var serial in serials)
+                if (!allSerials.Add(serial)) return $"Serial {serial} bị trùng trong phiếu nhập.";
+            matched.Add((stored, requested, serials));
+        }
+
+        if (remaining.Count > 0)
+            return "Danh sách hàng hóa không còn khớp với phiếu đã ghi sổ.";
+
+        foreach (var (stored, requested, serials) in matched)
+        {
+            var serialsJson = JsonSerializer.Serialize(serials);
+            var notes = Clean(requested.Notes);
+            var receivingChanged = stored.ReceivedQuantity != requested.ReceivedQuantity ||
+                stored.SerialNumbersJson != serialsJson ||
+                stored.Notes != notes;
+            if (invoice.InventoryPosted && receivingChanged)
+                return "Phiếu đã nhập kho không thể đổi số lượng thực nhập, serial hoặc ghi chú dòng hàng.";
+            stored.ReceivedQuantity = requested.ReceivedQuantity;
+            stored.SerialNumbersJson = serialsJson;
+            stored.Notes = notes;
+        }
+
+        return null;
+    }
+
+    private static bool HasSamePurchaseFinancialShape(PurchaseInvoiceLine stored, SavePurchaseLineRequest requested)
+    {
+        var gross = decimal.Round(requested.Quantity * requested.UnitCost, 2);
+        var discount = Math.Min(gross, requested.DiscountAmount);
+        var taxable = gross - discount;
+        var vatRate = requested.VatRate is < 0 or > 100 ? null : requested.VatRate;
+        var tax = vatRate.HasValue ? decimal.Round(taxable * vatRate.Value / 100m, 2) : 0m;
+        return stored.ProductId == requested.ProductId &&
+            stored.Sku == (Clean(requested.Sku) ?? string.Empty) &&
+            stored.ProductName == Clean(requested.ProductName) &&
+            stored.Quantity == requested.Quantity &&
+            stored.UnitName == (Clean(requested.UnitName) ?? "Cái") &&
+            stored.UnitCost == requested.UnitCost &&
+            stored.DiscountAmount == discount &&
+            stored.VatRate == vatRate &&
+            stored.TaxAmount == tax &&
+            stored.LineTotal == taxable + tax;
     }
 
     [Authorize(Policy = Permissions.PurchasesManage)]
