@@ -9,8 +9,9 @@ This plan is gated by explicit checkpoints.
 - P0.2-B Domain/Persistence: completed and approved.
 - P0.2-C Financial Services: completed and approved.
 - P0.3-A/B/C migration, rehearsal, production backfill and zero-blocker reconciliation: completed.
-- P0.3-D Financial Core writer integration: release candidate completed locally on 04/12/2026; production remains `WriteMode=Legacy`.
-- Next gate: merge/deploy P0.3-D under Legacy mode, freeze writes, run final incremental reconciliation/backfill, then separately authorize the writer switch only if all gates are green.
+- P0.3-D Financial Core writer integration: deployed to production under Legacy mode at immutable SHA `e5bf55d6585ce0fb978e7adc109bb659edb3d61f` on 05/12/2026.
+- P0.3-E final incremental reconciliation: completed on 05/12/2026 with zero blockers, zero account differences and a verified fresh backup.
+- Next gate: separately authorize the Financial Core writer switch, approve production permission grants/read mode, and run controlled post-cutover smoke tests.
 
 ## Objectives
 
@@ -130,7 +131,7 @@ Exit criteria:
 
 ## Phase P0.3 – Cutover protection and reconciliation
 
-Status on 04/12/2026: additive migration, isolated rehearsal, production backfill and the first zero-blocker reconciliation are complete. P0.3-D writer integration is a locally verified release candidate; the production writer remains Legacy until deployment-under-Legacy and final incremental reconciliation succeed.
+Status on 05/12/2026: additive migration, isolated rehearsal, production backfill, the reviewed P0.3-D deployment under Legacy mode and the final zero-blocker incremental reconciliation are complete. The production writer remains Legacy until a separate writer-cutover authorization is granted.
 
 Completed in P0.3-A:
 
@@ -148,13 +149,14 @@ Completed after P0.3-A:
 - Backfilled only verified transactions, persisted approved exclusions and proved idempotent reapply.
 - Applied the additive migration/backfill on production with a fresh backup and reached zero blockers.
 - Implemented and locally verified the single Financial Core writer adapter without enabling it in production.
+- Deployed the reviewed writer-integration release under Legacy mode and passed API/Web/Recovery smoke tests.
+- Froze Legacy writes and completed the final incremental backfill/reconciliation through `2026-12-05T07:45:18Z` with zero blockers, zero stale graphs after apply and zero account differences.
 
 Still gated:
 
-- Merge/deploy the P0.3-D application release while `WriteMode=Legacy`.
-- Freeze Legacy writes and run incremental backfill/reconciliation from the production snapshot to a new immutable `AsOfUtc`.
-- Require account/document parity, zero unclassified rows and zero blockers.
-- Switch to the Financial Core writer only in the approved cutover window, then run controlled sale, repair, purchase and replay smoke tests.
+- Explicitly authorize the production writer switch and approve which roles/users receive `finance.payments.post`.
+- Configure the approved Financial Core read/write modes in the controlled cutover window.
+- Switch to the Financial Core writer, then run controlled sale, repair, purchase and replay smoke tests.
 - Never reactivate an incompatible Legacy writer after the first new canonical writer transaction.
 
 Exit criteria:

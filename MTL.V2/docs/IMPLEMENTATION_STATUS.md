@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-D – Financial Core writer integration release candidate completed locally on 04/12/2026. Production additive migration/backfill remains reconciled, but production still runs `WriteMode=Legacy`; the new release must be deployed under Legacy mode and pass the final incremental reconciliation before writer cutover.
+P0.3-E – The reviewed Financial Core writer integration release was deployed to production under Legacy mode on 05/12/2026. The final incremental backfill/reconciliation is complete at immutable `AsOfUtc=2026-12-05T07:45:18Z` with zero blockers and zero account differences. Production still runs the Legacy writer; enabling the Financial Core writer remains a separate, explicit cutover gate.
 
 ## Authorization
 
@@ -17,10 +17,10 @@ P0.3-D – Financial Core writer integration release candidate completed locally
 | P0.2-A Application foundation and invariant tests | Completed and approved; feature flag remains off |
 | P0.2-B Domain/Persistence | Completed and approved |
 | P0.2-C Financial Services | Completed and approved |
-| P0.3 reconciliation/cutover | Production migration/backfill and idempotency proof completed; writer cutover remains gated |
+| P0.3 reconciliation/cutover | Production migration/backfill plus final incremental reconciliation and idempotency proof completed; writer cutover remains gated |
 | Database migration creation | Approved; additive draft created and reviewed |
 | Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
-| Production application deployment | Recovery Center release deployed; P0.3-D writer-integration release is not deployed yet and writer switch remains prohibited |
+| Production application deployment | P0.3-D writer-integration release deployed under Legacy mode at immutable SHA `e5bf55d6585ce0fb978e7adc109bb659edb3d61f`; writer switch remains prohibited |
 
 ## Approved architecture decisions
 
@@ -258,7 +258,7 @@ P0.3 gates recorded at the P0.3-A checkpoint (resolved in P0.3-B unless noted):
 
 ## Next gate
 
-Obtain a separate approval before enabling the Financial Core writer. Immediately before that future switch, freeze legacy writes, run an incremental reconciliation/backfill for records after the P0.3-C `AsOfUtc`, require zero blockers again, and retain `WriteMode=Legacy` until the switch transaction is explicitly authorized.
+Obtain a separate approval before enabling the Financial Core writer. The final incremental pass through `2026-12-05T07:45:18Z` is green, but production must retain `WriteMode=Legacy` until the switch transaction, approved permission grants and read mode are explicitly authorized. Immediately before the future switch, verify that no later legacy financial row exists; if one does, run one more frozen incremental pass.
 
 ## P0.3-C production backfill checkpoint
 
@@ -342,9 +342,24 @@ Verification:
 
 Production gate still required:
 
-1. Merge and publish this writer-integration release while production remains `WriteMode=Legacy`; verify startup configuration and run API/Web smoke tests without creating canonical writer transactions.
-2. Freeze legacy financial writes for the final cutover window.
-3. Run one final incremental reconciliation/backfill from the P0.3-C snapshot through the frozen `AsOfUtc`.
-4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check; explicitly grant `finance.payments.post` only to the approved production roles/users.
-5. Only then switch to `WriteMode=FinancialCore` plus the approved core read mode, restart API/Web and execute controlled sale, repair, purchase and replay smoke tests.
+1. Completed 05/12/2026: merge, publish and deploy the reviewed release under Legacy mode; API/Web/Recovery smoke tests passed and no canonical writer transaction was created.
+2. Completed 05/12/2026: freeze legacy writes, run the final incremental backfill through immutable `AsOfUtc=2026-12-05T07:45:18Z`, and repeat the read-only reconciliation.
+3. Completed 05/12/2026: zero blockers, zero unclassified rows, account/document parity, a fresh backup and recovery compatibility were verified.
+4. Pending explicit writer-cutover authorization: grant `finance.payments.post` only to approved production roles/users and configure the approved Financial Core read/write modes.
+5. Only after that authorization, switch to `WriteMode=FinancialCore`, restart API/Web and execute controlled sale, repair, purchase and replay smoke tests.
 6. Keep the old application image available only for code rollback before any new canonical writer transaction exists. After the first new canonical transaction, rollback must preserve Financial Core reads/writes and must not reactivate an incompatible legacy writer.
+
+## P0.3-E final incremental reconciliation checkpoint
+
+Completed on production on 05/12/2026 without enabling the Financial Core writer:
+
+- Deployed immutable API/Web/Recovery images from merge SHA `e5bf55d6585ce0fb978e7adc109bb659edb3d61f`; main CI run `47471346874` passed.
+- Kept Financial Core environment overrides absent, so runtime remains at the safe defaults `ReadMode=LegacyOnly` and `WriteMode=Legacy`.
+- Froze API writes, selected immutable `AsOfUtc=2026-12-05T07:45:18Z`, and ran a production dry-run with source fingerprint `0CAC5DE0E43CE3C8E24BABDCA5AD14F1397C731413C24961152BC40581EE2756`.
+- The dry-run classified 8,104 verified rows totaling 42,041,660,400 VND, three approved exclusions totaling -7,300,000 VND, zero NeedsReview, zero Invalid and zero plan blockers.
+- Applied the exact approved fingerprint inside a Serializable transaction. Fifteen Payment/Allocation/Ledger/Decision graphs were inserted and six superseded P03 graphs were soft-retired with audit evidence.
+- Repeated the read-only run after apply: stale P03 graphs were zero, blockers were zero and `IsCutoverReady=true`.
+- All seven accounts have `Difference=0`, no issue and `IsReady=true`; MTL TECHNOLOGY reconciles at 12,290,000 VND and QUỸ TIỀN MẶT at 36,280,000 VND.
+- Created the immediate pre-apply backup `backups/postgres/mtl-v2-20261205-074542.dump` (130,705,182 bytes; SHA-256 `07bfc7ecb6fdbbf5a897e3949f1b711c2b6b59b9477107afcaa760d62a8f2d11`).
+- API and Web returned healthy after the maintenance window on the immutable release image. Recovery Agent remains execution-locked, reports migration `20261202051944_AddFinancialCoreFoundation`, zero non-P03 canonical writer records and no blocker.
+- Detailed evidence is recorded in `docs/reconciliation/P03_FINAL_INCREMENTAL_RECONCILIATION_REPORT.md`.
