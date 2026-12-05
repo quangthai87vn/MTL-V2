@@ -16,37 +16,35 @@ Database backup được tạo trước khi đổi image. Restore database là q
 
 | Thuộc tính | Giá trị |
 | --- | --- |
-| Commit | `ad193706b1985b8264402f38ca53e3fc1a17bd5a` |
-| Commit title | `feat: add CRM customer filters` |
+| Commit | `c269bea7d967d2c75b29618ca4eb8da6a58b1ce2` |
+| Commit title | `ops: add guarded Financial Core cutover configuration` |
 | GitHub branch | `main` |
-| CI | `Source validation` run `46389580100`, kết quả `success` |
-| API image | `ghcr.io/quangthai87vn/mtl-v2-api:sha-ad193706b1985b8264402f38ca53e3fc1a17bd5a` |
-| API manifest digest | `sha256:433f0ccf60770eb229eb91ef3cc1e45572c8dc410733cab2de4c7327cf31b258` |
-| API runtime digest (linux/amd64) | `sha256:d639a484fbbaa8052d1051052485fe7f78c71559753440a95a7fe0366bcf9e12` |
-| Web image | `ghcr.io/quangthai87vn/mtl-v2-web:sha-ad193706b1985b8264402f38ca53e3fc1a17bd5a` |
-| Web manifest digest | `sha256:57c1046ea29e23dc6a41ab095b4b91b422892029a982f43fecc40f1ba900c46c` |
-| Web runtime digest (linux/amd64) | `sha256:2e248bee1921f1c0fc20c7e9ced639971a123003f90640c2d5a00fb865c2f073` |
+| CI | `Source validation` run `47496616480`, kết quả `success` |
+| API image | `ghcr.io/quangthai87vn/mtl-v2-api:sha-c269bea7d967d2c75b29618ca4eb8da6a58b1ce2` |
+| API manifest digest | `sha256:d176fbe299d94c67c2359b6985ba9698e9304fb365de45a2a3be584f447f853c` |
+| API runtime digest (linux/amd64) | `sha256:82cf2d9dcf68b2db850e8da60477d2739e5c947bc881e555e2b12bb17b9c9df3` |
+| Web image | `ghcr.io/quangthai87vn/mtl-v2-web:sha-c269bea7d967d2c75b29618ca4eb8da6a58b1ce2` |
+| Web manifest digest | `sha256:bb1648a30e8e330e704bae119eb4a18d3441ce1d5ce8d430cc54dfd34d596158` |
+| Web runtime digest (linux/amd64) | `sha256:5ef341c1111ed2e66d1236e1def498915a9840df79b95b381c4c5cd4f0d1e4b0` |
 | Migration cao nhất đã smoke-test | `20261202051944_AddFinancialCoreFoundation` |
 
 GitHub hiện không có release tag bất biến riêng. Vì vậy manifest khôi phục dùng đồng thời commit SHA, image tag SHA và registry manifest digest. Recovery Agent từ chối image nếu digest sau khi pull không đúng manifest.
 
-Ngày 03/12/2026, hai image trên đã được khởi động thử thành công với database rehearsal có additive Financial Core schema; API báo database ready và Web trả HTTP 200.
+Ngày 05/12/2026, release này đã qua CI, production deployment dưới Legacy mode, final incremental reconciliation và API/Web health checks. Release hỗ trợ đọc/ghi Financial Core và không hạ schema.
 
-Manifest máy đọc nằm tại `deploy/releases/safe-2026-11-30-ad193706.json`.
+Manifest máy đọc nằm tại `deploy/releases/safe-financial-core-2026-12-05-c269bea.json`.
 
 ## 3. Quy tắc tương thích bắt buộc
 
-Release `ad193706` chỉ là đường quay lui hợp lệ khi:
+Release `c269bea` là đường quay lui ứng dụng tương thích Financial Core khi:
 
 1. migration hiện tại không mới hơn mốc đã smoke-test;
-2. chưa có giao dịch do Financial Core writer tạo;
-3. dữ liệu canonical chỉ gồm backfill P03 đã xác minh;
+2. cấu hình `.env` vẫn giữ nguyên writer/read mode đã được phê duyệt;
+3. dữ liệu canonical và toàn bộ Posted transaction được giữ nguyên;
 4. PostgreSQL đang chạy và có thể tạo custom-format dump;
 5. API và Web hiện tại đang chạy để agent tạo local fallback image chính xác.
 
-Agent chặn release cũ nếu phát hiện bản ghi writer qua `IdempotencyRequests`, payment không mang correlation `P03:*`, transfer, revenue event, refund, credit note, write-off, document offset, finance receivable hoặc finance disbursement.
-
-Sau khi `FinancialCore:WriteMode=FinancialCore` đã nhận giao dịch thật, phải tạo một **release an toàn mới có khả năng đọc và bảo toàn Financial Core**. Không được gỡ chốt để ép chạy `ad193706`.
+Agent vẫn đếm các bản ghi writer để hiển thị bằng chứng, nhưng release này không bị chặn bởi canonical writer data vì chính nó hỗ trợ Financial Core. Recovery chỉ đổi API/Web image; database và cấu hình Financial Core không bị hạ hoặc khôi phục.
 
 ## 4. Kiến trúc
 
@@ -97,7 +95,7 @@ Chưa bật thao tác thật ngay khi triển khai.
 
    - agent healthy;
    - migration được đọc đúng;
-   - số bản ghi Financial Core writer bằng 0;
+   - số bản ghi Financial Core writer khớp với dữ liệu đã ghi sổ;
    - release/digest trùng bảng ở mục 2;
    - nút quay lui đang bị khóa vì execution chưa bật.
 
@@ -131,8 +129,8 @@ Khi quay về release cũ thành công, trang Recovery Center có thể không c
 ## 7. Checklist trước additive migration/backfill production
 
 - [ ] Recovery Agent đã deploy ở chế độ khóa và hiển thị healthy.
-- [ ] Release `ad193706` hiển thị đúng commit, image và digest.
-- [ ] Preflight tương thích, canonical writer count bằng 0.
+- [ ] Release `c269bea` hiển thị đúng commit, image và digest.
+- [ ] Preflight tương thích và canonical writer count được hiển thị đúng.
 - [ ] Backup mới đã được tạo và thử restore trên bản sao cô lập.
 - [ ] `recovery-state/` và `backups/postgres/` còn đủ dung lượng.
 - [ ] Có cửa sổ bảo trì và người chịu trách nhiệm quyết định rollback.
