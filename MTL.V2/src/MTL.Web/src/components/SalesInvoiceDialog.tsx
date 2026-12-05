@@ -79,14 +79,14 @@ type DiscountDraft = {
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '', notes: '' })
 const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', customerRequest: '', services: [] })
 
-export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill') => void }) {
+export function SalesInvoiceDialog({ initialType = 'Sale', onOverview, invoiceId, onClose, onCreated }: { initialType?: SalesInvoiceType; onOverview?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill') => void }) {
   const { user } = useAuth()
   const hydratedInvoiceId = useRef<string | null>(null)
   const paymentDueCustomized = useRef(false)
   const editorForm = useRef<HTMLFormElement | null>(null)
   const pendingPrintMode = useRef<'a4' | 'bill' | undefined>(undefined)
   const requestIdentity = useRef<{ fingerprint: string; key: string } | undefined>(undefined)
-  const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>('Sale')
+  const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>(initialType)
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
   const [customerEmail, setCustomerEmail] = useState('')
@@ -115,7 +115,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const [paymentReceivedAt, setPaymentReceivedAt] = useState(toDateTimeLocal(new Date()))
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash')
   const [salesOrderStatus, setSalesOrderStatus] = useState<SalesOrderStatus>('Delivered')
-  const [settlementMode, setSettlementMode] = useState<SalesSettlementMode>('FullPayment')
+  const [settlementMode, setSettlementMode] = useState<SalesSettlementMode>(initialType === 'Repair' ? 'PayLater' : 'FullPayment')
   const [receiptAmount, setReceiptAmount] = useState(0)
   const [reserveInventory, setReserveInventory] = useState(false)
   const [deliveryDebtReason, setDeliveryDebtReason] = useState('')
@@ -770,8 +770,8 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   return <><div className="sales-editor-backdrop">
     <form ref={editorForm} className="sales-editor" onSubmit={submit} noValidate>
       <header className="sales-editor-head">
-        <div><span className="eyebrow accent">{invoiceId ? 'CHỈNH SỬA GIAO DỊCH' : 'GIAO DỊCH MỚI'}</span><h2>{invoiceId ? `Sửa ${invoiceQuery.data?.number ?? 'hóa đơn'}` : invoiceType === 'Sale' ? 'Tạo hóa đơn bán hàng' : 'Tiếp nhận máy sửa chữa'}</h2></div>
-        <div><button type="button" className="secondary-button" onClick={onClose}>Đóng</button>{!invoiceId && <button type="button" className="secondary-button save-print-button" disabled={createMutation.isPending} onClick={() => setShowPrintChooser(true)}><Printer size={18} /> Lưu và In phiếu</button>}<button className="primary-button" disabled={createMutation.isPending} onClick={() => { pendingPrintMode.current = undefined }}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật hóa đơn' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button></div>
+        <div><span className="eyebrow accent">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : ['Delivered', 'Returned'].includes(invoiceQuery.data?.repairStatus ?? invoiceQuery.data?.repairs?.[0]?.status ?? invoiceQuery.data?.repair?.status ?? '') ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</span><h2>{invoiceId ? invoiceQuery.data?.number : invoiceType === 'Sale' ? 'Tạo hóa đơn bán hàng' : 'Tiếp nhận máy sửa chữa'}</h2></div>
+        <div>{onOverview && <button type="button" className="secondary-button" disabled={createMutation.isPending} onClick={() => { if (window.confirm('Mở tổng quan phiếu? Các thay đổi chưa lưu sẽ bị bỏ qua.')) onOverview() }}>Xem tổng quan</button>}<button type="button" className="secondary-button" onClick={onClose}>Đóng</button>{!invoiceId && <button type="button" className="secondary-button save-print-button" disabled={createMutation.isPending} onClick={() => setShowPrintChooser(true)}><Printer size={18} /> Lưu và In phiếu</button>}<button className="primary-button" disabled={createMutation.isPending} onClick={() => { pendingPrintMode.current = undefined }}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : invoiceId ? 'Cập nhật hóa đơn' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button></div>
       </header>
 
       {validationError && <div className="form-alert sales-editor-alert">{validationError}</div>}
@@ -779,11 +779,6 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
 
       <div className="sales-editor-layout">
         <main className="sales-editor-main">
-          <section className="sales-section transaction-kind-card">
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Sale' ? 'is-active' : ''} onClick={() => { setInvoiceType('Sale'); setRepairStatus('Received'); setSettlementMode('FullPayment') }}><PackagePlus size={20} /><span><strong>Bán sản phẩm</strong></span></button>
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Repair' ? 'is-active' : ''} onClick={() => { setInvoiceType('Repair'); setRepairStatus('Received'); setSettlementMode('PayLater') }}><Wrench size={20} /><span><strong>Nhận sửa chữa</strong></span></button>
-          </section>
-
           <section className="sales-section invoice-note-card">
             <div className="sales-section-title"><span><ClipboardPenLine size={19} /></span><div><h3>THÔNG TIN HOÁ ĐƠN</h3></div></div>
             <div className="invoice-customer-block">

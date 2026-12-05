@@ -63,12 +63,13 @@ internal sealed class FinancialPositionReader(AppDbContext db)
         var credits = await ActiveCreditNotesAsync(salesInvoiceId, null, cancellationToken);
         var writeOffs = await ActiveWriteOffsAsync(salesInvoiceId, null, null, cancellationToken);
         var allocations = await ActiveSalesAllocationsForDocumentAsync(salesInvoiceId, cancellationToken);
+        var refunds = await ActiveSalesDocumentRefundsAsync(salesInvoiceId, cancellationToken);
         var offsets = await ActiveOffsetsForSalesAsync(salesInvoiceId, cancellationToken);
         return FinancialInvariantCalculator.CalculateDocumentPosition(
             gross,
             credits,
             writeOffs,
-            allocations,
+            Math.Max(0m, allocations - refunds),
             offsets);
     }
 
@@ -171,6 +172,18 @@ internal sealed class FinancialPositionReader(AppDbContext db)
                 item.ReversalOfAllocation.SalesInvoiceId == invoiceId)
             .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
         return original - reversed;
+    }
+
+    private async Task<decimal> ActiveSalesDocumentRefundsAsync(Guid invoiceId, CancellationToken cancellationToken)
+    {
+        return await db.PaymentRefunds
+            .Where(item =>
+                item.Source == RefundSource.DocumentOverpayment &&
+                item.CreditNote != null &&
+                item.CreditNote.SalesInvoiceId == invoiceId &&
+                item.RefundPayment.Status != PaymentStatus.Reversed &&
+                item.RefundPayment.Status != PaymentStatus.Failed)
+            .SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
     }
 
     private async Task<decimal> ActivePurchaseAllocationsForDocumentAsync(Guid invoiceId, CancellationToken cancellationToken)

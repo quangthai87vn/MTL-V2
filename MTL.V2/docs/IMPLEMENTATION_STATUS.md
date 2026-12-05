@@ -426,9 +426,30 @@ Verification:
 
 Explicitly deferred from this core checkpoint:
 
-- Delivered-sale return, credit note and refund UI/workflow. Pre-delivery cancellation without receipts is implemented.
 - Old-for-new settlement UI.
 - Repair quotation version history.
 - Repair-part stock consumption.
 - Partial delivery and dedicated printing of one device from a multi-device repair invoice.
 - Automated debt reminders, write-off UI and receivable-aging drill-down.
+
+## P1.1 controlled full sale return and refund checkpoint
+
+Completed locally on 05/12/2026; production deployment remains pending user review:
+
+- Added an idempotent full-return operation for delivered sales. It locks the invoice, validates the optimistic concurrency token and rejects duplicate active credit notes.
+- Creates one document-linked credit note, reverses every active sales revenue event, restores product quantities and serialized stock, restores voucher/customer aggregates and records the returned business state/timeline atomically.
+- Refunds only actual canonical receipts through `IPaymentAdjustmentService`; unpaid sales create no refund, and paid sales can refund to the canonical cash account or one explicitly selected active bank account.
+- Net document settlement now deducts active refunds, so a returned invoice reports `Paid=0`, `Outstanding=0` and `PaymentStatus=Refunded` instead of appearing overpaid.
+- Financial Core history displays refund entries separately with their actual refund date, account and negative presentation while preserving the original payment records.
+- Added an always-available `Xem nghiệp vụ / thanh toán` action. Clicking the table row still opens Edit; the workflow action opens the canonical details panel for payment, debt and controlled return operations.
+- Added the `Đã hoàn tiền` sales filter and returned/refunded status presentation.
+- No database migration is required; the implementation reuses the existing Credit Note, Payment Refund, revenue reversal, inventory movement and audit foundations.
+- Partial return remains deferred until line-level discount, cost, serial and tax allocation rules are approved; this checkpoint intentionally supports full-document return only.
+
+Verification:
+
+- .NET solution build passed with 0 warnings and 0 errors.
+- Web production build and lint passed; only the pre-existing `EmployeesPage.tsx` hook-dependency warning and Vite chunk-size advisory remain.
+- Isolated PostgreSQL 18 suite: 72 total tests passed, 0 failed, 0 skipped (3 Domain, 7 Application, 62 Infrastructure).
+- The new integration test proves idempotent replay, credit-note/refund uniqueness, exact ledger reversal, revenue reversal, stock/serial restoration, customer aggregate rollback and zero outstanding balance.
+- Local browser review loaded 8,277 invoices without console errors and verified the return/refund panel on a delivered, fully paid sale without submitting a financial mutation.

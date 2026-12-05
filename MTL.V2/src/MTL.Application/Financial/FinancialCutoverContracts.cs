@@ -146,7 +146,8 @@ public sealed record FinancialDocumentPaymentItem(
     DateTimeOffset EffectiveAtUtc,
     bool IsScheduled,
     string? Reference,
-    string? Notes);
+    string? Notes,
+    bool IsRefund = false);
 
 public sealed record FinancialDocumentPaymentState(
     decimal SettledAmount,

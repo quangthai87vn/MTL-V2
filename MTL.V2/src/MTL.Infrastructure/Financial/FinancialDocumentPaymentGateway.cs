@@ -154,13 +154,37 @@ internal sealed class FinancialDocumentPaymentGateway(
                 schedule.Notes))
             .ToListAsync(cancellationToken);
 
+        var refunds = await db.PaymentRefunds
+            .AsNoTracking()
+            .Where(item =>
+                item.Source == RefundSource.DocumentOverpayment &&
+                item.CreditNote != null &&
+                item.CreditNote.SalesInvoiceId == salesInvoiceId &&
+                item.RefundPayment.Status != PaymentStatus.Reversed &&
+                item.RefundPayment.Status != PaymentStatus.Failed)
+            .OrderBy(item => item.EffectiveAtUtc)
+            .ThenBy(item => item.Id)
+            .Select(item => new FinancialDocumentPaymentItem(
+                item.RefundPayment.Id,
+                item.RefundPayment.Method,
+                item.RefundPayment.FinancialAccountId,
+                null,
+                item.Amount,
+                item.EffectiveAtUtc,
+                false,
+                item.RefundPayment.BankReference,
+                item.RefundPayment.Notes,
+                true))
+            .ToListAsync(cancellationToken);
+
         actual = await HydrateAccountNamesAsync(actual, cancellationToken);
+        refunds = await HydrateAccountNamesAsync(refunds, cancellationToken);
         schedules = await HydrateAccountNamesAsync(schedules, cancellationToken);
 
         return new FinancialDocumentPaymentState(
-            actual.Sum(item => item.Amount),
+            Math.Max(0m, actual.Sum(item => item.Amount) - refunds.Sum(item => item.Amount)),
             schedules.Sum(item => item.Amount),
-            [.. actual, .. schedules]);
+            [.. actual, .. refunds, .. schedules]);
     }
 
     public async Task<FinancialDocumentPaymentState> GetPurchaseAsync(

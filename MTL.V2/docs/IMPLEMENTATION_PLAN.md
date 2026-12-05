@@ -220,7 +220,7 @@ Core checkpoint implemented locally on 05/12/2026:
 Deferred extension:
 
 - Receivable reminder automation and customer statements.
-- Write-off/credit-note/refund management UI.
+- Partial return/refund allocation and write-off management UI. Full delivered-sale return with credit note and refund is completed in P1.1.
 - Receivable aging dashboard drill-down belongs to P2.
 
 ## Phase P1.4 – Trade-in, purchasing and daily closing

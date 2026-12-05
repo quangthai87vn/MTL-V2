@@ -131,7 +131,7 @@ export type CustomerDetails = Customer & {
 export type SalesInvoiceType = 'Sale' | 'Repair'
 export type InvoiceStatus = 'Draft' | 'Confirmed' | 'PartiallyPaid' | 'Paid' | 'Cancelled' | 'Refunded'
 export type SalesOrderStatus = 'Draft' | 'Confirmed' | 'AwaitingDelivery' | 'Delivered' | 'Cancelled' | 'Returned'
-export type DocumentPaymentStatus = 'Unpaid' | 'PartiallyPaid' | 'Paid'
+export type DocumentPaymentStatus = 'Unpaid' | 'PartiallyPaid' | 'Paid' | 'Refunded'
 export type SalesSettlementMode = 'FullPayment' | 'Deposit' | 'PartialPayment' | 'PayLater'
 export type PaymentMethod = 'Cash' | 'BankTransfer'
 export type DiscountType = 'FixedAmount' | 'Percentage'
@@ -272,6 +272,7 @@ export type RevenueReport = {
 }
 
 export type SalesInvoiceDetails = SalesInvoice & {
+  repairWorkflowEnabled: boolean
   customerEmail?: string
   customerAddress?: string
   printNotes?: string
@@ -292,8 +293,10 @@ export type SalesInvoiceDetails = SalesInvoice & {
   lines: SalesInvoiceLine[]
   payments: SalesPayment[]
   confirmedAtUtc?: string
+  returnedAtUtc?: string
   inventoryPostedAtUtc?: string
   revenueRecognizedAtUtc?: string
+  refundedAmount: number
   deliveryDebtReason?: string
   concurrencyToken: string
   repair?: RepairOrder
@@ -335,6 +338,7 @@ export type SalesPayment = {
   isScheduled: boolean
   reference?: string
   notes?: string
+  isRefund: boolean
 }
 
 export type RepairOrder = {
@@ -364,6 +368,7 @@ export type RepairOrder = {
 }
 
 export type RepairStatusHistory = {
+  actorName?: string
   fromStatus?: RepairStatus
   toStatus: RepairStatus
   changedAtUtc: string
