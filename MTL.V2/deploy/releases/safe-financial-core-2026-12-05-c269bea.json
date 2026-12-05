@@ -1,0 +1,17 @@
+{
+  "releaseId": "safe-financial-core-2026-12-05-c269bea",
+  "displayName": "Bản Financial Core an toàn 05/12/2026",
+  "commitSha": "c269bea7d967d2c75b29618ca4eb8da6a58b1ce2",
+  "imageTag": "sha-c269bea7d967d2c75b29618ca4eb8da6a58b1ce2",
+  "apiImage": "ghcr.io/quangthai87vn/mtl-v2-api:sha-c269bea7d967d2c75b29618ca4eb8da6a58b1ce2",
+  "webImage": "ghcr.io/quangthai87vn/mtl-v2-web:sha-c269bea7d967d2c75b29618ca4eb8da6a58b1ce2",
+  "apiManifestDigest": "sha256:d176fbe299d94c67c2359b6985ba9698e9304fb365de45a2a3be584f447f853c",
+  "webManifestDigest": "sha256:bb1648a30e8e330e704bae119eb4a18d3441ce1d5ce8d430cc54dfd34d596158",
+  "apiRuntimeDigest": "sha256:82cf2d9dcf68b2db850e8da60477d2739e5c947bc881e555e2b12bb17b9c9df3",
+  "webRuntimeDigest": "sha256:5ef341c1111ed2e66d1236e1def498915a9840df79b95b381c4c5cd4f0d1e4b0",
+  "ciRunUrl": "https://github.com/quangthai87vn/MTL-V2/actions/runs/47496616480",
+  "maximumTestedDatabaseMigration": "20261202051944_AddFinancialCoreFoundation",
+  "blockWhenCanonicalWriterDataExists": false,
+  "verifiedAtUtc": "2026-12-05T08:00:00Z",
+  "notes": "CI xanh; release đã qua production deployment dưới Legacy mode và zero-blocker incremental reconciliation. API/Web hỗ trợ Financial Core writer và giữ nguyên dữ liệu canonical đã ghi sổ."
+}

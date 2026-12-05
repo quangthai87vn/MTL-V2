@@ -103,8 +103,8 @@ public sealed partial class RecoveryCoordinator(
                     "/control/scripts/safe-switch-release.sh",
                     target.ImageTag,
                     operation.Id.ToString("N"),
-                    target.ApiRuntimeDigest,
-                    target.WebRuntimeDigest
+                    target.ApiManifestDigest,
+                    target.WebManifestDigest
                 ],
                 new Dictionary<string, string?>
                 {
@@ -175,9 +175,13 @@ public sealed partial class RecoveryCoordinator(
         var writerCount = migrations.Contains("20261202051944_AddFinancialCoreFoundation", StringComparer.Ordinal)
             ? await CountCanonicalWriterRecordsAsync(cancellationToken)
             : 0;
-        if (target.BlockWhenCanonicalWriterDataExists && writerCount > 0)
+        if (writerCount > 0 && target.BlockWhenCanonicalWriterDataExists)
         {
             blockers.Add($"Đã có {writerCount} bản ghi do Financial Core writer tạo; release cũ không được phép chạy.");
+        }
+        else if (writerCount > 0)
+        {
+            checks.Add($"Release tương thích Financial Core; giữ nguyên được {writerCount} bản ghi writer hiện có.");
         }
         else
         {
