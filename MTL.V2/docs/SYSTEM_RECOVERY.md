@@ -126,13 +126,12 @@ Không cần restart PostgreSQL để bật agent.
 
 Khi quay về release cũ thành công, trang Recovery Center có thể không còn trong UI cũ. Muốn triển khai tiến lại, dùng `deploy-prod.sh` với release SHA mới đã duyệt.
 
-## 7. Checklist trước additive migration/backfill production
+## 7. Checklist vận hành sau Financial Core cutover
 
-- [ ] Recovery Agent đã deploy ở chế độ khóa và hiển thị healthy.
-- [ ] Release `c269bea` hiển thị đúng commit, image và digest.
-- [ ] Preflight tương thích và canonical writer count được hiển thị đúng.
-- [ ] Backup mới đã được tạo và thử restore trên bản sao cô lập.
-- [ ] `recovery-state/` và `backups/postgres/` còn đủ dung lượng.
-- [ ] Có cửa sổ bảo trì và người chịu trách nhiệm quyết định rollback.
-- [ ] Chưa bật Financial Core writer.
-- [ ] Chỉ sau đó mới cấp phê duyệt riêng cho additive migration/backfill production.
+- [x] Recovery Agent chạy ở chế độ khóa và hiển thị healthy.
+- [x] Release `c269bea` hiển thị đúng commit, image và digest.
+- [x] Preflight tương thích và canonical writer count được hiển thị đúng sau Core write.
+- [x] Backup mới đã được tạo trước writer switch; rehearsal restore đã hoàn tất ở P0.3-B.
+- [ ] Tiếp tục giám sát dung lượng `recovery-state/` và `backups/postgres/`.
+- [ ] Chỉ quay lại một image tương thích Financial Core; không hạ schema hoặc bật lại Legacy writer.
+- [ ] Mọi thao tác Recovery thật vẫn cần cửa sổ bảo trì và người chịu trách nhiệm quyết định.
