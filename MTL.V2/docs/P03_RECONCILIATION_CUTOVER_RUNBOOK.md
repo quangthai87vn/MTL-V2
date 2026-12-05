@@ -4,17 +4,17 @@
 
 This runbook controls the transition from legacy `SalesPayment`/`PurchasePayment` reads and writes to the centralized Financial Core.
 
-Current P0.3-E production checkpoint is safe by default:
+Current P0.3-F production state after the approved cutover:
 
-- `FinancialCore.Enabled=false`.
-- `ReadMode=LegacyOnly`.
-- `WriteMode=Legacy`.
+- `FinancialCore.Enabled=true`.
+- `ReadMode=FinancialCoreOnly`.
+- `WriteMode=FinancialCore`.
 - Additive migration `20261202051944_AddFinancialCoreFoundation` is present on production and was first rehearsed on an isolated restored database copy.
 - Migration down/up rehearsal preserved all legacy payment counts and totals; production execution was additive only.
 - The idempotent `tools/MTL.FinancialRehearsal` utility and an evidence-gated manifest are available.
 - Management approved all seven accounts opening at 0 VND on 01/12/2026; this is documented as an opening policy, not independent bank/cash verification.
-- Production backfill, final incremental pass and idempotent verification completed through `2026-12-05T07:45:18Z` with `IsCutoverReady=true`, zero blockers and zero account differences.
-- The reviewed writer-capable release is deployed, but production remains `LegacyOnly/Legacy` and has zero non-P03 canonical writer records.
+- Production backfill and final frozen verification completed through `2026-12-05T08:16:29Z` with `IsCutoverReady=true`, zero blockers and zero account differences before switching.
+- The writer-capable release is active. Controlled Core writes passed, legacy payment rows stayed unchanged, and Recovery remains compatible after canonical writer records exist.
 
 ## 2. Runtime modes
 
@@ -113,9 +113,9 @@ Application rollback is permitted only to a version that can read and preserve t
 
 Before the first Core write, a rehearsal can return to `LegacyOnly/Legacy` after capturing the report and cleaning only the isolated rehearsal database. This rule does not authorize any production rollback or destructive command.
 
-## 9. Explicit approvals still required
+## 9. Approval record
 
 - Production additive migration, evidence-gated backfill and final incremental reconciliation are complete and recorded in `docs/reconciliation/P03_FINAL_INCREMENTAL_RECONCILIATION_REPORT.md`.
-- Actual writer switch, selected read mode and the cutover approval reference.
-- Exact production roles/users that receive `finance.payments.post`.
-- Production deployment of the writer-switch configuration and the controlled smoke-test transactions.
+- The user explicitly approved `Enabled=true`, `ReadMode=FinancialCoreOnly`, `WriteMode=FinancialCore`, Administrator/Manager `finance.payments.post`, backup, frozen verification, API/Web restart and controlled smoke tests.
+- The completed switch and evidence are recorded in `docs/reconciliation/P03_FINANCIAL_CORE_WRITER_CUTOVER_REPORT.md`.
+- No approval remains to reactivate Legacy financial writes. Any future rollback must retain Financial Core configuration and every Posted canonical record.
