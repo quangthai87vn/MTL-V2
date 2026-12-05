@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P1 core workflow implementation – Sales, repair, payment collection and receivable UI have been implemented locally on top of the production Financial Core contract. The code and both additive migration drafts are verified against an isolated PostgreSQL database, but the P1 migrations and application release have not been applied to production.
+P1 core workflow rollout – Sales, repair, payment collection and receivable UI are deployed on production on top of the Financial Core contract. Both additive P1 migrations, immutable application images and post-deployment UI/API checks completed successfully on 05/12/2026.
 
 ## Authorization
 
@@ -18,10 +18,10 @@ P1 core workflow implementation – Sales, repair, payment collection and receiv
 | P0.2-B Domain/Persistence | Completed and approved |
 | P0.2-C Financial Services | Completed and approved |
 | P0.3 reconciliation/cutover | Completed through production Financial Core writer cutover and controlled smoke tests |
-| P1 sales/repair/payment/receivable core workflow | Implemented locally and verified; awaiting review/deployment gate |
+| P1 sales/repair/payment/receivable core workflow | Completed and deployed to production on 05/12/2026 |
 | Database migration creation | Approved; additive draft created and reviewed |
-| Database migration execution | P0 Financial Core foundation is present on production; P1 sales/repair migrations remain drafts and have not been run |
-| Production application deployment | API/Web run immutable Financial Core-capable SHA `c269bea7d967d2c75b29618ca4eb8da6a58b1ce2`; Recovery Agent runs `c934e44b0f2858aaed2912ac57e683cf032e756b` |
+| Database migration execution | P0 Financial Core foundation and additive P1 sales/repair migrations are present on production |
+| Production application deployment | API/Web/Recovery Agent run immutable P1 merge SHA `b31e0980f631258205e02be70860345ca2498ee1` |
 
 ## Approved architecture decisions
 
@@ -386,7 +386,7 @@ Completed on production on 05/12/2026 after explicit approval:
 
 ## P1 sales, repair, payment and receivable core checkpoint
 
-Implemented locally on 05/12/2026:
+Implemented and deployed on 05/12/2026:
 
 - Added independent sales states `Draft`, `Confirmed`, `AwaitingDelivery`, `Delivered`, `Cancelled` and `Returned`; delivery is the only operation that posts sales stock and management revenue.
 - Added product/serial reservations that reduce available-to-sell without changing physical stock, with idempotent confirm, reserve and delivery operations.
@@ -403,12 +403,16 @@ Implemented locally on 05/12/2026:
 - Updated the dashboard to read canonical `RevenueEvents`; actual collection reports read Financial Core payment allocations and keep schedules separate from cash.
 - Updated the recovery/rehearsal schema allowlist so the already-reviewed P0 foundation and both P1 additive schemas are accepted while unknown later migrations remain blocked.
 
-Database drafts only:
+Production migration and rollout:
 
 - `20261205091803_AddP1SalesWorkflow` adds sales status/timestamps, reservation/history tables and concurrency metadata.
 - `20261205093731_AddP1RepairWorkflow` adds repair lifecycle timestamps, technician/concurrency fields and repair status history.
 - The idempotent forward SQL from `20261202051944_AddFinancialCoreFoundation` through the P1 repair migration is 359 lines and contains no `DROP`, `TRUNCATE` or `DELETE` statement.
-- Neither P1 migration has been run on production and no P1 application image has been deployed.
+- Pull request `#6` passed GitHub CI and merged as immutable SHA `b31e0980f631258205e02be70860345ca2498ee1`; API, Web and Recovery Agent images were published from that SHA.
+- A verified PostgreSQL custom-format backup was created immediately before rollout at `backups/postgres/mtl-v2-20261205-103644.dump` (130,732,475 bytes, SHA-256 `db66eb372a7d13fa6f1d892bbe3573770ffecb311e39746c5d42ace18a45d8b5`). The deployment script created a second pre-switch backup at `backups/postgres/mtl-v2-20261205-103728.dump`.
+- Both additive migrations were applied automatically during API startup. PostgreSQL, API, Web and Recovery Agent all passed container health checks.
+- Financial Core remained `Enabled=true`, `ReadMode=FinancialCoreOnly`, `WriteMode=FinancialCore`. The canonical ledger count remained `8,117` before and after migration, proving the schema rollout did not invent cash movement.
+- Production smoke checks passed through both the LAN endpoint and `https://admin.mtl.vn/api/health`. An authenticated Administrator browser session loaded `/sales`, returned 8,319 invoices and displayed the new independent sales/repair status labels without creating or modifying a document.
 
 Verification:
 
@@ -418,6 +422,7 @@ Verification:
 - Isolated PostgreSQL 18 suite: 71 total tests passed, 0 failed, 0 skipped (3 Domain, 7 Application, 61 Infrastructure).
 - PostgreSQL coverage includes deposit/reservation, delivery/revenue, debt approval, no invented cash, repair completion without money/revenue, idempotent collect-and-return, concurrent collection protection, safe post-delivery editing, repair intake without a preselected service, reservation release on cancellation and blocking cancellation after a deposit.
 - The disposable PostgreSQL container, network and volumes were removed after verification.
+- GitHub main workflow run `47509929173` passed backend, frontend, legacy application and immutable image publication jobs.
 
 Explicitly deferred from this core checkpoint:
 
