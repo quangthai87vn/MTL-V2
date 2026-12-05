@@ -14,11 +14,15 @@ internal sealed class RevenueRecognitionService(
     IFinancialAuthorization authorization,
     IFinancialClock clock) : IRevenueRecognitionService
 {
-    public Task<FinancialCommandExecution<RevenueEventResult>> RecognizeAsync(
+    public async Task<FinancialCommandExecution<RevenueEventResult>> RecognizeAsync(
         FinancialCommandContext context,
         RecognizeRevenueCommand command,
-        CancellationToken cancellationToken = default) =>
-        CreateAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await authorization.EnsureAnyAllowedAsync(
+            [Permissions.SalesManage, Permissions.SalesDeliver, Permissions.RepairDeliver, Permissions.FinancialAdjustmentsApprove],
+            cancellationToken);
+        return await CreateAsync(
             context,
             command.SalesInvoiceId,
             command.RepairOrderId,
@@ -27,12 +31,15 @@ internal sealed class RevenueRecognitionService(
             RevenueEventType.Recognition,
             command.Reason,
             cancellationToken);
+    }
 
-    public Task<FinancialCommandExecution<RevenueEventResult>> AdjustAsync(
+    public async Task<FinancialCommandExecution<RevenueEventResult>> AdjustAsync(
         FinancialCommandContext context,
         AdjustRevenueCommand command,
-        CancellationToken cancellationToken = default) =>
-        CreateAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await authorization.EnsureAllowedAsync(Permissions.FinancialAdjustmentsApprove, cancellationToken);
+        return await CreateAsync(
             context,
             command.SalesInvoiceId,
             command.RepairOrderId,
@@ -41,6 +48,7 @@ internal sealed class RevenueRecognitionService(
             RevenueEventType.Adjustment,
             command.Reason,
             cancellationToken);
+    }
 
     public async Task<FinancialCommandExecution<RevenueEventResult>> ReverseAsync(
         FinancialCommandContext context,
@@ -73,7 +81,6 @@ internal sealed class RevenueRecognitionService(
         string? reason,
         CancellationToken cancellationToken)
     {
-        await authorization.EnsureAllowedAsync(Permissions.FinancialAdjustmentsApprove, cancellationToken);
         await FinancialServiceSupport.EnsureBackdatePermissionAsync(
             revenueDateUtc,
             clock,

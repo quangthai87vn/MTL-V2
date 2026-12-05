@@ -11,6 +11,18 @@ public static class Permissions
     public const string WooCommerceManage = "woocommerce.manage";
     public const string SalesRead = "sales.read";
     public const string SalesManage = "sales.manage";
+    public const string SalesConfirm = "sales.orders.confirm";
+    public const string SalesReserve = "sales.inventory.reserve";
+    public const string SalesDeliver = "sales.orders.deliver";
+    public const string SalesDeliverWithDebt = "sales.orders.deliver_with_debt";
+    public const string SalesCancel = "sales.orders.cancel";
+    public const string RepairDiagnose = "repair.orders.diagnose";
+    public const string RepairQuote = "repair.orders.quote";
+    public const string RepairApprove = "repair.orders.approve";
+    public const string RepairComplete = "repair.orders.complete";
+    public const string RepairDeliver = "repair.orders.deliver";
+    public const string RepairDeliverWithDebt = "repair.orders.deliver_with_debt";
+    public const string RepairCancel = "repair.orders.cancel";
     public const string TradeInsRead = "tradeins.read";
     public const string TradeInsManage = "tradeins.manage";
     public const string PurchasesRead = "purchases.read";
@@ -44,6 +56,18 @@ public static class Permissions
         WooCommerceManage,
         SalesRead,
         SalesManage,
+        SalesConfirm,
+        SalesReserve,
+        SalesDeliver,
+        SalesDeliverWithDebt,
+        SalesCancel,
+        RepairDiagnose,
+        RepairQuote,
+        RepairApprove,
+        RepairComplete,
+        RepairDeliver,
+        RepairDeliverWithDebt,
+        RepairCancel,
         TradeInsRead,
         TradeInsManage,
         PurchasesRead,

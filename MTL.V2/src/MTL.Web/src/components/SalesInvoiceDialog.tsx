@@ -25,7 +25,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent 
 import { CustomerEditorDialog } from './CustomerEditorDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
-import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PagedResult, PaymentAccount, PaymentMethod, Product, Promotion, RepairOrder, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, ServiceType, VoucherValidation } from '../types'
+import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PagedResult, PaymentAccount, PaymentMethod, Product, Promotion, RepairOrder, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, SalesOrderStatus, SalesSettlementMode, ServiceType, VoucherValidation } from '../types'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
@@ -52,6 +52,7 @@ type RepairDeviceDraft = {
   serialNumber: string
   accessories: string
   deviceCondition: string
+  customerRequest: string
   services: { serviceTypeId: string; notes: string; warrantyPeriod: string; amount: number }[]
 }
 
@@ -76,7 +77,7 @@ type DiscountDraft = {
 }
 
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '', notes: '' })
-const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', services: [] })
+const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', customerRequest: '', services: [] })
 
 export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill') => void }) {
   const { user } = useAuth()
@@ -113,6 +114,11 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const [payments, setPayments] = useState<PaymentDraft[]>([newPayment()])
   const [paymentReceivedAt, setPaymentReceivedAt] = useState(toDateTimeLocal(new Date()))
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash')
+  const [salesOrderStatus, setSalesOrderStatus] = useState<SalesOrderStatus>('Delivered')
+  const [settlementMode, setSettlementMode] = useState<SalesSettlementMode>('FullPayment')
+  const [receiptAmount, setReceiptAmount] = useState(0)
+  const [reserveInventory, setReserveInventory] = useState(false)
+  const [deliveryDebtReason, setDeliveryDebtReason] = useState('')
   const [isInstallment, setIsInstallment] = useState(false)
   const [installmentProvider, setInstallmentProvider] = useState('')
   const [installmentReference, setInstallmentReference] = useState('')
@@ -124,7 +130,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   const [showPrintChooser, setShowPrintChooser] = useState(false)
 
   const [repairDevices, setRepairDevices] = useState<RepairDeviceDraft[]>([newRepairDevice()])
-  const [repairStatus, setRepairStatus] = useState<RepairStatus>('Returned')
+  const [repairStatus, setRepairStatus] = useState<RepairStatus>('Received')
   const deferredCustomerPhone = useDeferredValue(customerPhone.replace(/\D/g, ''))
 
   const invoiceQuery = useQuery({ queryKey: ['sales-invoice-edit', invoiceId], queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${invoiceId}`), enabled: Boolean(invoiceId) })
@@ -209,6 +215,13 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       ? toDateTimeLocal(new Date(latestActualPayment.paidAtUtc))
       : toDateTimeLocal(new Date()))
     setPaymentMode('Cash')
+    setSalesOrderStatus(invoice.salesOrderStatus ?? 'Delivered')
+    setSettlementMode(invoice.paymentStatus === 'Paid'
+      ? 'FullPayment'
+      : invoice.paymentStatus === 'PartiallyPaid' ? 'PartialPayment' : 'PayLater')
+    setReceiptAmount(0)
+    setReserveInventory(false)
+    setDeliveryDebtReason(invoice.deliveryDebtReason ?? '')
     setIsInstallment(invoice.isInstallment)
     setInstallmentProvider(invoice.installmentProvider ?? '')
     setInstallmentReference(invoice.installmentReference ?? '')
@@ -234,6 +247,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       serialNumber: repair.serialNumber ?? '',
       accessories: repair.accessories ?? '',
       deviceCondition: repair.deviceCondition,
+      customerRequest: repair.customerRequest ?? '',
       services: repair.services?.length
         ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
         : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
@@ -278,19 +292,22 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
   }, [historicalActualPayments, historicalActualTotal, invoiceType, isInstallment, total])
   const existingSettledAmount = preservedHistoricalPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const receiptOutstanding = Math.max(0, total - existingSettledAmount)
-  const acceptsImmediatePayment = invoiceType === 'Sale' || repairStatus === 'Returned'
+  const acceptsImmediatePayment = true
   const canCollectPayment = acceptsImmediatePayment && receiptOutstanding > 0
   const resolvedPayments = useMemo(() => {
     const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
     const bank = payments.find((payment) => payment.method === 'BankTransfer') ?? newPayment('BankTransfer')
-    if (invoiceType === 'Repair' && repairStatus !== 'Returned') return []
     if (isInstallment) return invoiceId ? [] : [{ ...cash, amount: Math.max(0, cash.amount || 0), reference: '' }]
     if (receiptOutstanding <= 0) return []
-    if (paymentMode === 'Cash') return [{ ...cash, amount: receiptOutstanding, reference: '' }]
-    if (paymentMode === 'BankTransfer') return [{ ...bank, amount: receiptOutstanding, reference: '' }]
-    const cashAmount = Math.min(receiptOutstanding, Math.max(0, cash.amount || 0))
-    return [{ ...cash, amount: cashAmount, reference: '' }, { ...bank, amount: receiptOutstanding - cashAmount, reference: '' }]
-  }, [invoiceId, invoiceType, isInstallment, paymentMode, payments, receiptOutstanding, repairStatus])
+    const targetAmount = settlementMode === 'FullPayment'
+      ? receiptOutstanding
+      : settlementMode === 'PayLater' ? 0 : Math.min(receiptOutstanding, Math.max(0, receiptAmount))
+    if (targetAmount <= 0) return []
+    if (paymentMode === 'Cash') return [{ ...cash, amount: targetAmount, reference: '' }]
+    if (paymentMode === 'BankTransfer') return [{ ...bank, amount: targetAmount, reference: '' }]
+    const cashAmount = Math.min(targetAmount, Math.max(0, cash.amount || 0))
+    return [{ ...cash, amount: cashAmount, reference: '' }, { ...bank, amount: targetAmount - cashAmount, reference: '' }]
+  }, [invoiceId, isInstallment, paymentMode, payments, receiptAmount, receiptOutstanding, settlementMode])
   const requestedPaymentTotal = resolvedPayments.reduce((sum, payment) => sum + Math.max(0, payment.amount || 0), 0)
   const paid = existingSettledAmount + requestedPaymentTotal
   const outstanding = Math.max(0, total - paid)
@@ -442,19 +459,23 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     setPaymentMode(mode)
     const cash = payments.find((payment) => payment.method === 'Cash')
     const bank = payments.find((payment) => payment.method === 'BankTransfer')
-    if (mode === 'Cash') setPayments([{ ...(cash ?? newPayment('Cash')), amount: receiptOutstanding, reference: '' }])
-    else if (mode === 'BankTransfer') setPayments([{ ...(bank ?? newPayment('BankTransfer')), amount: receiptOutstanding, reference: '' }])
+    const targetAmount = settlementMode === 'FullPayment'
+      ? receiptOutstanding
+      : settlementMode === 'PayLater' ? 0 : Math.min(receiptOutstanding, Math.max(0, receiptAmount))
+    if (mode === 'Cash') setPayments([{ ...(cash ?? newPayment('Cash')), amount: targetAmount, reference: '' }])
+    else if (mode === 'BankTransfer') setPayments([{ ...(bank ?? newPayment('BankTransfer')), amount: targetAmount, reference: '' }])
     else {
       const cashPayment = cash ?? newPayment('Cash')
       const bankPayment = bank ?? newPayment('BankTransfer')
-      const cashAmount = Math.min(receiptOutstanding, Math.max(0, cashPayment.amount || 0))
-      setPayments([{ ...cashPayment, amount: cashAmount, reference: '' }, { ...bankPayment, amount: receiptOutstanding - cashAmount, reference: '' }])
+      const cashAmount = Math.min(targetAmount, Math.max(0, cashPayment.amount || 0))
+      setPayments([{ ...cashPayment, amount: cashAmount, reference: '' }, { ...bankPayment, amount: targetAmount - cashAmount, reference: '' }])
     }
   }
 
   function changeSaleMode(nextInstallment: boolean) {
     setIsInstallment(nextInstallment)
     if (nextInstallment) {
+      setSettlementMode('Deposit')
       const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
       setPaymentMode('Cash')
       setPayments([cash])
@@ -467,7 +488,25 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     setInstallmentPaymentAccountId('')
     setPaymentDueDate('')
     paymentDueCustomized.current = false
-    changePaymentMode('Cash')
+    setSettlementMode('FullPayment')
+    setPaymentMode('Cash')
+    const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
+    setPayments([{ ...cash, amount: receiptOutstanding, reference: '' }])
+  }
+
+  function changeSettlementMode(mode: SalesSettlementMode) {
+    setSettlementMode(mode)
+    if (mode === 'PayLater') {
+      setReceiptAmount(0)
+      return
+    }
+    if (mode === 'FullPayment') {
+      setReceiptAmount(receiptOutstanding)
+      return
+    }
+    setReceiptAmount((current) => current > 0
+      ? Math.min(current, receiptOutstanding)
+      : Math.min(receiptOutstanding, Math.max(1, Math.round(total * (mode === 'Deposit' ? 0.3 : 0.5)))))
   }
 
   function changeInvoiceDate(value: string) {
@@ -552,7 +591,15 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       installmentProvider: installmentProvider || null,
       installmentReference: installmentReference || null,
       installmentPaymentAccountId: isInstallment && outstanding > 0 ? installmentPaymentAccountId || null : null,
-      paymentDueDateUtc: isInstallment && paymentDueDate ? fromDateTimeLocal(paymentDueDate) : null,
+      paymentDueDateUtc: (isInstallment || (invoiceType === 'Sale' && salesOrderStatus === 'Delivered' && outstanding > 0)) && paymentDueDate
+        ? fromDateTimeLocal(paymentDueDate)
+        : null,
+      salesOrderStatus: invoiceType === 'Sale' ? salesOrderStatus : null,
+      settlementMode: isInstallment ? 'Deposit' : settlementMode,
+      reserveInventory: invoiceType === 'Sale' && salesOrderStatus !== 'Delivered' && reserveInventory,
+      deliveryDebtReason: invoiceType === 'Sale' && salesOrderStatus === 'Delivered' && outstanding > 0
+        ? deliveryDebtReason.trim() || null
+        : null,
       serviceTypeIds: invoiceType === 'Sale' ? [...new Set(cart.map((line) => line.serviceTypeId).filter(Boolean))] : [],
       repair: null,
       repairStatus,
@@ -563,7 +610,7 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
         serialNumber: device.serialNumber || null,
         accessories: device.accessories || null,
         deviceCondition: device.deviceCondition || null,
-        customerRequest: null,
+        customerRequest: device.customerRequest.trim() || null,
         technicianAssessment: null,
         estimatedCost: device.services.reduce((sum, service) => sum + service.amount, 0),
         expectedReturnAtUtc: null,
@@ -593,14 +640,19 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
     if (invoiceType === 'Repair') {
       if (repairDevices.length === 0) return 'Phiếu tiếp nhận cần ít nhất một máy sửa chữa.'
       if (!expectedReturnAt) return 'Hãy chọn ngày dự kiến trả cho phiếu sửa chữa.'
-      const invalidIndex = repairDevices.findIndex((device) => !device.deviceModel.trim() || device.services.length === 0)
+      const invalidIndex = repairDevices.findIndex((device) => !device.deviceModel.trim())
       if (invalidIndex >= 0) {
-        const device = repairDevices[invalidIndex]!
-        if (!device.deviceModel.trim()) return `Máy ${invalidIndex + 1}: hãy nhập model máy.`
-        return `Máy ${invalidIndex + 1}: hãy chọn ít nhất một loại dịch vụ.`
+        return `Máy ${invalidIndex + 1}: hãy nhập model máy.`
       }
     }
     if (paid > total) return 'Số tiền đã nhận không được vượt tổng hóa đơn.'
+    if (!isInstallment && (settlementMode === 'Deposit' || settlementMode === 'PartialPayment') && newReceiptAmount <= 0) {
+      return settlementMode === 'Deposit' ? 'Hãy nhập số tiền khách đặt cọc.' : 'Hãy nhập số tiền khách thanh toán lần này.'
+    }
+    if (invoiceType === 'Sale' && salesOrderStatus === 'Delivered' && outstanding > 0) {
+      if (!paymentDueDate) return 'Giao hàng còn công nợ cần ngày đến hạn thanh toán.'
+      if (!deliveryDebtReason.trim()) return 'Giao hàng còn công nợ cần lý do được quản lý phê duyệt.'
+    }
     if (isInstallment && !installmentProvider) return 'Hãy chọn đơn vị trả góp.'
     if (isInstallment && paid <= 0) return 'Hãy nhập số tiền mặt khách trả trước.'
     if (isInstallment && outstanding <= 0) return 'Tiền trả trước phải nhỏ hơn tổng hóa đơn trả góp.'
@@ -650,13 +702,33 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
 
   const paymentSection = <section className="sales-summary-card summary-payment-card">
     <div className="summary-payment-title"><span><Banknote size={18} /></span><div><small>THANH TOÁN</small><h3>NGUỒN TIỀN THANH TOÁN</h3></div></div>
+    {invoiceType === 'Sale' && <div className="sales-workflow-controls">
+      <strong>Thời điểm giao hàng</strong>
+      <div className="sale-mode-options">
+        <button type="button" className={salesOrderStatus === 'Delivered' ? 'is-active' : ''} onClick={() => { setSalesOrderStatus('Delivered'); setReserveInventory(false) }}><CheckCircle2 size={17} /><span><strong>Giao ngay</strong><small>Xuất kho và ghi nhận doanh thu khi lưu</small></span></button>
+        <button type="button" className={salesOrderStatus !== 'Delivered' ? 'is-active' : ''} onClick={() => setSalesOrderStatus('Confirmed')}><Clock3 size={17} /><span><strong>Chờ giao</strong><small>Chưa xuất kho, chưa ghi nhận doanh thu</small></span></button>
+      </div>
+      {salesOrderStatus !== 'Delivered' && <label className="reservation-toggle"><input type="checkbox" checked={reserveInventory} onChange={(event) => setReserveInventory(event.target.checked)} /><span><strong>Giữ hàng cho đơn này</strong><small>Chỉ giảm số lượng khả dụng; tồn kho thực tế chưa thay đổi.</small></span></label>}
+    </div>}
     {invoiceType === 'Sale' && <div className="sale-mode-options sale-mode-first"><button type="button" className={!isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(false)}><CheckCircle2 size={17} /><span><strong>Bán trực tiếp</strong></span></button><button type="button" className={isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(true)}><Clock3 size={17} /><span><strong>Bán trả góp</strong></span></button></div>}
+
+    {!isInstallment && <div className="settlement-control">
+      <strong>Thanh toán lần này</strong>
+      <div className="settlement-mode-options" role="group" aria-label="Mức thanh toán">
+        <button type="button" className={settlementMode === 'FullPayment' ? 'is-active' : ''} onClick={() => changeSettlementMode('FullPayment')}>Thanh toán đủ</button>
+        <button type="button" className={settlementMode === 'Deposit' ? 'is-active' : ''} onClick={() => changeSettlementMode('Deposit')}>Nhận đặt cọc</button>
+        <button type="button" className={settlementMode === 'PartialPayment' ? 'is-active' : ''} onClick={() => changeSettlementMode('PartialPayment')}>Thu một phần</button>
+        <button type="button" className={settlementMode === 'PayLater' ? 'is-active' : ''} onClick={() => changeSettlementMode('PayLater')}>Thanh toán sau</button>
+      </div>
+      {(settlementMode === 'Deposit' || settlementMode === 'PartialPayment') && <label className="payment-backdate-reason"><span>Số tiền thực nhận *</span><MoneyInput value={receiptAmount} onChange={setReceiptAmount} ariaLabel="Số tiền thực nhận lần này" /><small>Chỉ khoản tiền này được ghi tăng quỹ/tài khoản khi lưu.</small></label>}
+      {settlementMode === 'PayLater' && <div className="payment-auto-row"><Clock3 size={18} /><span><strong>Chưa thu tiền</strong><small>Lưu đơn không tạo giao dịch tiền.</small></span></div>}
+    </div>}
 
     {preservedHistoricalPayments.length > 0 && <div className="payment-history-card"><strong>Khoản đã ghi nhận</strong>{preservedHistoricalPayments.map((payment) => <div key={payment.id}><span>{payment.method === 'Cash' ? 'Tiền mặt' : payment.paymentAccountName || 'Chuyển khoản'} · {new Date(payment.paidAtUtc).toLocaleString('vi-VN')}</span><b>{currency.format(payment.amount)}</b></div>)}</div>}
     {!acceptsImmediatePayment && <div className="payment-auto-row"><Clock3 size={18} /><span><strong>{existingSettledAmount > 0 ? `Đã nhận cọc ${currency.format(existingSettledAmount)}` : 'Chưa ghi nhận thanh toán'}</strong><small>Phiếu đang xử lý không tự thu thêm tiền hoặc làm tăng quỹ.</small></span></div>}
     {acceptsImmediatePayment && !canCollectPayment && <div className="payment-auto-row"><CheckCircle2 size={18} /><span><strong>Đã thanh toán đủ</strong><small>{currency.format(existingSettledAmount)}</small></span></div>}
 
-    {canCollectPayment && !isInstallment && <div className="payment-mode-options" role="group" aria-label="Hình thức thanh toán">
+    {canCollectPayment && !isInstallment && settlementMode !== 'PayLater' && <div className="payment-mode-options" role="group" aria-label="Hình thức thanh toán">
       <button type="button" className={paymentMode === 'Cash' ? 'is-active' : ''} onClick={() => changePaymentMode('Cash')}><Banknote size={17} /><span><strong>Tiền mặt</strong></span></button>
       <button type="button" className={paymentMode === 'BankTransfer' ? 'is-active' : ''} onClick={() => changePaymentMode('BankTransfer')}><CreditCard size={17} /><span><strong>Chuyển khoản</strong></span></button>
       <button type="button" className={paymentMode === 'Mixed' ? 'is-active' : ''} onClick={() => changePaymentMode('Mixed')}><Plus size={17} /><span><strong>Tiền mặt + Chuyển khoản</strong></span></button>
@@ -674,16 +746,20 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       </div>
     </div>}
 
-    {canCollectPayment && !isInstallment && paymentMode === 'Cash' && <div className="payment-auto-row"><Banknote size={18} /><span><strong>Thanh toán tiền mặt</strong><small>{currency.format(newReceiptAmount)}</small></span></div>}
-    {canCollectPayment && !isInstallment && paymentMode === 'BankTransfer' && (() => {
+    {canCollectPayment && !isInstallment && settlementMode !== 'PayLater' && paymentMode === 'Cash' && <div className="payment-auto-row"><Banknote size={18} /><span><strong>Thanh toán tiền mặt</strong><small>{currency.format(newReceiptAmount)}</small></span></div>}
+    {canCollectPayment && !isInstallment && settlementMode !== 'PayLater' && paymentMode === 'BankTransfer' && (() => {
       const bank = resolvedPayments.find((payment) => payment.method === 'BankTransfer')!
       return <div className="payment-simple-grid is-bank-only"><label><span>Tài khoản nhận tiền *</span><select value={bank.paymentAccountId} onChange={(event) => updatePayment(bank.key, { paymentAccountId: event.target.value })}><option value="">Chọn tài khoản ngân hàng…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName} · {account.accountNumber}</option>)}</select></label></div>
     })()}
-    {canCollectPayment && !isInstallment && paymentMode === 'Mixed' && (() => {
+    {canCollectPayment && !isInstallment && settlementMode !== 'PayLater' && paymentMode === 'Mixed' && (() => {
       const cash = resolvedPayments.find((payment) => payment.method === 'Cash')!
       const bank = resolvedPayments.find((payment) => payment.method === 'BankTransfer')!
       return <div className="payment-simple-grid mixed"><label><span>Số tiền mặt *</span><MoneyInput value={cash.amount} onChange={(value) => updatePayment(cash.key, { amount: value })} /></label><div className="payment-readonly"><span>Chuyển khoản tự tính</span><strong>{currency.format(bank.amount)}</strong></div><label><span>Tài khoản nhận tiền *</span><select value={bank.paymentAccountId} onChange={(event) => updatePayment(bank.key, { paymentAccountId: event.target.value })}><option value="">Chọn tài khoản ngân hàng…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName} · {account.accountNumber}</option>)}</select></label></div>
     })()}
+    {invoiceType === 'Sale' && !isInstallment && salesOrderStatus === 'Delivered' && outstanding > 0 && <div className="delivery-debt-fields">
+      <div className="installment-date-field"><span>Hạn thanh toán công nợ *</span><VietnameseDateInput key={`debt-due-${paymentDueDate}`} ariaLabel="Hạn thanh toán công nợ" value={paymentDueDate} onChange={(value) => { paymentDueCustomized.current = true; setPaymentDueDate(value) }} required /><small>Giao hàng còn nợ cần quyền phê duyệt công nợ.</small></div>
+      <label className="payment-backdate-reason"><span>Lý do giao hàng còn công nợ *</span><textarea rows={2} value={deliveryDebtReason} onChange={(event) => setDeliveryDebtReason(event.target.value)} placeholder="Ví dụ: Quản lý duyệt công nợ đến ngày hẹn" required /></label>
+    </div>}
     {newReceiptAmount > 0 && <label className="payment-backdate-reason"><span>Ngày thực nhận *</span><input type="datetime-local" value={paymentReceivedAt} onChange={(event) => setPaymentReceivedAt(event.target.value)} required /><small>Ngày lập phiếu và ngày thực nhận tiền được lưu độc lập.</small></label>}
     {newReceiptAmount > 0 && isPastLocalBusinessDate(paymentReceivedAt) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
   </section>
@@ -704,8 +780,8 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
       <div className="sales-editor-layout">
         <main className="sales-editor-main">
           <section className="sales-section transaction-kind-card">
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Sale' ? 'is-active' : ''} onClick={() => { setInvoiceType('Sale'); setRepairStatus('Returned') }}><PackagePlus size={20} /><span><strong>Bán sản phẩm</strong></span></button>
-            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Repair' ? 'is-active' : ''} onClick={() => { setInvoiceType('Repair'); setRepairStatus('Returned') }}><Wrench size={20} /><span><strong>Nhận sửa chữa</strong></span></button>
+            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Sale' ? 'is-active' : ''} onClick={() => { setInvoiceType('Sale'); setRepairStatus('Received'); setSettlementMode('FullPayment') }}><PackagePlus size={20} /><span><strong>Bán sản phẩm</strong></span></button>
+            <button type="button" disabled={Boolean(invoiceId)} className={invoiceType === 'Repair' ? 'is-active' : ''} onClick={() => { setInvoiceType('Repair'); setRepairStatus('Received'); setSettlementMode('PayLater') }}><Wrench size={20} /><span><strong>Nhận sửa chữa</strong></span></button>
           </section>
 
           <section className="sales-section invoice-note-card">
@@ -745,11 +821,12 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
                   <label><span>Model máy *</span><input value={device.deviceModel} onChange={(event) => updateRepairDevice(device.key, { deviceModel: event.target.value })} placeholder="Ví dụ: Dell Latitude 7420" required /></label>
                   <label><span>Phụ kiện nhận kèm</span><input value={device.accessories} onChange={(event) => updateRepairDevice(device.key, { accessories: event.target.value })} placeholder="Sạc, túi, chuột…" /></label>
                   <label><span>Tình trạng</span><input value={device.deviceCondition} onChange={(event) => updateRepairDevice(device.key, { deviceCondition: event.target.value })} placeholder="Có thể để trống" /></label>
+                  <label className="repair-customer-request"><span>Yêu cầu sửa chữa</span><input value={device.customerRequest} onChange={(event) => updateRepairDevice(device.key, { customerRequest: event.target.value })} placeholder="Ví dụ: Máy không lên nguồn, cần kiểm tra và báo giá" /></label>
                 </div>
                 <div className="repair-service-types">
-                  <span>Loại dịch vụ *</span>
+                  <span>Loại dịch vụ dự kiến</span>
                   <div>{serviceTypesQuery.data?.filter((item) => item.isActive).map((item) => <label className={device.services.some((service) => service.serviceTypeId === item.id) ? 'is-selected' : ''} key={item.id}><input type="checkbox" checked={device.services.some((service) => service.serviceTypeId === item.id)} onChange={() => toggleRepairServiceType(device.key, item.id)} /><span>{item.name}</span></label>)}</div>
-                  {!serviceTypesQuery.isLoading && device.services.length === 0 && <small>Chọn ít nhất một dịch vụ, sau đó nhập giá cho từng dịch vụ.</small>}
+                  {!serviceTypesQuery.isLoading && device.services.length === 0 && <small>Có thể chọn sau khi kỹ thuật viên chẩn đoán và báo giá.</small>}
                 </div>
                 {device.services.length > 0 && <div className="repair-service-prices">
                   <div className="repair-service-prices-head"><span>Dịch vụ đã chọn</span><span>Ghi chú</span><span>Bảo hành</span><span>Giá dịch vụ</span></div>
@@ -798,17 +875,31 @@ export function SalesInvoiceDialog({ invoiceId, onClose, onCreated }: { invoiceI
             <div className="summary-invoice-meta">
               <label><span>Người lập phiếu</span><input value={invoiceQuery.data?.issuer.name ?? user?.fullName ?? 'Nhân viên'} readOnly /></label>
               <div className="invoice-meta-field"><span>Ngày lập phiếu</span><VietnameseDateInput key={`invoice-date-${invoiceDate}`} ariaLabel="Ngày lập phiếu" value={invoiceDate} onChange={changeInvoiceDate} required /></div>
-              <label><span>Trạng thái xử lý phiếu</span><select value={repairStatus} onChange={(event) => setRepairStatus(event.target.value as RepairStatus)}>
-                <option value="InProgress">Đang xử lý</option>
-                <option value="Returned">Đã xử lý</option>
-                <option value="Cancelled">Đã hủy</option>
-              </select></label>
+              {invoiceType === 'Sale'
+                ? <label><span>Trạng thái giao hàng</span><select value={salesOrderStatus} onChange={(event) => setSalesOrderStatus(event.target.value as SalesOrderStatus)}>
+                  <option value="Draft">Nháp</option>
+                  <option value="Confirmed">Đã xác nhận</option>
+                  <option value="AwaitingDelivery">Chờ giao hàng</option>
+                  <option value="Delivered">Đã giao hàng</option>
+                </select></label>
+                : <label><span>Trạng thái xử lý phiếu</span><select value={repairStatus} disabled>
+                  <option value="Received">Đã tiếp nhận</option>
+                  <option value="Diagnosing">Đang chẩn đoán</option>
+                  <option value="AwaitingCustomerApproval">Chờ khách duyệt báo giá</option>
+                  <option value="Repairing">Đang sửa chữa</option>
+                  <option value="AwaitingPickup">Sửa xong · Chờ khách nhận</option>
+                  <option value="Delivered">Đã trả máy</option>
+                  <option value="InProgress">Đang xử lý (dữ liệu cũ)</option>
+                  <option value="ReadyForReturn">Chờ trả máy (dữ liệu cũ)</option>
+                  <option value="Returned">Đã trả máy (dữ liệu cũ)</option>
+                  <option value="Cancelled">Đã hủy</option>
+                </select></label>}
               {invoiceType === 'Repair' && <div className="invoice-meta-field"><span>Ngày dự kiến trả máy</span><VietnameseDateInput key={`expected-return-${expectedReturnAt}`} ariaLabel="Ngày dự kiến trả máy" value={expectedReturnAt} onChange={setExpectedReturnAt} required /></div>}
             </div>
             <div className="summary-divider" />
             <h3>{invoiceType === 'Sale' ? `${cart.length} sản phẩm` : `${repairDevices.length} máy sửa chữa`}</h3>
             {invoicePurpose && <div className="summary-purpose"><ClipboardPenLine size={15} /><span>{invoicePurpose}</span></div>}
-            <dl><div><dt>Tạm tính</dt><dd>{currency.format(subtotal)}</dd></div>{promotionDiscount > 0 && <div className="discount"><dt>Khuyến mãi</dt><dd>− {currency.format(promotionDiscount)}</dd></div>}{voucherDiscount > 0 && <div className="discount"><dt>Voucher</dt><dd>− {currency.format(voucherDiscount)}</dd></div>}<div className="grand-total"><dt>Khách cần trả</dt><dd>{currency.format(total)}</dd></div><div><dt>{repairStatus === 'Returned' ? 'Đã ghi nhận' : 'Phân bổ dự kiến'}</dt><dd className="paid">{currency.format(paid)}</dd></div><div className="remaining"><dt>{isInstallment ? 'Banking dự kiến' : 'Còn phải thu'}</dt><dd>{currency.format(outstanding)}</dd></div></dl>
+            <dl><div><dt>Tạm tính</dt><dd>{currency.format(subtotal)}</dd></div>{promotionDiscount > 0 && <div className="discount"><dt>Khuyến mãi</dt><dd>− {currency.format(promotionDiscount)}</dd></div>}{voucherDiscount > 0 && <div className="discount"><dt>Voucher</dt><dd>− {currency.format(voucherDiscount)}</dd></div>}<div className="grand-total"><dt>Khách cần trả</dt><dd>{currency.format(total)}</dd></div><div><dt>Đã thanh toán</dt><dd className="paid">{currency.format(paid)}</dd></div><div className="remaining"><dt>{isInstallment ? 'Banking dự kiến' : 'Còn phải thu'}</dt><dd>{currency.format(outstanding)}</dd></div></dl>
             {paid > total && <div className="inline-note danger">Số tiền nhận đang vượt tổng hóa đơn.</div>}
             {isInstallment && outstanding > 0 && <div className="installment-summary"><Clock3 size={17} /><span><strong>Khoản banking tự động</strong><small>{paymentDueDate ? `Lên lịch: ${formatVietnameseDate(paymentDueDate)}` : 'Chưa chọn ngày dự kiến'}</small></span></div>}
           </div>
@@ -977,8 +1068,7 @@ function normalizePhone(value: string) {
 }
 
 function normalizeProcessingStatus(status?: RepairStatus): RepairStatus {
-  if (status === 'Returned' || status === 'Cancelled') return status
-  return 'InProgress'
+  return status ?? 'Received'
 }
 
 function withCurrentOption(options: string[], current: string) {

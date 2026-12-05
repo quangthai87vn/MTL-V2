@@ -61,6 +61,13 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsRead,
             Permissions.SalesRead,
             Permissions.SalesManage,
+            Permissions.SalesConfirm,
+            Permissions.RepairDiagnose,
+            Permissions.RepairQuote,
+            Permissions.RepairApprove,
+            Permissions.RepairComplete,
+            Permissions.RepairDeliver,
+            Permissions.RepairCancel,
             Permissions.PaymentsPost,
             Permissions.TradeInsRead,
             Permissions.TradeInsManage,
@@ -76,7 +83,10 @@ public sealed class DatabaseInitializer(
             Permissions.PurchasesManage,
             Permissions.PaymentsPost,
             Permissions.InventoryRead,
-            Permissions.InventoryManage
+            Permissions.InventoryManage,
+            Permissions.SalesReserve,
+            Permissions.SalesDeliver,
+            Permissions.SalesCancel
         ], cancellationToken);
         if (string.IsNullOrWhiteSpace(options.AdminEmail) || string.IsNullOrWhiteSpace(options.AdminPassword))
         {

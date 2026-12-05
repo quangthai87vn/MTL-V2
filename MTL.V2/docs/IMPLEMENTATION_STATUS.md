@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-F – Production now runs the single Financial Core reader/writer. The approved cutover completed on 05/12/2026 at immutable `CutoverEffectiveAtUtc=2026-12-05T08:16:29Z`; final frozen reconciliation had zero blockers, controlled sale/purchase/repair/idempotency smoke tests passed, and no legacy payment row was written.
+P1 core workflow implementation – Sales, repair, payment collection and receivable UI have been implemented locally on top of the production Financial Core contract. The code and both additive migration drafts are verified against an isolated PostgreSQL database, but the P1 migrations and application release have not been applied to production.
 
 ## Authorization
 
@@ -18,8 +18,9 @@ P0.3-F – Production now runs the single Financial Core reader/writer. The appr
 | P0.2-B Domain/Persistence | Completed and approved |
 | P0.2-C Financial Services | Completed and approved |
 | P0.3 reconciliation/cutover | Completed through production Financial Core writer cutover and controlled smoke tests |
+| P1 sales/repair/payment/receivable core workflow | Implemented locally and verified; awaiting review/deployment gate |
 | Database migration creation | Approved; additive draft created and reviewed |
-| Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
+| Database migration execution | P0 Financial Core foundation is present on production; P1 sales/repair migrations remain drafts and have not been run |
 | Production application deployment | API/Web run immutable Financial Core-capable SHA `c269bea7d967d2c75b29618ca4eb8da6a58b1ce2`; Recovery Agent runs `c934e44b0f2858aaed2912ac57e683cf032e756b` |
 
 ## Approved architecture decisions
@@ -93,11 +94,12 @@ At the P0.1 checkpoint no source code, entity, API behavior, migration or databa
 
 ## Remaining/deferred user decisions
 
-- Final production cutover window and operator approval after the incremental zero-blocker reconciliation.
 - Branch model and future BranchId boundary.
 - Concrete role assignments and approval thresholds for delivery with debt, refund, credit note, write-off and period reopen.
 - Reservation expiry.
 - CCCD image retention and access.
+- Cancellation/return/refund policy for delivered sales and already-paid documents.
+- Whether repair quotation versioning, repair-part stock consumption and per-device partial delivery enter the next P1 extension or a later release.
 
 ## P0.2-A checkpoint
 
@@ -381,3 +383,47 @@ Completed on production on 05/12/2026 after explicit approval:
 - Repair smoke `781f7286-d6ee-42c3-bb4f-45696d9c17a7` created no financial allocation and was soft-deleted after verification. The temporary seed-admin password-change bypass was restored.
 - Recovery preflight after the first Core writes reports seven canonical writer records, `compatible=true`, no blocker and a safe target that preserves Financial Core data.
 - Detailed evidence is recorded in `docs/reconciliation/P03_FINANCIAL_CORE_WRITER_CUTOVER_REPORT.md`.
+
+## P1 sales, repair, payment and receivable core checkpoint
+
+Implemented locally on 05/12/2026:
+
+- Added independent sales states `Draft`, `Confirmed`, `AwaitingDelivery`, `Delivered`, `Cancelled` and `Returned`; delivery is the only operation that posts sales stock and management revenue.
+- Added product/serial reservations that reduce available-to-sell without changing physical stock, with idempotent confirm, reserve and delivery operations.
+- Added full payment, deposit, partial payment and pay-later modes. Actual receipts post through Financial Core; business status, settlement, inventory and revenue remain independent.
+- Enforced delivery-with-debt permission, due date and approval reason. Delivery without payment creates no cash or ledger entry.
+- Added a per-device repair workflow from `Received` through diagnosis, quotation/customer approval, repair, completion/awaiting pickup and delivery.
+- Repair completion records `CompletedAtUtc` but creates no receipt, ledger or revenue event. Repair delivery records `DeliveredAtUtc`, optionally collects payment and recognizes repair revenue exactly once.
+- Repair intake now accepts a device before a service/price is known, stores the customer's request, and keeps per-service warranty including `Không BH`.
+- Added operational timelines and optimistic concurrency tokens for sales and repair workflows.
+- Added Financial Core payment history, later debt collection, overpayment protection and idempotent replay in the document detail UI.
+- Added receivable filters for all outstanding, overdue, upcoming and no-due documents plus a quick `Thu tiền / xem công nợ` action.
+- Added an idempotent cancellation workflow for unpaid, undelivered sales and repair documents. It releases product/serial reservations, removes pending payment schedules, restores voucher usage and records the cancellation timeline; documents with receipts, delivery, inventory posting or revenue remain blocked pending controlled refund/return handling.
+- Hardened generic editing: a delivered/revenue-recognized sale cannot be rebuilt through the normal editor, and a repair intake without a preselected service can still be edited safely.
+- Updated the dashboard to read canonical `RevenueEvents`; actual collection reports read Financial Core payment allocations and keep schedules separate from cash.
+- Updated the recovery/rehearsal schema allowlist so the already-reviewed P0 foundation and both P1 additive schemas are accepted while unknown later migrations remain blocked.
+
+Database drafts only:
+
+- `20261205091803_AddP1SalesWorkflow` adds sales status/timestamps, reservation/history tables and concurrency metadata.
+- `20261205093731_AddP1RepairWorkflow` adds repair lifecycle timestamps, technician/concurrency fields and repair status history.
+- The idempotent forward SQL from `20261202051944_AddFinancialCoreFoundation` through the P1 repair migration is 359 lines and contains no `DROP`, `TRUNCATE` or `DELETE` statement.
+- Neither P1 migration has been run on production and no P1 application image has been deployed.
+
+Verification:
+
+- .NET solution build: passed with 0 warnings and 0 errors.
+- Web production build: passed; only the existing Vite chunk-size advisory remains.
+- Web lint: 0 errors; one pre-existing `EmployeesPage.tsx` hook-dependency warning remains outside P1.
+- Isolated PostgreSQL 18 suite: 71 total tests passed, 0 failed, 0 skipped (3 Domain, 7 Application, 61 Infrastructure).
+- PostgreSQL coverage includes deposit/reservation, delivery/revenue, debt approval, no invented cash, repair completion without money/revenue, idempotent collect-and-return, concurrent collection protection, safe post-delivery editing, repair intake without a preselected service, reservation release on cancellation and blocking cancellation after a deposit.
+- The disposable PostgreSQL container, network and volumes were removed after verification.
+
+Explicitly deferred from this core checkpoint:
+
+- Delivered-sale return, credit note and refund UI/workflow. Pre-delivery cancellation without receipts is implemented.
+- Old-for-new settlement UI.
+- Repair quotation version history.
+- Repair-part stock consumption.
+- Partial delivery and dedicated printing of one device from a multi-device repair invoice.
+- Automated debt reminders, write-off UI and receivable-aging drill-down.

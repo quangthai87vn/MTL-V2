@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MTL.Domain.Finance;
 using MTL.Domain.Identity;
 using MTL.Domain.Sales;
 using MTL.Infrastructure.Persistence;
@@ -21,9 +22,9 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
         var productCount = await db.Products.CountAsync(cancellationToken);
         var lowStockCount = await db.Products.CountAsync(x => x.TrackInventory && x.StockQuantity <= 2, cancellationToken);
         var customerCount = await db.Customers.CountAsync(cancellationToken);
-        var monthlyRevenue = await db.SalesInvoices
-            .Where(x => x.InvoiceDateUtc >= monthStart && x.RepairStatus == RepairStatus.Returned)
-            .SumAsync(x => (decimal?)x.TotalAmount, cancellationToken) ?? 0;
+        var monthlyRevenue = await db.RevenueEvents
+            .Where(x => x.Status == FinancialRecordStatus.Posted && x.RevenueDateUtc >= monthStart)
+            .SumAsync(x => (decimal?)(x.EventType == RevenueEventType.Reversal ? -x.Amount : x.Amount), cancellationToken) ?? 0;
 
         return Ok(new
         {

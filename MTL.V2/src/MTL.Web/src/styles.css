@@ -725,6 +725,9 @@ a { color: inherit; text-decoration: none; }
 /* Sales, payments and repair intake */
 .sales-metrics { margin-bottom: 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .sales-metrics article { min-width: 0; min-height: 132px; padding: 19px; display: flex; gap: 14px; background: white; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 9px 28px #161a2210; }
+.sales-debt-metric { cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+.sales-debt-metric:hover, .sales-debt-metric:focus-visible { border-color: #e1b862; box-shadow: 0 12px 32px #b47b181a; outline: 0; transform: translateY(-1px); }
+.sales-debt-metric.is-active { background: #fff9eb; border-color: #dda83f; box-shadow: 0 0 0 3px #e6b44b1f; }
 .sales-metrics article > div { min-width: 0; }
 .sales-metrics small, .sales-metrics strong, .sales-metrics p { display: block; }
 .sales-metrics small { color: #7b818c; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
@@ -965,6 +968,7 @@ a { color: inherit; text-decoration: none; }
 .repair-device-card > header strong { font-size: 15px; }
 .repair-device-number { padding: 5px 8px; color: #ad181f; background: #ffe8e9; border-radius: 7px; font-size: 10px; font-weight: 850; text-transform: uppercase; }
 .repair-device-fields { margin-bottom: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.repair-device-fields .repair-customer-request { grid-column: 1 / -1; }
 .repair-service-types { margin-bottom: 14px; }
 .repair-service-types > span { display: block; margin-bottom: 7px; color: #555b65; font-size: 11px; font-weight: 800; }
 .repair-service-types > div { display: flex; flex-wrap: wrap; gap: 7px; }
@@ -1010,6 +1014,18 @@ a { color: inherit; text-decoration: none; }
 .payment-mode-options button.is-active, .sale-mode-options button.is-active { color: #b61920; background: #fff1f1; border-color: #e56e73; box-shadow: inset 0 0 0 1px #e3242b; }
 .payment-mode-options strong, .payment-mode-options small, .sale-mode-options strong, .sale-mode-options small { display: block; }
 .payment-mode-options small, .sale-mode-options small { margin-top: 3px; color: #818792; font-size: 11px; line-height: 1.35; }
+.sales-workflow-controls, .settlement-control { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #e8ebef; }
+.sales-workflow-controls > strong, .settlement-control > strong { display: block; margin-bottom: 8px; color: #4e5560; font-size: 11px; }
+.settlement-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-bottom: 10px; }
+.settlement-mode-options button { min-height: 39px; padding: 8px; color: #626975; background: #f8f9fa; border: 1px solid #dfe3e8; border-radius: 8px; font-size: 11px; font-weight: 800; }
+.settlement-mode-options button.is-active { color: #b61920; background: #fff1f1; border-color: #e56e73; box-shadow: inset 0 0 0 1px #e3242b; }
+.reservation-toggle { display: flex; align-items: flex-start; gap: 9px; margin: -2px 0 12px; padding: 10px; background: #f7faf9; border: 1px solid #d9e6e1; border-radius: 8px; }
+.reservation-toggle input { margin-top: 2px; accent-color: #e3242b; }
+.reservation-toggle span, .reservation-toggle strong, .reservation-toggle small { display: block; }
+.reservation-toggle strong { color: #343a43; font-size: 11px; }
+.reservation-toggle small { margin-top: 3px; color: #737b86; font-size: 10px; line-height: 1.35; }
+.delivery-debt-fields { margin-top: 12px; padding: 10px; background: #fffaf0; border: 1px solid #edd9aa; border-radius: 9px; }
+.delivery-debt-fields .payment-backdate-reason { margin-top: 10px; }
 .payment-drafts article { padding: 10px; display: grid; grid-template-columns: 28px 130px minmax(180px, 1fr) 150px minmax(180px, 1fr); gap: 8px; align-items: end; background: #f8f9fa; border: 1px solid #e1e4e8; border-radius: 9px; }
 .payment-method-label { min-height: 42px; display: grid; align-content: center; gap: 3px; }
 .payment-method-label span { color: #747b86; font-size: 11px; font-weight: 750; }
@@ -1163,6 +1179,11 @@ a { color: inherit; text-decoration: none; }
 .repair-detail-list > article { padding: 13px; background: #fafbfc; border: 1px solid #e0e3e7; border-radius: 10px; }
 .repair-detail-list > article > header { margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .repair-detail-list > article > header span { color: #b01a21; font-size: 10px; font-weight: 750; }
+.repair-status-timeline { margin-top: 11px; padding-top: 11px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; border-top: 1px dashed #d8cfae; }
+.repair-status-timeline span { padding: 8px 9px; background: #ffffffb8; border-radius: 7px; }
+.repair-status-timeline b, .repair-status-timeline small { display: block; }
+.repair-status-timeline b { color: #3b443f; font-size: 10px; }
+.repair-status-timeline small { margin-top: 3px; color: #7c817e; font-size: 9px; line-height: 1.4; }
 .sales-details-overview { padding: 18px 24px; display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; background: #f7f8fa; border-bottom: 1px solid var(--line); }
 .sales-details-overview article { min-width: 0; padding: 13px; background: white; border: 1px solid #e1e4e8; border-radius: 10px; }
 .sales-details-overview article.has-debt { background: #fff5f5; border-color: #f0c6c8; }
@@ -1179,6 +1200,25 @@ a { color: inherit; text-decoration: none; }
 .invoice-purpose-detail strong { margin-top: 5px; color: #382e30; font-size: 14px; line-height: 1.5; }
 .sales-details-section { margin: 18px 24px 0; }
 .sales-details-section h3 { margin: 0 0 11px; display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.sales-workflow-panel, .repair-workflow-panel, .debt-collection-panel { padding: 16px; border-radius: 11px; }
+.sales-workflow-panel { background: #f4f8ff; border: 1px solid #d5e1f1; }
+.sales-workflow-panel > p { margin: -3px 0 13px; color: #697386; font-size: 11px; line-height: 1.5; }
+.repair-workflow-panel { background: #f0f8f5; border: 1px solid #c7e2d7; }
+.repair-workflow-panel > p { margin: -3px 0 13px; color: #5d746b; font-size: 11px; line-height: 1.5; }
+.repair-assessment-field, .repair-reason-field { margin-top: 10px; display: grid; gap: 6px; }
+.repair-assessment-field > span, .repair-reason-field > span { color: #52635d; font-size: 10px; font-weight: 800; }
+.repair-assessment-field textarea, .repair-reason-field input { width: 100%; min-height: 40px; padding: 9px 10px; color: #303640; background: white; border: 1px solid #cbd9d3; border-radius: 8px; outline: 0; font: inherit; font-size: 12px; }
+.repair-assessment-field textarea { resize: vertical; }
+.repair-ready-note { display: inline-flex; align-items: center; gap: 7px; color: #176e53; font-size: 11px; font-weight: 800; }
+.debt-collection-panel { background: #fff8ed; border: 1px solid #ead5ad; }
+.debt-collection-grid { display: grid; grid-template-columns: 1fr 170px minmax(180px, 1fr) 190px; gap: 10px; }
+.debt-collection-grid label, .delivery-debt-approval label { display: grid; align-content: start; gap: 6px; }
+.debt-collection-grid label > span, .delivery-debt-approval label > span { color: #646b76; font-size: 10px; font-weight: 800; }
+.debt-collection-grid input, .debt-collection-grid select, .delivery-debt-approval input, .delivery-debt-approval textarea { width: 100%; min-height: 40px; padding: 8px 10px; color: #303640; background: white; border: 1px solid #d8dbe1; border-radius: 8px; outline: 0; font: inherit; font-size: 12px; }
+.debt-collection-grid input:focus, .debt-collection-grid select:focus, .delivery-debt-approval input:focus, .delivery-debt-approval textarea:focus { border-color: #d94b51; box-shadow: 0 0 0 3px #e9232d14; }
+.delivery-debt-approval { margin-top: 11px; padding-top: 11px; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 10px; border-top: 1px solid #e8d9bd; }
+.delivery-debt-approval textarea { resize: vertical; }
+.sales-workflow-actions { margin-top: 13px; display: flex; justify-content: flex-end; gap: 8px; }
 .repair-details { padding: 16px; background: #fff9e9; border: 1px solid #eadcae; border-radius: 11px; }
 .repair-details dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 11px; }
 .repair-details dl div { padding: 9px; background: #ffffffb8; border-radius: 7px; }
@@ -1749,6 +1789,7 @@ a { color: inherit; text-decoration: none; }
   .payment-simple-grid, .payment-simple-grid.mixed { grid-template-columns: 1fr; }
   .sales-management-content { grid-template-columns: 1fr; }
   .sales-details-overview { grid-template-columns: repeat(2, 1fr); }
+  .debt-collection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .company-settings-layout { grid-template-columns: 1fr; }
   .company-logo-card { max-width: 260px; }
   .employee-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1761,6 +1802,8 @@ a { color: inherit; text-decoration: none; }
   .page-header { align-items: stretch; flex-direction: column; }
   .page-actions { width: 100%; flex-wrap: wrap; }
   .page-actions > button { flex: 1; }
+  .debt-collection-grid, .delivery-debt-approval { grid-template-columns: 1fr; }
+  .sales-workflow-actions { align-items: stretch; flex-direction: column; }
   .product-toolbar { align-items: stretch; flex-direction: column; }
   .product-search { width: 100%; }
   .product-toolbar-right { justify-content: space-between; }

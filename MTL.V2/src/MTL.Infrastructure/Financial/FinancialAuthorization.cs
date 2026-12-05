@@ -21,4 +21,23 @@ internal sealed class FinancialAuthorization(IHttpContextAccessor httpContextAcc
 
         return Task.CompletedTask;
     }
+
+    public Task EnsureAnyAllowedAsync(
+        IReadOnlyCollection<string> permissions,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var principal = httpContextAccessor.HttpContext?.User;
+        var allowed = principal?.Identity?.IsAuthenticated == true &&
+            (principal.IsInRole("Administrator") || permissions.Any(permission => principal.HasClaim("permission", permission)));
+
+        if (!allowed)
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.PermissionDenied,
+                $"One of these permissions is required: {string.Join(", ", permissions)}.");
+        }
+
+        return Task.CompletedTask;
+    }
 }

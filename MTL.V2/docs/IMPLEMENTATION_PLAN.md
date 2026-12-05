@@ -12,7 +12,8 @@ This plan is gated by explicit checkpoints.
 - P0.3-D Financial Core writer integration: deployed to production under Legacy mode at immutable SHA `e5bf55d6585ce0fb978e7adc109bb659edb3d61f` on 05/12/2026.
 - P0.3-E final incremental reconciliation: completed on 05/12/2026 with zero blockers, zero account differences and a verified fresh backup.
 - P0.3-F Financial Core writer cutover: completed on 05/12/2026 with `FinancialCoreOnly/FinancialCore`, approved role grants, zero-net controlled smoke tests and a compatible Recovery release.
-- Next phase: P1 business workflow and UI delivery on top of the canonical Financial Core; the Legacy writer must never be reactivated.
+- P1 sales/repair/payment/receivable core workflow: implemented locally and PostgreSQL-verified; additive migrations and production deployment remain separately gated.
+- Next checkpoint: review/deploy the P1 core release, then implement the explicitly deferred return/refund, quote-version, repair-parts and partial-device-delivery extensions.
 
 ## Objectives
 
@@ -153,12 +154,12 @@ Completed after P0.3-A:
 - Deployed the reviewed writer-integration release under Legacy mode and passed API/Web/Recovery smoke tests.
 - Froze Legacy writes and completed the final incremental backfill/reconciliation through `2026-12-05T07:45:18Z` with zero blockers, zero stale graphs after apply and zero account differences.
 
-Still gated:
+Completed cutover controls:
 
-- Explicitly authorize the production writer switch and approve which roles/users receive `finance.payments.post`.
-- Configure the approved Financial Core read/write modes in the controlled cutover window.
-- Switch to the Financial Core writer, then run controlled sale, repair, purchase and replay smoke tests.
-- Never reactivate an incompatible Legacy writer after the first new canonical writer transaction.
+- The production writer switch and Administrator/Manager `finance.payments.post` grants were explicitly approved.
+- Production is configured as `Enabled=true`, `ReadMode=FinancialCoreOnly`, `WriteMode=FinancialCore`.
+- Controlled sale, repair, purchase and replay smoke tests passed.
+- An incompatible Legacy writer must never be reactivated after the first canonical writer transaction.
 
 Exit criteria:
 
@@ -171,28 +172,58 @@ Operational procedure: `docs/P03_RECONCILIATION_CUTOVER_RUNBOOK.md`.
 
 ## Phase P1.1 – Sales workflow
 
+Core checkpoint implemented locally on 05/12/2026:
+
 - Draft, Confirmed, Awaiting Delivery, Delivered, Cancelled, Returned.
 - Deposit, partial payment, pay later and customer credit.
 - Product/serial reservation.
 - Delivery inventory posting.
 - Revenue at delivery.
 - Debt collection.
-- Return, credit note and refund separation.
+- Safe cancellation before delivery when no receipt/revenue exists, including reservation and pending-schedule release.
+
+Deferred extension:
+
+- Delivered return, credit note and refund separation.
 - Old-for-new settlement.
 
 ## Phase P1.2 – Repair workflow
 
+Core checkpoint implemented locally on 05/12/2026:
+
 - Per-device workflow.
 - Technician per device.
-- Quote version and customer approval.
-- Repair-part inventory usage.
+- Customer approval after diagnosis/quotation.
 - completed_at KPI.
 - Per-device delivery and revenue.
-- Partial device delivery.
-- Per-device print.
 - Collect-and-handover.
 
-## Phase P1.3 – Trade-in, purchasing and daily closing
+Deferred extension:
+
+- Quote version history.
+- Repair-part inventory usage.
+- Partial device delivery.
+- Dedicated per-device print when one invoice contains multiple devices.
+
+## Phase P1.3 – Payment collection and receivables
+
+Core checkpoint implemented locally on 05/12/2026:
+
+- Financial Core payment history and document balances in sale/repair details.
+- Deposit and multi-payment collection independently from business status.
+- Collect-and-deliver and collect-and-return actions.
+- Delivery with debt permission, due date and approval reason.
+- Outstanding, overdue, upcoming and no-due filters.
+- Quick collection entry from the sales/repair list.
+- Idempotency and concurrent over-allocation protection.
+
+Deferred extension:
+
+- Receivable reminder automation and customer statements.
+- Write-off/credit-note/refund management UI.
+- Receivable aging dashboard drill-down belongs to P2.
+
+## Phase P1.4 – Trade-in, purchasing and daily closing
 
 - Trade-in approval, payable, payments and inventory admission.
 - Trade-in allocations.

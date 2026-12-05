@@ -3222,17 +3222,30 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("CompletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid?>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("CustomerApprovedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("CustomerRequest")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DeliveredAtUtc")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("DeviceCondition")
@@ -3243,6 +3256,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)");
+
+                    b.Property<DateTimeOffset?>("DiagnosedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<decimal>("EstimatedCost")
                         .HasPrecision(18, 2)
@@ -3256,6 +3272,15 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("Notes")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("QuotedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RepairStartedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("SalesInvoiceId")
                         .HasColumnType("uuid");
@@ -3271,6 +3296,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("TechnicianAssessment")
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("TechnicianUserId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("UpdatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -3346,6 +3374,64 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("RepairOrderServiceTypes");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Sales.RepairStatusHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ChangedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FromStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("RepairOrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TechnicianUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RepairOrderId");
+
+                    b.HasIndex("CompanyId", "RepairOrderId", "ChangedAtUtc");
+
+                    b.ToTable("RepairStatusHistories");
+                });
+
             modelBuilder.Entity("MTL.Domain.Sales.SalesDiscountLine", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3412,7 +3498,7 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("SalesDiscountLines");
                 });
 
-            modelBuilder.Entity("MTL.Domain.Sales.SalesInvoice", b =>
+            modelBuilder.Entity("MTL.Domain.Sales.SalesInventoryReservation", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -3420,6 +3506,98 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("CompanyId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("FulfilledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ProductSerialId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Quantity")
+                        .HasPrecision(18, 3)
+                        .HasColumnType("numeric(18,3)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTimeOffset?>("ReleasedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ReservedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SalesInvoiceLineId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("ProductSerialId");
+
+                    b.HasIndex("SalesInvoiceId");
+
+                    b.HasIndex("SalesInvoiceLineId");
+
+                    b.HasIndex("CompanyId", "ProductId", "Status");
+
+                    b.HasIndex("CompanyId", "ProductSerialId", "Status")
+                        .IsUnique()
+                        .HasFilter("\"ProductSerialId\" IS NOT NULL AND \"Status\" = 'Active' AND \"IsDeleted\" = false");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "Status");
+
+                    b.ToTable("SalesInventoryReservations");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Sales.SalesInvoice", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CancelledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ConcurrencyToken")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
@@ -3446,6 +3624,13 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("DeletedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DeliveredAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DeliveryDebtReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<decimal>("DiscountAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -3461,6 +3646,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("InstallmentReference")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("InventoryPostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("InvoiceDateUtc")
                         .HasColumnType("timestamp with time zone");
@@ -3509,6 +3697,16 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("RepairStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset?>("ReturnedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("RevenueRecognizedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SalesOrderStatus")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
@@ -3753,6 +3951,61 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.HasIndex("CompanyId", "PaidAtUtc");
 
                     b.ToTable("SalesPayments");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Sales.SalesStatusHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ChangedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FromStatus")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<Guid>("SalesInvoiceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ToStatus")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SalesInvoiceId");
+
+                    b.HasIndex("CompanyId", "SalesInvoiceId", "ChangedAtUtc");
+
+                    b.ToTable("SalesStatusHistories");
                 });
 
             modelBuilder.Entity("MTL.Domain.Sales.ServiceType", b =>
@@ -4870,6 +5123,17 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Navigation("ServiceType");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Sales.RepairStatusHistory", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.RepairOrder", "RepairOrder")
+                        .WithMany("StatusHistory")
+                        .HasForeignKey("RepairOrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("RepairOrder");
+                });
+
             modelBuilder.Entity("MTL.Domain.Sales.SalesDiscountLine", b =>
                 {
                     b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
@@ -4879,6 +5143,36 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Sales.SalesInventoryReservation", b =>
+                {
+                    b.HasOne("MTL.Domain.Catalog.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Inventory.ProductSerial", null)
+                        .WithMany()
+                        .HasForeignKey("ProductSerialId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany("InventoryReservations")
+                        .HasForeignKey("SalesInvoiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MTL.Domain.Sales.SalesInvoiceLine", "SalesInvoiceLine")
+                        .WithMany("InventoryReservations")
+                        .HasForeignKey("SalesInvoiceLineId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SalesInvoice");
+
+                    b.Navigation("SalesInvoiceLine");
                 });
 
             modelBuilder.Entity("MTL.Domain.Sales.SalesInvoice", b =>
@@ -4935,6 +5229,17 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("PaymentAccount");
+
+                    b.Navigation("SalesInvoice");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Sales.SalesStatusHistory", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
+                        .WithMany("StatusHistory")
+                        .HasForeignKey("SalesInvoiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("SalesInvoice");
                 });
@@ -5114,11 +5419,15 @@ namespace MTL.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("MTL.Domain.Sales.RepairOrder", b =>
                 {
                     b.Navigation("ServiceTypes");
+
+                    b.Navigation("StatusHistory");
                 });
 
             modelBuilder.Entity("MTL.Domain.Sales.SalesInvoice", b =>
                 {
                     b.Navigation("Discounts");
+
+                    b.Navigation("InventoryReservations");
 
                     b.Navigation("Lines");
 
@@ -5127,6 +5436,13 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Navigation("Repairs");
 
                     b.Navigation("ServiceTypes");
+
+                    b.Navigation("StatusHistory");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Sales.SalesInvoiceLine", b =>
+                {
+                    b.Navigation("InventoryReservations");
                 });
 
             modelBuilder.Entity("MTL.Domain.Sales.ServiceType", b =>

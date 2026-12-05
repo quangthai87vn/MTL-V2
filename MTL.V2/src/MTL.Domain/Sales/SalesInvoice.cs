@@ -19,6 +19,23 @@ public enum SalesInvoiceType
     Repair
 }
 
+public enum SalesOrderStatus
+{
+    Draft,
+    Confirmed,
+    AwaitingDelivery,
+    Delivered,
+    Cancelled,
+    Returned
+}
+
+public enum SalesReservationStatus
+{
+    Active,
+    Fulfilled,
+    Released
+}
+
 public enum PaymentMethod
 {
     Cash,
@@ -43,6 +60,12 @@ public enum RepairStatus
     Received,
     Diagnosing,
     Quoted,
+    AwaitingCustomerApproval,
+    Repairing,
+    AwaitingParts,
+    RepairCompleted,
+    AwaitingPickup,
+    Delivered,
     InProgress,
     ReadyForReturn,
     Returned,
@@ -61,6 +84,14 @@ public sealed class SalesInvoice : CompanyOwnedEntity
     public DateTimeOffset InvoiceDateUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ExpectedReturnAtUtc { get; set; }
     public InvoiceStatus Status { get; set; } = InvoiceStatus.Draft;
+    public SalesOrderStatus? SalesOrderStatus { get; set; }
+    public DateTimeOffset? ConfirmedAtUtc { get; set; }
+    public DateTimeOffset? DeliveredAtUtc { get; set; }
+    public DateTimeOffset? CancelledAtUtc { get; set; }
+    public DateTimeOffset? ReturnedAtUtc { get; set; }
+    public DateTimeOffset? InventoryPostedAtUtc { get; set; }
+    public DateTimeOffset? RevenueRecognizedAtUtc { get; set; }
+    public string? DeliveryDebtReason { get; set; }
     public RepairStatus? RepairStatus { get; set; }
     public decimal Subtotal { get; set; }
     public decimal DiscountAmount { get; set; }
@@ -83,11 +114,14 @@ public sealed class SalesInvoice : CompanyOwnedEntity
     public string? PrintNotes { get; set; }
     public string? LegacySource { get; set; }
     public string? LegacyId { get; set; }
+    public Guid ConcurrencyToken { get; set; } = Guid.NewGuid();
     public ICollection<SalesInvoiceLine> Lines { get; set; } = [];
     public ICollection<SalesDiscountLine> Discounts { get; set; } = [];
     public ICollection<SalesPayment> Payments { get; set; } = [];
     public ICollection<RepairOrder> Repairs { get; set; } = [];
     public ICollection<SalesInvoiceServiceType> ServiceTypes { get; set; } = [];
+    public ICollection<SalesInventoryReservation> InventoryReservations { get; set; } = [];
+    public ICollection<SalesStatusHistory> StatusHistory { get; set; } = [];
 }
 
 public sealed class SalesInvoiceLine : CompanyOwnedEntity
@@ -105,6 +139,33 @@ public sealed class SalesInvoiceLine : CompanyOwnedEntity
     public decimal LineTotal { get; set; }
     public string? SerialNumbersJson { get; set; }
     public string? Notes { get; set; }
+    public ICollection<SalesInventoryReservation> InventoryReservations { get; set; } = [];
+}
+
+public sealed class SalesInventoryReservation : CompanyOwnedEntity
+{
+    public Guid SalesInvoiceId { get; set; }
+    public SalesInvoice SalesInvoice { get; set; } = null!;
+    public Guid SalesInvoiceLineId { get; set; }
+    public SalesInvoiceLine SalesInvoiceLine { get; set; } = null!;
+    public Guid ProductId { get; set; }
+    public Guid? ProductSerialId { get; set; }
+    public decimal Quantity { get; set; }
+    public SalesReservationStatus Status { get; set; } = SalesReservationStatus.Active;
+    public DateTimeOffset ReservedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? FulfilledAtUtc { get; set; }
+    public DateTimeOffset? ReleasedAtUtc { get; set; }
+    public string? Reason { get; set; }
+}
+
+public sealed class SalesStatusHistory : CompanyOwnedEntity
+{
+    public Guid SalesInvoiceId { get; set; }
+    public SalesInvoice SalesInvoice { get; set; } = null!;
+    public SalesOrderStatus? FromStatus { get; set; }
+    public SalesOrderStatus ToStatus { get; set; }
+    public DateTimeOffset ChangedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public string? Reason { get; set; }
 }
 
 public sealed class SalesDiscountLine : CompanyOwnedEntity
@@ -202,8 +263,29 @@ public sealed class RepairOrder : CompanyOwnedEntity
     public decimal EstimatedCost { get; set; }
     public DateTimeOffset? ExpectedReturnAtUtc { get; set; }
     public RepairStatus Status { get; set; } = RepairStatus.Received;
+    public Guid? TechnicianUserId { get; set; }
+    public DateTimeOffset ReceivedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? DiagnosedAtUtc { get; set; }
+    public DateTimeOffset? QuotedAtUtc { get; set; }
+    public DateTimeOffset? CustomerApprovedAtUtc { get; set; }
+    public DateTimeOffset? RepairStartedAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+    public DateTimeOffset? DeliveredAtUtc { get; set; }
+    public Guid ConcurrencyToken { get; set; } = Guid.NewGuid();
     public string? Notes { get; set; }
     public ICollection<RepairOrderServiceType> ServiceTypes { get; set; } = [];
+    public ICollection<RepairStatusHistory> StatusHistory { get; set; } = [];
+}
+
+public sealed class RepairStatusHistory : CompanyOwnedEntity
+{
+    public Guid RepairOrderId { get; set; }
+    public RepairOrder RepairOrder { get; set; } = null!;
+    public RepairStatus? FromStatus { get; set; }
+    public RepairStatus ToStatus { get; set; }
+    public DateTimeOffset ChangedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public Guid? TechnicianUserId { get; set; }
+    public string? Reason { get; set; }
 }
 
 public sealed class ServiceType : CompanyOwnedEntity
