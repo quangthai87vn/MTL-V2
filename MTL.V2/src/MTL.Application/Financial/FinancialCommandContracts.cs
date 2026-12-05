@@ -68,4 +68,8 @@ public interface IFinancialAuthorization
     Task EnsureAllowedAsync(
         string permission,
         CancellationToken cancellationToken = default);
+
+    Task EnsureAnyAllowedAsync(
+        IReadOnlyCollection<string> permissions,
+        CancellationToken cancellationToken = default);
 }

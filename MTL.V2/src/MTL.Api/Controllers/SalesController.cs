@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -21,7 +23,8 @@ public sealed class SalesController(
     AppDbContext db,
     ICurrentUser currentUser,
     ILegacyFinancialWriteGuard legacyFinancialWriteGuard,
-    IFinancialDocumentPaymentGateway financialPayments) : ControllerBase
+    IFinancialDocumentPaymentGateway financialPayments,
+    IRevenueRecognitionService? revenueRecognition = null) : ControllerBase
 {
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet]
@@ -37,7 +40,11 @@ public sealed class SalesController(
         [FromQuery] Guid? paymentAccountId,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 25,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] SalesOrderStatus? salesOrderStatus = null,
+        [FromQuery] DocumentPaymentStatus? paymentStatus = null,
+        [FromQuery] bool outstandingOnly = false,
+        [FromQuery] string? debtStatus = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
@@ -130,8 +137,8 @@ public sealed class SalesController(
                 (matchesNoBank && (useFinancialCore
                     ? !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)
                     : !x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer))) ||
-                (matchesProcessed && x.RepairStatus == RepairStatus.Returned) ||
-                (matchesPending && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled) ||
+                (matchesProcessed && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned)) ||
+                (matchesPending && x.RepairStatus != RepairStatus.Delivered && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled) ||
                 (matchesCancelled && x.RepairStatus == RepairStatus.Cancelled) ||
                 (hasMoney && (useFinancialCore
                     ? x.TotalAmount == money ||
@@ -148,6 +155,7 @@ public sealed class SalesController(
 
         if (type.HasValue) query = query.Where(x => x.Type == type.Value);
         if (status.HasValue) query = query.Where(x => x.Status == status.Value);
+        if (salesOrderStatus.HasValue) query = query.Where(x => x.SalesOrderStatus == salesOrderStatus.Value);
         if (serviceTypeId.HasValue) query = query.Where(x => x.ServiceTypes.Any(link => link.ServiceTypeId == serviceTypeId.Value));
         if (createdByUserId.HasValue) query = query.Where(x => x.CreatedByUserId == createdByUserId.Value);
         if (paymentAccountId.HasValue)
@@ -196,10 +204,60 @@ public sealed class SalesController(
                 ? query.Where(invoice => !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id))
                 : query.Where(invoice => !invoice.Payments.Any(payment => payment.Amount > 0));
 
+        if (paymentStatus.HasValue)
+        {
+            if (useFinancialCore)
+            {
+                if (paymentStatus == DocumentPaymentStatus.Paid)
+                    query = query.Where(invoice =>
+                        (ValidCoreSalesAllocations(db)
+                            .Where(allocation => allocation.SalesInvoiceId == invoice.Id)
+                            .Sum(allocation => (decimal?)allocation.Amount) ?? 0m) >= invoice.TotalAmount);
+                else if (paymentStatus == DocumentPaymentStatus.PartiallyPaid)
+                    query = query.Where(invoice =>
+                        (ValidCoreSalesAllocations(db)
+                            .Where(allocation => allocation.SalesInvoiceId == invoice.Id)
+                            .Sum(allocation => (decimal?)allocation.Amount) ?? 0m) > 0m &&
+                        (ValidCoreSalesAllocations(db)
+                            .Where(allocation => allocation.SalesInvoiceId == invoice.Id)
+                            .Sum(allocation => (decimal?)allocation.Amount) ?? 0m) < invoice.TotalAmount);
+                else
+                    query = query.Where(invoice => !ValidCoreSalesAllocations(db)
+                        .Any(allocation => allocation.SalesInvoiceId == invoice.Id));
+            }
+            else if (paymentStatus == DocumentPaymentStatus.Paid)
+                query = query.Where(invoice => invoice.PaidAmount >= invoice.TotalAmount);
+            else if (paymentStatus == DocumentPaymentStatus.PartiallyPaid)
+                query = query.Where(invoice => invoice.PaidAmount > 0m && invoice.PaidAmount < invoice.TotalAmount);
+            else
+                query = query.Where(invoice => invoice.PaidAmount <= 0m);
+        }
+
+        if (outstandingOnly || !string.IsNullOrWhiteSpace(debtStatus))
+        {
+            query = query.Where(invoice =>
+                invoice.SalesOrderStatus != SalesOrderStatus.Cancelled &&
+                invoice.SalesOrderStatus != SalesOrderStatus.Returned &&
+                invoice.RepairStatus != RepairStatus.Cancelled);
+            query = useFinancialCore
+                ? query.Where(invoice =>
+                    (ValidCoreSalesAllocations(db)
+                        .Where(allocation => allocation.SalesInvoiceId == invoice.Id)
+                        .Sum(allocation => (decimal?)allocation.Amount) ?? 0m) < invoice.TotalAmount)
+                : query.Where(invoice => invoice.PaidAmount < invoice.TotalAmount);
+            var nowUtc = DateTimeOffset.UtcNow;
+            if (string.Equals(debtStatus, "overdue", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(invoice => invoice.PaymentDueDateUtc.HasValue && invoice.PaymentDueDateUtc.Value < nowUtc);
+            else if (string.Equals(debtStatus, "upcoming", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(invoice => invoice.PaymentDueDateUtc.HasValue && invoice.PaymentDueDateUtc.Value >= nowUtc);
+            else if (string.Equals(debtStatus, "no-due", StringComparison.OrdinalIgnoreCase))
+                query = query.Where(invoice => !invoice.PaymentDueDateUtc.HasValue);
+        }
+
         if (string.Equals(repairProgress, "pending", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(x => x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled);
+            query = query.Where(x => x.RepairStatus != RepairStatus.Delivered && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled);
         else if (string.Equals(repairProgress, "returned", StringComparison.OrdinalIgnoreCase) || string.Equals(repairProgress, "processed", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(x => x.RepairStatus == RepairStatus.Returned);
+            query = query.Where(x => x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned);
 
         var total = await query.CountAsync(cancellationToken);
         var items = await query
@@ -218,8 +276,8 @@ public sealed class SalesController(
                 x.InvoiceDateUtc,
                 x.Status,
                 x.TotalAmount,
-                x.RepairStatus == RepairStatus.Returned ? x.PaidAmount : 0,
-                x.RepairStatus == RepairStatus.Returned ? x.TotalAmount - x.PaidAmount : x.TotalAmount,
+                x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned ? x.PaidAmount : 0,
+                x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned ? x.TotalAmount - x.PaidAmount : x.TotalAmount,
                 x.IsInstallment,
                 x.PaymentDueDateUtc,
                 x.Repairs.OrderBy(repair => repair.CreatedAtUtc).Select(repair => repair.DeviceModel).FirstOrDefault(),
@@ -227,13 +285,18 @@ public sealed class SalesController(
                 x.RepairStatus,
                 x.Notes ?? x.Lines.OrderBy(line => line.CreatedAtUtc).Select(line => line.ProductName).FirstOrDefault())
             {
+                SalesOrderStatus = x.SalesOrderStatus,
+                PaymentStatus = x.PaidAmount >= x.TotalAmount
+                    ? DocumentPaymentStatus.Paid
+                    : x.PaidAmount > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid,
+                DeliveredAtUtc = x.DeliveredAtUtc,
                 CreatedByUserId = x.CreatedByUserId,
                 RepairDeviceCount = x.Repairs.Count,
-                RepairPendingCount = x.RepairStatus != RepairStatus.ReadyForReturn && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled ? x.Repairs.Count : 0,
-                RepairReadyCount = x.RepairStatus == RepairStatus.ReadyForReturn ? x.Repairs.Count : 0,
-                RepairReturnedCount = x.RepairStatus == RepairStatus.Returned ? x.Repairs.Count : 0,
-                ReceivedAmount = x.RepairStatus == RepairStatus.Returned ? x.Payments.Where(payment => !payment.IsScheduled).Sum(payment => payment.Amount) : 0,
-                ScheduledAmount = x.RepairStatus == RepairStatus.Returned ? x.Payments.Where(payment => payment.IsScheduled).Sum(payment => payment.Amount) : 0,
+                RepairPendingCount = x.RepairStatus != RepairStatus.AwaitingPickup && x.RepairStatus != RepairStatus.ReadyForReturn && x.RepairStatus != RepairStatus.Delivered && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled ? x.Repairs.Count : 0,
+                RepairReadyCount = x.RepairStatus == RepairStatus.AwaitingPickup || x.RepairStatus == RepairStatus.ReadyForReturn ? x.Repairs.Count : 0,
+                RepairReturnedCount = x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned ? x.Repairs.Count : 0,
+                ReceivedAmount = x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned ? x.Payments.Where(payment => !payment.IsScheduled).Sum(payment => payment.Amount) : 0,
+                ScheduledAmount = x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned ? x.Payments.Where(payment => payment.IsScheduled).Sum(payment => payment.Amount) : 0,
                 UpdatedAtUtc = x.UpdatedAtUtc,
                 InstallmentProvider = x.InstallmentProvider,
                 PaymentSources = x.Payments
@@ -307,7 +370,7 @@ public sealed class SalesController(
                 expected ??= [];
                 var settled = actual.Sum(payment => payment.Amount);
                 var scheduled = expected.Sum(payment => payment.ExpectedAmount);
-                var showFinancials = item.RepairStatus == RepairStatus.Returned;
+                const bool showFinancials = true;
                 var sources = actual.Select(payment => new SalesPaymentSourceListItem(
                         payment.Method == FinancialPaymentMethod.Cash ? PaymentMethod.Cash : PaymentMethod.BankTransfer,
                         payment.Method == FinancialPaymentMethod.Cash ? null : payment.FinancialAccountId,
@@ -331,6 +394,9 @@ public sealed class SalesController(
                     OutstandingAmount = showFinancials ? Math.Max(0m, item.TotalAmount - settled) : item.TotalAmount,
                     ReceivedAmount = showFinancials ? settled : 0m,
                     ScheduledAmount = showFinancials ? scheduled : 0m,
+                    PaymentStatus = settled >= item.TotalAmount
+                        ? DocumentPaymentStatus.Paid
+                        : settled > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid,
                     PaymentSources = sources
                 };
             }).ToList();
@@ -345,7 +411,7 @@ public sealed class SalesController(
                 {
                     x.Id,
                     x.TotalSpent,
-                    InvoiceCount = db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Id && invoice.RepairStatus == RepairStatus.Returned)
+                    InvoiceCount = db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Id && (invoice.RepairStatus == RepairStatus.Delivered || invoice.RepairStatus == RepairStatus.Returned))
                 })
                 .ToDictionaryAsync(x => x.Id, cancellationToken);
 
@@ -412,7 +478,10 @@ public sealed class SalesController(
         var utcEnd = localStart.AddDays(1).ToUniversalTime();
 
         var invoiceTotalToday = await db.SalesInvoices
-            .Where(x => x.InvoiceDateUtc >= utcStart && x.InvoiceDateUtc < utcEnd && x.RepairStatus == RepairStatus.Returned)
+            .Where(x =>
+                x.DeliveredAtUtc.HasValue && x.DeliveredAtUtc.Value >= utcStart && x.DeliveredAtUtc.Value < utcEnd &&
+                ((x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
+                 (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned))))
             .SumAsync(x => (decimal?)x.TotalAmount, cancellationToken) ?? 0;
         decimal collectedToday;
         decimal outstanding;
@@ -425,12 +494,13 @@ public sealed class SalesController(
                     payment.Status != PaymentStatus.Failed &&
                     payment.PaidAtUtc >= utcStart &&
                     payment.PaidAtUtc < utcEnd &&
-                    payment.SalesAllocations.Any(allocation =>
-                        allocation.Status == FinancialRecordStatus.Posted &&
-                        allocation.SalesInvoice.RepairStatus == RepairStatus.Returned))
+                    payment.SalesAllocations.Any(allocation => allocation.Status == FinancialRecordStatus.Posted))
                 .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
             var positions = await db.SalesInvoices.AsNoTracking()
-                .Where(invoice => invoice.RepairStatus == RepairStatus.Returned)
+                .Where(invoice =>
+                    invoice.SalesOrderStatus != SalesOrderStatus.Cancelled &&
+                    invoice.SalesOrderStatus != SalesOrderStatus.Returned &&
+                    invoice.RepairStatus != RepairStatus.Cancelled)
                 .Select(invoice => new
                 {
                     invoice.TotalAmount,
@@ -452,17 +522,20 @@ public sealed class SalesController(
         else
         {
             collectedToday = await db.SalesPayments
-                .Where(x => x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd && x.SalesInvoice.RepairStatus == RepairStatus.Returned)
+                .Where(x => x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd)
                 .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
             outstanding = await db.SalesInvoices
-                .Where(x => x.RepairStatus == RepairStatus.Returned && x.Status != InvoiceStatus.Paid)
+                .Where(x => x.Status != InvoiceStatus.Paid && x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned && x.RepairStatus != RepairStatus.Cancelled)
                 .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), cancellationToken) ?? 0m;
         }
         var activeRepairs = await db.SalesInvoices
             .Where(x => x.Type == SalesInvoiceType.Repair &&
-                x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled)
+                x.RepairStatus != RepairStatus.Delivered && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled)
             .SumAsync(x => x.Repairs.Count, cancellationToken);
-        const int readyForReturnRepairs = 0;
+        var readyForReturnRepairs = await db.SalesInvoices
+            .Where(x => x.Type == SalesInvoiceType.Repair &&
+                (x.RepairStatus == RepairStatus.AwaitingPickup || x.RepairStatus == RepairStatus.ReadyForReturn))
+            .SumAsync(x => x.Repairs.Count, cancellationToken);
 
         return Ok(new SalesSummary(invoiceTotalToday, collectedToday, outstanding, activeRepairs, readyForReturnRepairs));
     }
@@ -584,6 +657,12 @@ public sealed class SalesController(
 
         var now = DateTimeOffset.UtcNow;
         var invoiceDate = (request.InvoiceDateUtc ?? now).ToUniversalTime();
+        SalesOrderStatus? requestedSalesOrderStatus = request.Type == SalesInvoiceType.Sale
+            ? request.SalesOrderStatus ?? SalesOrderStatus.Delivered
+            : null;
+        if (requestedSalesOrderStatus is SalesOrderStatus.Cancelled or SalesOrderStatus.Returned)
+            return BadRequest(new { message = "Hóa đơn mới không thể bắt đầu ở trạng thái đã hủy hoặc đã trả hàng." });
+        var postSaleInventoryOnCreate = requestedSalesOrderStatus == SalesOrderStatus.Delivered;
         var invoice = new SalesInvoice
         {
             CompanyId = companyId,
@@ -595,13 +674,17 @@ public sealed class SalesController(
             CustomerEmail = customer.Email,
             CustomerAddress = customer.Address,
             InvoiceDateUtc = invoiceDate,
+            SalesOrderStatus = requestedSalesOrderStatus,
+            ConfirmedAtUtc = requestedSalesOrderStatus is SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery or SalesOrderStatus.Delivered ? invoiceDate : null,
+            DeliveredAtUtc = postSaleInventoryOnCreate ? invoiceDate : null,
             ExpectedReturnAtUtc = request.Type == SalesInvoiceType.Repair ? (request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoiceDate.AddDays(defaultRepairTurnaroundDays)) : null,
-            RepairStatus = NormalizeProcessingStatus(request.RepairStatus),
+            RepairStatus = request.Type == SalesInvoiceType.Repair ? NormalizeProcessingStatus(request.RepairStatus) : null,
             IsInstallment = request.IsInstallment,
             InstallmentProvider = installmentProviderName,
             InstallmentReference = Clean(request.InstallmentReference),
             InstallmentPaymentAccountId = request.IsInstallment ? request.InstallmentPaymentAccountId : null,
             PaymentDueDateUtc = request.PaymentDueDateUtc?.ToUniversalTime(),
+            DeliveryDebtReason = Clean(request.DeliveryDebtReason),
             Notes = Clean(request.Notes),
             PrintNotes = Clean(request.PrintNotes)
         };
@@ -623,12 +706,11 @@ public sealed class SalesController(
                 if (repairServices.Any(x => x.Amount < 0))
                     return BadRequest(new { message = $"Giá dịch vụ cho máy {repairRequest.DeviceModel} không hợp lệ." });
                 var repairServiceTypeIds = repairServices.Select(x => x.ServiceTypeId).Distinct().ToList();
-                if (repairServiceTypeIds.Count == 0)
-                    return BadRequest(new { message = $"Hãy chọn ít nhất một loại dịch vụ cho máy {repairRequest.DeviceModel}." });
-                if (!TryAddServiceTypeIds(repairServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
+                if (repairServiceTypeIds.Count > 0 && !TryAddServiceTypeIds(repairServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
                     return BadRequest(new { message = serviceTypeError });
 
                 var repairTotal = repairServices.Sum(x => x.Amount);
+                var repairStatus = NormalizeProcessingStatus(repairRequest.Status ?? invoice.RepairStatus);
                 var repair = new RepairOrder
                 {
                     CompanyId = companyId,
@@ -637,13 +719,23 @@ public sealed class SalesController(
                     SerialNumber = Clean(repairRequest.SerialNumber),
                     Accessories = Clean(repairRequest.Accessories),
                     DeviceCondition = Clean(repairRequest.DeviceCondition) ?? string.Empty,
-                    CustomerRequest = string.Empty,
-                    TechnicianAssessment = null,
+                    CustomerRequest = Clean(repairRequest.CustomerRequest) ?? string.Empty,
+                    TechnicianAssessment = Clean(repairRequest.TechnicianAssessment),
                     EstimatedCost = repairTotal,
                     ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc,
-                    Status = invoice.RepairStatus ?? RepairStatus.InProgress,
+                    Status = repairStatus,
+                    TechnicianUserId = currentUser.UserId,
+                    ReceivedAtUtc = invoiceDate,
                     Notes = Clean(repairRequest.Notes)
                 };
+                repair.StatusHistory.Add(new RepairStatusHistory
+                {
+                    CompanyId = companyId,
+                    ToStatus = repairStatus,
+                    ChangedAtUtc = invoiceDate,
+                    TechnicianUserId = currentUser.UserId,
+                    Reason = "Tiếp nhận thiết bị"
+                });
                 foreach (var service in repairServices)
                     repair.ServiceTypes.Add(new RepairOrderServiceType { CompanyId = companyId, ServiceTypeId = service.ServiceTypeId, Notes = Clean(service.Notes), WarrantyPeriod = Clean(service.WarrantyPeriod) ?? "3 tháng", Amount = service.Amount });
                 invoice.Repairs.Add(repair);
@@ -654,7 +746,7 @@ public sealed class SalesController(
                     Sku = "DICH-VU-SUA-CHUA",
                     Quantity = 1,
                     UnitName = "Dịch vụ",
-                    WarrantyPeriod = "Theo từng dịch vụ",
+                    WarrantyPeriod = "Không BH",
                     UnitPrice = repairTotal,
                     LineTotal = repairTotal,
                     Notes = Clean(repairRequest.DeviceCondition)
@@ -708,7 +800,7 @@ public sealed class SalesController(
                 if (!TryAddServiceTypeIds(lineServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
                     return BadRequest(new { message = serviceTypeError });
 
-                if (product?.TrackInventory == true)
+                if (product?.TrackInventory == true && postSaleInventoryOnCreate)
                 {
                     product.StockQuantity -= lineRequest.Quantity;
                     if (product.StockQuantity <= 0) product.Availability = ProductAvailability.OutOfStock;
@@ -727,6 +819,9 @@ public sealed class SalesController(
                 }
             }
         }
+
+        if (postSaleInventoryOnCreate)
+            invoice.InventoryPostedAtUtc = invoiceDate;
 
         foreach (var serviceTypeId in selectedInvoiceServiceTypeIds)
             invoice.ServiceTypes.Add(new SalesInvoiceServiceType { CompanyId = companyId, ServiceTypeId = serviceTypeId });
@@ -770,10 +865,28 @@ public sealed class SalesController(
         invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : invoice.Payments.Sum(x => x.Amount);
         if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
-            invoice.RepairStatus == RepairStatus.Returned;
+        var saleDeliveredWithOutstanding = invoice.Type == SalesInvoiceType.Sale &&
+            invoice.SalesOrderStatus == SalesOrderStatus.Delivered &&
+            immediatePaymentTotal < invoice.TotalAmount;
+        var requiresImmediateSettlement = (invoice.Type == SalesInvoiceType.Sale &&
+                invoice.SalesOrderStatus == SalesOrderStatus.Delivered &&
+                request.SettlementMode == SalesSettlementMode.FullPayment) ||
+            invoice.RepairStatus is RepairStatus.Delivered or RepairStatus.Returned;
         if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
+        if (request.SettlementMode == SalesSettlementMode.PayLater && immediatePaymentTotal > 0m)
+            return BadRequest(new { message = "Hình thức thanh toán sau không được kèm khoản thu tại thời điểm tạo hóa đơn." });
+        if (request.SettlementMode is SalesSettlementMode.Deposit or SalesSettlementMode.PartialPayment && immediatePaymentTotal <= 0m)
+            return BadRequest(new { message = "Hãy nhập số tiền thực nhận cho khoản cọc hoặc thanh toán một phần." });
+        if (saleDeliveredWithOutstanding && !invoice.IsInstallment)
+        {
+            if (!CanDeliverWithDebt())
+                return Forbid();
+            if (invoice.PaymentDueDateUtc is null)
+                return BadRequest(new { message = "Giao hàng còn công nợ cần ngày đến hạn thanh toán." });
+            if (string.IsNullOrWhiteSpace(invoice.DeliveryDebtReason))
+                return BadRequest(new { message = "Giao hàng còn công nợ cần lý do được ghi vào nhật ký kiểm toán." });
+        }
         if (invoice.IsInstallment && immediatePaymentTotal <= 0)
             return BadRequest(new { message = "Hóa đơn trả góp cần nhập số tiền mặt khách trả trước." });
         if (invoice.IsInstallment && immediatePaymentTotal >= invoice.TotalAmount)
@@ -811,13 +924,24 @@ public sealed class SalesController(
         }
         invoice.Status = ResolveStatus(invoice.TotalAmount, immediatePaymentTotal);
 
-        if (IsProcessed(invoice))
+        if (IsRevenueEligible(invoice))
         {
             customer.TotalSpent += invoice.TotalAmount;
-            customer.LastPurchaseAtUtc = invoice.InvoiceDateUtc;
+            customer.LastPurchaseAtUtc = invoice.DeliveredAtUtc ?? invoice.InvoiceDateUtc;
         }
+        if (invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus.HasValue)
+            invoice.StatusHistory.Add(new SalesStatusHistory
+            {
+                CompanyId = companyId,
+                ToStatus = invoice.SalesOrderStatus.Value,
+                ChangedAtUtc = invoice.SalesOrderStatus == SalesOrderStatus.Delivered ? invoice.DeliveredAtUtc ?? invoiceDate : invoiceDate,
+                Reason = invoice.SalesOrderStatus == SalesOrderStatus.Delivered ? "Tạo và bàn giao đơn bán hàng" : "Tạo đơn bán hàng"
+            });
         db.SalesInvoices.Add(invoice);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (invoice.Type == SalesInvoiceType.Sale && request.ReserveInventory && invoice.SalesOrderStatus != SalesOrderStatus.Delivered)
+            await ReserveAllProductLinesAsync(invoice, invoiceDate, "Giữ hàng khi tạo đơn", cancellationToken);
 
         if (financialPayments.IsFinancialCoreWriter)
         {
@@ -830,7 +954,7 @@ public sealed class SalesController(
                     invoice.Type == SalesInvoiceType.Repair
                         ? FinancialBusinessSource.Repair
                         : FinancialBusinessSource.Sale,
-                    invoice.IsInstallment
+                    invoice.IsInstallment || invoice.SalesOrderStatus != SalesOrderStatus.Delivered
                         ? FinancialPaymentPurpose.Deposit
                         : FinancialPaymentPurpose.ImmediatePayment,
                     request.Payments
@@ -849,11 +973,341 @@ public sealed class SalesController(
             invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
             await db.SaveChangesAsync(cancellationToken);
         }
+        if (invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus == SalesOrderStatus.Delivered)
+            await RecognizeSaleRevenueAsync(invoice, invoice.DeliveredAtUtc ?? invoiceDate, financialIdempotencyKey!, cancellationToken);
         if (documentClaim is not null)
             await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
+    }
+
+    [Authorize]
+    [HttpPost("{id:guid}/confirm")]
+    public async Task<ActionResult<SalesInvoiceDetails>> Confirm(
+        Guid id,
+        ConfirmSalesInvoiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!CanPerform(Permissions.SalesConfirm, Permissions.SalesManage)) return Forbid();
+        var key = GetFinancialIdempotencyKey();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Nghiệp vụ xác nhận đơn chỉ hoạt động trên Financial Core.", code = "financial_core_required" });
+        if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"sales-confirm:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+        if (invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus is SalesOrderStatus.Delivered or SalesOrderStatus.Returned or SalesOrderStatus.Cancelled)
+        {
+            return Conflict(new
+            {
+                message = "Đơn đã bàn giao/đóng không được sửa trực tiếp. Hãy dùng nghiệp vụ trả hàng, điều chỉnh hoặc hoàn tiền riêng.",
+                code = "closed_sales_order_is_immutable"
+            });
+        }
+        if (invoice.Type != SalesInvoiceType.Sale)
+            return BadRequest(new { message = "Chỉ hóa đơn bán hàng sử dụng nghiệp vụ xác nhận đơn." });
+        if (invoice.SalesOrderStatus != SalesOrderStatus.Draft)
+            return Conflict(new { message = "Chỉ đơn nháp mới có thể xác nhận.", code = "invalid_sales_transition" });
+
+        var confirmedAtUtc = (request.ConfirmedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        TransitionSalesStatus(invoice, SalesOrderStatus.Confirmed, confirmedAtUtc, request.Reason ?? "Xác nhận đơn bán hàng");
+        invoice.ConfirmedAtUtc = confirmedAtUtc;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
+    [Authorize]
+    [HttpPost("{id:guid}/reserve")]
+    public async Task<ActionResult<SalesInvoiceDetails>> Reserve(
+        Guid id,
+        ReserveSalesInvoiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!CanPerform(Permissions.SalesReserve, Permissions.InventoryManage)) return Forbid();
+        var key = GetFinancialIdempotencyKey();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Nghiệp vụ giữ hàng chỉ hoạt động trên Financial Core.", code = "financial_core_required" });
+        if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"sales-reserve:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices
+            .Include(item => item.Lines)
+            .Include(item => item.InventoryReservations)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+        if (invoice.Type != SalesInvoiceType.Sale || invoice.SalesOrderStatus is not (SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery))
+            return Conflict(new { message = "Đơn phải được xác nhận và chưa bàn giao trước khi giữ hàng.", code = "invalid_sales_transition" });
+
+        var reservedAtUtc = (request.ReservedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var requestedLines = request.Lines?.ToDictionary(item => item.SalesInvoiceLineId) ?? [];
+        foreach (var existing in invoice.InventoryReservations.Where(item => item.Status == SalesReservationStatus.Active))
+        {
+            existing.Status = SalesReservationStatus.Released;
+            existing.ReleasedAtUtc = reservedAtUtc;
+            existing.Reason = "Thay thế lần giữ hàng";
+            if (existing.ProductSerialId.HasValue)
+            {
+                var existingSerial = await db.ProductSerials.SingleAsync(item => item.Id == existing.ProductSerialId.Value, cancellationToken);
+                if (existingSerial.Status == ProductSerialStatus.Reserved)
+                {
+                    existingSerial.Status = ProductSerialStatus.InStock;
+                    existingSerial.SalesInvoiceLineId = null;
+                }
+            }
+        }
+
+        foreach (var line in invoice.Lines.Where(item => item.ProductId.HasValue))
+        {
+            var input = requestedLines.GetValueOrDefault(line.Id);
+            var quantity = input?.Quantity ?? line.Quantity;
+            if (quantity <= 0m || quantity > line.Quantity)
+                return BadRequest(new { message = $"Số lượng giữ cho {line.ProductName} không hợp lệ." });
+
+            var product = await db.Products
+                .FromSqlInterpolated($"SELECT * FROM \"Products\" WHERE \"Id\" = {line.ProductId!.Value} FOR UPDATE")
+                .SingleAsync(cancellationToken);
+            if (!product.TrackInventory) continue;
+            var reservedElsewhere = await db.SalesInventoryReservations
+                .Where(item => item.ProductId == product.Id && item.SalesInvoiceId != invoice.Id && item.Status == SalesReservationStatus.Active)
+                .SumAsync(item => item.Quantity, cancellationToken);
+            if (product.StockQuantity - reservedElsewhere < quantity)
+                return Conflict(new { message = $"Sản phẩm {product.Name} không đủ số lượng khả dụng để giữ hàng.", code = "insufficient_available_stock" });
+
+            var serialNumbers = NormalizeSerialNumbers(input?.SerialNumbers);
+            if (serialNumbers.Count > 0)
+            {
+                if (quantity != decimal.Truncate(quantity) || serialNumbers.Count != (int)quantity)
+                    return BadRequest(new { message = $"Số serial của {product.Name} phải bằng số lượng giữ." });
+                var serials = await db.ProductSerials
+                    .Where(item => item.ProductId == product.Id && serialNumbers.Contains(item.SerialNumber))
+                    .ToListAsync(cancellationToken);
+                if (serials.Count != serialNumbers.Count || serials.Any(item => item.Status != ProductSerialStatus.InStock))
+                    return Conflict(new { message = $"Có serial của {product.Name} không còn sẵn trong kho.", code = "serial_not_available" });
+                foreach (var serial in serials)
+                {
+                    serial.Status = ProductSerialStatus.Reserved;
+                    serial.SalesInvoiceLineId = line.Id;
+                    var reservation = NewReservation(invoice, line, 1m, reservedAtUtc, request.Reason, serial.Id);
+                    invoice.InventoryReservations.Add(reservation);
+                    db.Entry(reservation).State = EntityState.Added;
+                }
+            }
+            else
+            {
+                var reservation = NewReservation(invoice, line, quantity, reservedAtUtc, request.Reason, null);
+                invoice.InventoryReservations.Add(reservation);
+                db.Entry(reservation).State = EntityState.Added;
+            }
+        }
+
+        TransitionSalesStatus(invoice, SalesOrderStatus.AwaitingDelivery, reservedAtUtc, request.Reason ?? "Giữ hàng chờ bàn giao");
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
+    [Authorize]
+    [HttpPost("{id:guid}/deliver")]
+    public async Task<ActionResult<SalesInvoiceDetails>> Deliver(
+        Guid id,
+        DeliverSalesInvoiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!CanPerform(Permissions.SalesDeliver, Permissions.InventoryManage)) return Forbid();
+        var key = GetFinancialIdempotencyKey();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Nghiệp vụ bàn giao chỉ hoạt động trên Financial Core.", code = "financial_core_required" });
+        if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"sales-deliver:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices
+            .Include(item => item.Lines)
+            .Include(item => item.InventoryReservations)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+        if (invoice.Type != SalesInvoiceType.Sale || invoice.SalesOrderStatus is not (SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery))
+            return Conflict(new { message = "Chỉ đơn đã xác nhận và chưa bàn giao mới có thể xuất kho.", code = "invalid_sales_transition" });
+
+        var deliveredAtUtc = (request.DeliveredAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        var newPayments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
+        if (paymentState.SettledAmount + newPayments.Sum(item => item.Amount) > invoice.TotalAmount)
+            return Conflict(new { message = "Khoản thu khi bàn giao vượt số tiền còn phải thu.", code = "payment_exceeds_outstanding" });
+        if (newPayments.Count > 0)
+        {
+            paymentState = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    FinancialBusinessSource.Sale,
+                    FinancialPaymentPurpose.ImmediatePayment,
+                    newPayments.Select(ToFinancialDraft).ToList(),
+                    $"{key}:payment",
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+        }
+
+        var outstanding = Math.Max(0m, invoice.TotalAmount - paymentState.SettledAmount);
+        if (outstanding > 0m)
+        {
+            if (!CanDeliverWithDebt()) return Forbid();
+            if (request.PaymentDueDateUtc is null)
+                return BadRequest(new { message = "Bàn giao còn công nợ cần ngày đến hạn thanh toán." });
+            if (string.IsNullOrWhiteSpace(request.DebtReason))
+                return BadRequest(new { message = "Bàn giao còn công nợ cần lý do phê duyệt." });
+            invoice.PaymentDueDateUtc = request.PaymentDueDateUtc.Value.ToUniversalTime();
+            invoice.DeliveryDebtReason = request.DebtReason.Trim();
+        }
+
+        var deliveryLines = request.Lines?.ToDictionary(item => item.SalesInvoiceLineId) ?? [];
+        foreach (var line in invoice.Lines.Where(item => item.ProductId.HasValue))
+        {
+            var product = await db.Products
+                .FromSqlInterpolated($"SELECT * FROM \"Products\" WHERE \"Id\" = {line.ProductId!.Value} FOR UPDATE")
+                .SingleAsync(cancellationToken);
+            if (!product.TrackInventory) continue;
+            var reservedElsewhere = await db.SalesInventoryReservations
+                .Where(item => item.ProductId == product.Id && item.SalesInvoiceId != invoice.Id && item.Status == SalesReservationStatus.Active)
+                .SumAsync(item => item.Quantity, cancellationToken);
+            if (product.StockQuantity - reservedElsewhere < line.Quantity)
+                return Conflict(new { message = $"Sản phẩm {product.Name} không đủ tồn khả dụng để bàn giao.", code = "insufficient_available_stock" });
+
+            var serialNumbers = NormalizeSerialNumbers(deliveryLines.GetValueOrDefault(line.Id)?.SerialNumbers);
+            var reservedSerialIds = invoice.InventoryReservations
+                .Where(item => item.SalesInvoiceLineId == line.Id && item.Status == SalesReservationStatus.Active && item.ProductSerialId.HasValue)
+                .Select(item => item.ProductSerialId!.Value)
+                .ToList();
+            var hasSerialInventory = await db.ProductSerials.AnyAsync(item =>
+                item.ProductId == product.Id &&
+                (item.Status == ProductSerialStatus.InStock || item.Status == ProductSerialStatus.Reserved),
+                cancellationToken);
+            List<ProductSerial> serials = [];
+            if (serialNumbers.Count > 0)
+            {
+                serials = await db.ProductSerials.Where(item => item.ProductId == product.Id && serialNumbers.Contains(item.SerialNumber)).ToListAsync(cancellationToken);
+            }
+            else if (reservedSerialIds.Count > 0)
+            {
+                serials = await db.ProductSerials.Where(item => reservedSerialIds.Contains(item.Id)).ToListAsync(cancellationToken);
+            }
+            if (hasSerialInventory)
+            {
+                if (line.Quantity != decimal.Truncate(line.Quantity) || serials.Count != (int)line.Quantity)
+                    return BadRequest(new { message = $"Hãy chọn đủ serial để bàn giao {product.Name}." });
+                if (serials.Any(item => item.Status != ProductSerialStatus.InStock && !(item.Status == ProductSerialStatus.Reserved && reservedSerialIds.Contains(item.Id))))
+                    return Conflict(new { message = $"Có serial của {product.Name} không còn hợp lệ để bàn giao.", code = "serial_not_available" });
+                foreach (var serial in serials)
+                {
+                    serial.Status = ProductSerialStatus.Sold;
+                    serial.SalesInvoiceLineId = line.Id;
+                    serial.SoldAtUtc = deliveredAtUtc;
+                }
+                line.SerialNumbersJson = JsonSerializer.Serialize(serials.Select(item => item.SerialNumber).OrderBy(item => item));
+            }
+
+            product.StockQuantity -= line.Quantity;
+            product.Availability = product.StockQuantity > 0m ? ProductAvailability.InStock : ProductAvailability.OutOfStock;
+            product.ConcurrencyToken = Guid.NewGuid();
+            db.StockMovements.Add(new StockMovement
+            {
+                CompanyId = invoice.CompanyId,
+                ProductId = product.Id,
+                Type = StockMovementType.Sale,
+                Quantity = -line.Quantity,
+                UnitCost = product.CostPrice,
+                ReferenceType = nameof(SalesInvoice),
+                ReferenceId = invoice.Id,
+                Notes = invoice.Number,
+                OccurredAtUtc = deliveredAtUtc
+            });
+        }
+
+        foreach (var reservation in invoice.InventoryReservations.Where(item => item.Status == SalesReservationStatus.Active))
+        {
+            reservation.Status = SalesReservationStatus.Fulfilled;
+            reservation.FulfilledAtUtc = deliveredAtUtc;
+        }
+        invoice.InventoryPostedAtUtc = deliveredAtUtc;
+        invoice.DeliveredAtUtc = deliveredAtUtc;
+        invoice.PaidAmount = paymentState.SettledAmount;
+        invoice.Status = ResolveStatus(invoice.TotalAmount, paymentState.SettledAmount);
+        TransitionSalesStatus(invoice, SalesOrderStatus.Delivered, deliveredAtUtc, outstanding > 0m ? invoice.DeliveryDebtReason! : "Bàn giao và xuất kho");
+        await db.SaveChangesAsync(cancellationToken);
+        await RecognizeSaleRevenueAsync(invoice, deliveredAtUtc, key, cancellationToken);
+
+        if (invoice.CustomerId.HasValue)
+        {
+            var customer = await db.Customers.SingleAsync(item => item.Id == invoice.CustomerId.Value, cancellationToken);
+            customer.TotalSpent += invoice.TotalAmount;
+            customer.LastPurchaseAtUtc = deliveredAtUtc;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
+    [Authorize(Policy = Permissions.SalesRead)]
+    [HttpGet("{id:guid}/financial-summary")]
+    public async Task<ActionResult<SalesFinancialSummary>> GetFinancialSummary(Guid id, CancellationToken cancellationToken)
+    {
+        var invoice = await db.SalesInvoices.AsNoTracking().SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+        var paymentState = await financialPayments.GetSalesAsync(id, cancellationToken);
+        var revenueEvents = await db.RevenueEvents.AsNoTracking()
+            .Where(item => item.SalesInvoiceId == id)
+            .Select(item => new { item.EventType, item.Amount })
+            .ToListAsync(cancellationToken);
+        var revenue = FinancialInvariantCalculator.CalculateRevenue(
+            revenueEvents.Where(item => item.EventType == RevenueEventType.Recognition).Sum(item => item.Amount),
+            revenueEvents.Where(item => item.EventType == RevenueEventType.Adjustment).Sum(item => item.Amount),
+            revenueEvents.Where(item => item.EventType == RevenueEventType.Reversal).Sum(item => item.Amount));
+        var outstanding = Math.Max(0m, invoice.TotalAmount - paymentState.SettledAmount);
+        return Ok(new SalesFinancialSummary(
+            invoice.Id,
+            invoice.TotalAmount,
+            paymentState.SettledAmount,
+            outstanding,
+            paymentState.ScheduledAmount,
+            revenue,
+            ResolvePaymentStatus(invoice.TotalAmount, paymentState.SettledAmount),
+            invoice.SalesOrderStatus,
+            invoice.DeliveredAtUtc,
+            invoice.PaymentDueDateUtc));
     }
 
     [Authorize(Policy = Permissions.SalesManage)]
@@ -874,6 +1328,7 @@ public sealed class SalesController(
         var selectedInvoiceServiceTypeIds = new HashSet<Guid>();
         var invoice = await db.SalesInvoices
             .Include(x => x.Lines)
+            .Include(x => x.InventoryReservations)
             .Include(x => x.Discounts)
             .Include(x => x.Payments)
             .Include(x => x.Repairs).ThenInclude(x => x.ServiceTypes)
@@ -893,7 +1348,12 @@ public sealed class SalesController(
         if (financialPayments.IsFinancialCoreWriter)
         {
             existingCoreState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
-            if (existingCoreState.SettledAmount > 0m)
+            var hasPostedBusinessOperation =
+                invoice.InventoryPostedAtUtc.HasValue ||
+                invoice.RevenueRecognizedAtUtc.HasValue ||
+                invoice.SalesOrderStatus is SalesOrderStatus.Delivered or SalesOrderStatus.Returned or SalesOrderStatus.Cancelled ||
+                (invoice.Type == SalesInvoiceType.Repair && invoice.RepairStatus is not (null or RepairStatus.Received));
+            if (existingCoreState.SettledAmount > 0m || hasPostedBusinessOperation)
                 return await UpdatePostedSalesOperationsAsync(invoice, request, existingCoreState, financialIdempotencyKey!, cancellationToken);
         }
         var financialEffectiveAtUtc = request.Payments
@@ -948,7 +1408,7 @@ public sealed class SalesController(
             }
         }
         var oldTotal = invoice.TotalAmount;
-        var oldWasProcessed = IsProcessed(invoice);
+        var oldWasProcessed = IsRevenueEligible(invoice);
         var oldCustomer = invoice.CustomerId.HasValue
             ? await db.Customers.SingleOrDefaultAsync(x => x.Id == invoice.CustomerId.Value, cancellationToken)
             : null;
@@ -977,18 +1437,32 @@ public sealed class SalesController(
         var oldProductLines = invoice.Lines.Where(x => x.ProductId.HasValue).ToList();
         var oldProductIds = oldProductLines.Select(x => x.ProductId!.Value).Distinct().ToList();
         var oldProducts = await db.Products.Where(x => oldProductIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, cancellationToken);
-        foreach (var oldLine in oldProductLines)
-        {
-            if (oldProducts.TryGetValue(oldLine.ProductId!.Value, out var product) && product.TrackInventory)
-            {
-                product.StockQuantity += oldLine.Quantity;
-                if (product.StockQuantity > 0) product.Availability = ProductAvailability.InStock;
-            }
-        }
-
         var oldMovements = await db.StockMovements.Where(x =>
             x.ReferenceType == nameof(SalesInvoice) && x.ReferenceId == invoice.Id && x.Type == StockMovementType.Sale)
             .ToListAsync(cancellationToken);
+        foreach (var oldMovement in oldMovements)
+        {
+            if (oldProducts.TryGetValue(oldMovement.ProductId, out var product) && product.TrackInventory)
+            {
+                product.StockQuantity += Math.Abs(oldMovement.Quantity);
+                if (product.StockQuantity > 0) product.Availability = ProductAvailability.InStock;
+            }
+        }
+        foreach (var reservation in invoice.InventoryReservations.Where(item => item.Status == SalesReservationStatus.Active))
+        {
+            reservation.Status = SalesReservationStatus.Released;
+            reservation.ReleasedAtUtc = DateTimeOffset.UtcNow;
+            reservation.Reason = "Giải phóng do chỉnh sửa đơn hàng";
+            if (!reservation.ProductSerialId.HasValue) continue;
+            var serial = await db.ProductSerials.SingleOrDefaultAsync(
+                item => item.Id == reservation.ProductSerialId.Value,
+                cancellationToken);
+            if (serial?.Status == ProductSerialStatus.Reserved)
+            {
+                serial.Status = ProductSerialStatus.InStock;
+                serial.SalesInvoiceLineId = null;
+            }
+        }
         var customerId = customer.Id;
         var oldCustomerId = oldCustomer?.Id;
         db.StockMovements.RemoveRange(oldMovements);
@@ -1028,7 +1502,9 @@ public sealed class SalesController(
         invoice.ExpectedReturnAtUtc = request.Type == SalesInvoiceType.Repair
             ? request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc ?? invoice.InvoiceDateUtc.AddDays(defaultRepairTurnaroundDays)
             : null;
-        invoice.RepairStatus = NormalizeProcessingStatus(request.RepairStatus ?? invoice.RepairStatus);
+        invoice.RepairStatus = request.Type == SalesInvoiceType.Repair
+            ? NormalizeProcessingStatus(request.RepairStatus ?? invoice.RepairStatus)
+            : null;
         invoice.IsInstallment = request.IsInstallment;
         invoice.InstallmentProvider = installmentProviderName;
         invoice.InstallmentReference = Clean(request.InstallmentReference);
@@ -1061,12 +1537,11 @@ public sealed class SalesController(
                 if (repairServices.Any(x => x.Amount < 0))
                     return BadRequest(new { message = $"Giá dịch vụ cho máy {repairRequest.DeviceModel} không hợp lệ." });
                 var repairServiceTypeIds = repairServices.Select(x => x.ServiceTypeId).Distinct().ToList();
-                if (repairServiceTypeIds.Count == 0)
-                    return BadRequest(new { message = $"Hãy chọn ít nhất một loại dịch vụ cho máy {repairRequest.DeviceModel}." });
-                if (!TryAddServiceTypeIds(repairServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
+                if (repairServiceTypeIds.Count > 0 && !TryAddServiceTypeIds(repairServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
                     return BadRequest(new { message = serviceTypeError });
                 var repairTotal = repairServices.Sum(x => x.Amount);
                 rebuiltSubtotal += repairTotal;
+                var repairStatus = invoice.RepairStatus ?? RepairStatus.Received;
                 var repair = new RepairOrder
                 {
                     CompanyId = companyId,
@@ -1075,13 +1550,21 @@ public sealed class SalesController(
                     SerialNumber = Clean(repairRequest.SerialNumber),
                     Accessories = Clean(repairRequest.Accessories),
                     DeviceCondition = Clean(repairRequest.DeviceCondition) ?? string.Empty,
-                    CustomerRequest = string.Empty,
-                    TechnicianAssessment = null,
+                    CustomerRequest = Clean(repairRequest.CustomerRequest) ?? string.Empty,
+                    TechnicianAssessment = Clean(repairRequest.TechnicianAssessment),
                     EstimatedCost = repairTotal,
-                    ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc,
-                    Status = invoice.RepairStatus ?? RepairStatus.InProgress,
+                    ExpectedReturnAtUtc = repairRequest.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc,
+                    Status = repairStatus,
+                    ReceivedAtUtc = invoice.InvoiceDateUtc,
                     Notes = Clean(repairRequest.Notes)
                 };
+                repair.StatusHistory.Add(new RepairStatusHistory
+                {
+                    CompanyId = companyId,
+                    ToStatus = repairStatus,
+                    ChangedAtUtc = invoice.InvoiceDateUtc,
+                    Reason = "Cập nhật thông tin tiếp nhận"
+                });
                 foreach (var service in repairServices)
                     db.RepairOrderServiceTypes.Add(new RepairOrderServiceType
                     {
@@ -1101,7 +1584,7 @@ public sealed class SalesController(
                     Sku = "DICH-VU-SUA-CHUA",
                     Quantity = 1,
                     UnitName = "Dịch vụ",
-                    WarrantyPeriod = "Theo từng dịch vụ",
+                    WarrantyPeriod = "Không BH",
                     UnitPrice = repairTotal,
                     LineTotal = repairTotal,
                     Notes = Clean(repairRequest.DeviceCondition)
@@ -1152,7 +1635,7 @@ public sealed class SalesController(
                 }
                 if (!TryAddServiceTypeIds(lineServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out serviceTypeError))
                     return BadRequest(new { message = serviceTypeError });
-                if (product?.TrackInventory == true)
+                if (product?.TrackInventory == true && invoice.SalesOrderStatus == SalesOrderStatus.Delivered)
                 {
                     product.StockQuantity -= lineRequest.Quantity;
                     if (product.StockQuantity <= 0) product.Availability = ProductAvailability.OutOfStock;
@@ -1220,8 +1703,10 @@ public sealed class SalesController(
         invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : immediatePaymentTotal;
         if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
-            invoice.RepairStatus == RepairStatus.Returned;
+        var requiresImmediateSettlement = (invoice.Type == SalesInvoiceType.Sale &&
+                (invoice.SalesOrderStatus is null or SalesOrderStatus.Delivered) &&
+                request.SettlementMode == SalesSettlementMode.FullPayment) ||
+            invoice.RepairStatus is RepairStatus.Delivered or RepairStatus.Returned;
         if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
         if (invoice.IsInstallment && immediatePaymentTotal <= 0)
@@ -1262,7 +1747,7 @@ public sealed class SalesController(
         }
         invoice.Status = ResolveStatus(invoice.TotalAmount, immediatePaymentTotal);
 
-        var newContribution = IsProcessed(invoice) ? invoice.TotalAmount : 0;
+        var newContribution = IsRevenueEligible(invoice) ? invoice.TotalAmount : 0;
         var oldContribution = oldWasProcessed ? oldTotal : 0;
         if (oldCustomer?.Id == customer.Id)
             customer.TotalSpent = Math.Max(0, customer.TotalSpent - oldContribution) + newContribution;
@@ -1271,7 +1756,7 @@ public sealed class SalesController(
             if (oldCustomer is not null) oldCustomer.TotalSpent = Math.Max(0, oldCustomer.TotalSpent - oldContribution);
             customer.TotalSpent += newContribution;
         }
-        if (IsProcessed(invoice)) customer.LastPurchaseAtUtc = invoice.InvoiceDateUtc;
+        if (IsRevenueEligible(invoice)) customer.LastPurchaseAtUtc = invoice.DeliveredAtUtc ?? invoice.InvoiceDateUtc;
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         if (financialPayments.IsFinancialCoreWriter)
@@ -1285,7 +1770,7 @@ public sealed class SalesController(
                     invoice.Type == SalesInvoiceType.Repair
                         ? FinancialBusinessSource.Repair
                         : FinancialBusinessSource.Sale,
-                    invoice.IsInstallment
+                    invoice.IsInstallment || invoice.SalesOrderStatus is not (null or SalesOrderStatus.Delivered)
                         ? FinancialPaymentPurpose.Deposit
                         : FinancialPaymentPurpose.ImmediatePayment,
                     request.Payments
@@ -1451,12 +1936,319 @@ public sealed class SalesController(
             "Phương thức thanh toán hiện có không thể cập nhật từ biểu mẫu phiếu sửa chữa.")
     };
 
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/diagnose")]
+    public Task<ActionResult<SalesInvoiceDetails>> DiagnoseRepair(
+        Guid id,
+        RepairWorkflowRequest request,
+        CancellationToken cancellationToken) =>
+        TransitionRepairAsync(id, request, RepairStatus.Diagnosing, Permissions.RepairDiagnose, cancellationToken);
+
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/quote")]
+    public Task<ActionResult<SalesInvoiceDetails>> QuoteRepair(
+        Guid id,
+        RepairWorkflowRequest request,
+        CancellationToken cancellationToken) =>
+        TransitionRepairAsync(id, request, RepairStatus.AwaitingCustomerApproval, Permissions.RepairQuote, cancellationToken);
+
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/approve")]
+    public Task<ActionResult<SalesInvoiceDetails>> ApproveRepair(
+        Guid id,
+        RepairWorkflowRequest request,
+        CancellationToken cancellationToken) =>
+        TransitionRepairAsync(id, request, RepairStatus.Repairing, Permissions.RepairApprove, cancellationToken);
+
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/complete")]
+    public Task<ActionResult<SalesInvoiceDetails>> CompleteRepair(
+        Guid id,
+        RepairWorkflowRequest request,
+        CancellationToken cancellationToken) =>
+        TransitionRepairAsync(id, request, RepairStatus.AwaitingPickup, Permissions.RepairComplete, cancellationToken);
+
+    private async Task<ActionResult<SalesInvoiceDetails>> TransitionRepairAsync(
+        Guid id,
+        RepairWorkflowRequest request,
+        RepairStatus target,
+        string permission,
+        CancellationToken cancellationToken)
+    {
+        if (!CanPerform(permission, Permissions.SalesManage)) return Forbid();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Quy trình sửa chữa mới chỉ hoạt động trên Financial Core.", code = "financial_core_required" });
+        var key = GetFinancialIdempotencyKey();
+        if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"repair-{target}:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices
+            .Include(item => item.Repairs).ThenInclude(item => item.StatusHistory)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+        if (invoice.Type != SalesInvoiceType.Repair)
+            return BadRequest(new { message = "Chứng từ không phải phiếu sửa chữa." });
+
+        var selectedIds = request.RepairOrderIds?.Distinct().ToHashSet() ?? [];
+        var repairs = selectedIds.Count == 0
+            ? invoice.Repairs.ToList()
+            : invoice.Repairs.Where(item => selectedIds.Contains(item.Id)).ToList();
+        if (repairs.Count == 0 || (selectedIds.Count > 0 && repairs.Count != selectedIds.Count))
+            return BadRequest(new { message = "Danh sách máy sửa chữa không hợp lệ." });
+
+        var effectiveAtUtc = (request.EffectiveAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        foreach (var repair in repairs)
+        {
+            if (!CanTransitionRepair(repair.Status, target))
+                return Conflict(new { message = $"Máy {repair.DeviceModel} không thể chuyển từ {repair.Status} sang {target}.", code = "invalid_repair_transition" });
+            if (!string.IsNullOrWhiteSpace(request.TechnicianAssessment))
+                repair.TechnicianAssessment = request.TechnicianAssessment.Trim();
+            TransitionRepairStatus(repair, target, effectiveAtUtc, request.Reason, currentUser.UserId);
+        }
+
+        invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/deliver")]
+    public async Task<ActionResult<SalesInvoiceDetails>> DeliverRepair(
+        Guid id,
+        DeliverRepairRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!CanPerform(Permissions.RepairDeliver, Permissions.SalesManage)) return Forbid();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Nghiệp vụ trả máy chỉ hoạt động trên Financial Core.", code = "financial_core_required" });
+        var key = GetFinancialIdempotencyKey();
+        if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"repair-deliver:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices
+            .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
+            .Include(item => item.Repairs).ThenInclude(item => item.StatusHistory)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (invoice is null) return NotFound();
+        if (invoice.Type != SalesInvoiceType.Repair)
+            return BadRequest(new { message = "Chứng từ không phải phiếu sửa chữa." });
+        if (invoice.Repairs.Count == 0 || invoice.Repairs.Any(item => item.Status is not (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn)))
+            return Conflict(new { message = "Chỉ có thể trả máy khi toàn bộ thiết bị đã sửa xong và đang chờ khách nhận.", code = "invalid_repair_transition" });
+
+        var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        var payments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
+        var paymentAmount = payments.Sum(item => item.Amount);
+        if (paymentState.SettledAmount + paymentAmount > invoice.TotalAmount)
+            return BadRequest(new { message = "Khoản thu vượt số tiền còn phải thu của phiếu sửa chữa." });
+        var remaining = invoice.TotalAmount - paymentState.SettledAmount - paymentAmount;
+        if (remaining > 0m)
+        {
+            if (!CanDeliverRepairWithDebt()) return Forbid();
+            if (!request.PaymentDueDateUtc.HasValue)
+                return BadRequest(new { message = "Trả máy còn công nợ cần ngày đến hạn thanh toán." });
+            if (string.IsNullOrWhiteSpace(request.DebtReason))
+                return BadRequest(new { message = "Trả máy còn công nợ cần lý do phê duyệt." });
+        }
+
+        if (payments.Count > 0)
+        {
+            paymentState = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    FinancialBusinessSource.Repair,
+                    FinancialPaymentPurpose.ImmediatePayment,
+                    payments.Select(ToFinancialDraft).ToList(),
+                    $"{key}:payment",
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+        }
+
+        var deliveredAtUtc = (request.DeliveredAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        foreach (var repair in invoice.Repairs)
+            TransitionRepairStatus(repair, RepairStatus.Delivered, deliveredAtUtc, request.Reason ?? "Bàn giao thiết bị cho khách", currentUser.UserId);
+        invoice.RepairStatus = RepairStatus.Delivered;
+        invoice.DeliveredAtUtc = deliveredAtUtc;
+        invoice.PaymentDueDateUtc = remaining > 0m ? request.PaymentDueDateUtc?.ToUniversalTime() : null;
+        invoice.DeliveryDebtReason = remaining > 0m ? Clean(request.DebtReason) : null;
+        invoice.PaidAmount = paymentState.SettledAmount;
+        invoice.Status = ResolveStatus(invoice.TotalAmount, paymentState.SettledAmount);
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await RecognizeRepairRevenueAsync(invoice, deliveredAtUtc, key, cancellationToken);
+        if (invoice.CustomerId.HasValue)
+        {
+            var customer = await db.Customers.SingleOrDefaultAsync(item => item.Id == invoice.CustomerId.Value, cancellationToken);
+            if (customer is not null)
+            {
+                customer.TotalSpent += invoice.TotalAmount;
+                customer.LastPurchaseAtUtc = deliveredAtUtc;
+            }
+        }
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
+    [Authorize]
+    [HttpPost("{id:guid}/cancel")]
+    public async Task<ActionResult<SalesInvoiceDetails>> Cancel(
+        Guid id,
+        CancelSalesInvoiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!financialPayments.IsFinancialCoreWriter)
+        {
+            return Conflict(new
+            {
+                message = "Nghiệp vụ hủy chứng từ chỉ hoạt động trên Financial Core.",
+                code = "financial_core_required"
+            });
+        }
+
+        var reason = Clean(request.Reason);
+        if (reason is null)
+            return BadRequest(new { message = "Hủy chứng từ cần lý do để lưu nhật ký kiểm toán." });
+        var key = GetFinancialIdempotencyKey();
+        if (key is null)
+            return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"sales-cancel:{id:N}", key, request, cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        var invoice = await db.SalesInvoices
+            .Include(item => item.InventoryReservations)
+            .Include(item => item.Discounts)
+            .Include(item => item.StatusHistory)
+            .Include(item => item.Repairs).ThenInclude(item => item.StatusHistory)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (invoice is null) return NotFound();
+
+        var cancelPermission = invoice.Type == SalesInvoiceType.Repair
+            ? Permissions.RepairCancel
+            : Permissions.SalesCancel;
+        if (!CanPerform(cancelPermission, Permissions.SalesManage)) return Forbid();
+
+        var alreadyCancelled = invoice.Type == SalesInvoiceType.Repair
+            ? invoice.RepairStatus == RepairStatus.Cancelled
+            : invoice.SalesOrderStatus == SalesOrderStatus.Cancelled;
+        if (alreadyCancelled)
+        {
+            await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(id, cancellationToken);
+        }
+
+        var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        if (paymentState.SettledAmount > 0m)
+        {
+            return Conflict(new
+            {
+                message = "Chứng từ đã phát sinh tiền thực thu. Hãy xử lý credit note và hoàn/đảo giao dịch trước khi hủy.",
+                code = "financial_refund_required"
+            });
+        }
+        if (invoice.InventoryPostedAtUtc.HasValue || invoice.DeliveredAtUtc.HasValue)
+        {
+            return Conflict(new
+            {
+                message = "Chứng từ đã bàn giao hoặc xuất kho. Hãy dùng nghiệp vụ trả hàng/hoàn tiền thay cho hủy.",
+                code = "return_workflow_required"
+            });
+        }
+        if (await db.RevenueEvents.AnyAsync(item =>
+                item.SalesInvoiceId == invoice.Id &&
+                item.Status == FinancialRecordStatus.Posted,
+                cancellationToken))
+        {
+            return Conflict(new
+            {
+                message = "Chứng từ đã ghi nhận doanh thu. Hãy đảo doanh thu bằng nghiệp vụ tài chính có kiểm soát trước.",
+                code = "revenue_reversal_required"
+            });
+        }
+
+        var cancelledAtUtc = (request.CancelledAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        foreach (var reservation in invoice.InventoryReservations.Where(item => item.Status == SalesReservationStatus.Active))
+        {
+            reservation.Status = SalesReservationStatus.Released;
+            reservation.ReleasedAtUtc = cancelledAtUtc;
+            reservation.Reason = reason;
+            if (!reservation.ProductSerialId.HasValue) continue;
+            var serial = await db.ProductSerials.SingleOrDefaultAsync(
+                item => item.Id == reservation.ProductSerialId.Value,
+                cancellationToken);
+            if (serial?.Status == ProductSerialStatus.Reserved)
+            {
+                serial.Status = ProductSerialStatus.InStock;
+                serial.SalesInvoiceLineId = null;
+            }
+        }
+
+        await financialPayments.ReplacePendingSalesScheduleAsync(null, invoice.Id, cancellationToken);
+        await RestoreVoucherUsageAsync(invoice, cancellationToken);
+        if (invoice.Type == SalesInvoiceType.Repair)
+        {
+            foreach (var repair in invoice.Repairs.Where(item => item.Status != RepairStatus.Cancelled))
+                TransitionRepairStatus(repair, RepairStatus.Cancelled, cancelledAtUtc, reason, currentUser.UserId);
+            invoice.RepairStatus = RepairStatus.Cancelled;
+        }
+        else
+        {
+            TransitionSalesStatus(invoice, SalesOrderStatus.Cancelled, cancelledAtUtc, reason);
+        }
+
+        invoice.Status = InvoiceStatus.Cancelled;
+        invoice.CancelledAtUtc = cancelledAtUtc;
+        invoice.PaymentDueDateUtc = null;
+        invoice.DeliveryDebtReason = null;
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+        return await GetById(id, cancellationToken);
+    }
+
     [Authorize(Policy = Permissions.SalesManage)]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
         var invoice = await db.SalesInvoices
             .Include(x => x.Lines)
+            .Include(x => x.InventoryReservations)
             .Include(x => x.Discounts)
             .Include(x => x.Payments)
             .Include(x => x.Repairs).ThenInclude(x => x.ServiceTypes)
@@ -1474,6 +2266,17 @@ public sealed class SalesController(
                     code = "financial_records_exist"
                 });
             }
+            if (await db.RevenueEvents.AnyAsync(item =>
+                    item.SalesInvoiceId == invoice.Id &&
+                    item.Status == FinancialRecordStatus.Posted,
+                    cancellationToken))
+            {
+                return Conflict(new
+                {
+                    message = "Không thể xóa hóa đơn đã ghi nhận doanh thu. Hãy dùng nghiệp vụ hủy/đảo doanh thu riêng.",
+                    code = "revenue_records_exist"
+                });
+            }
         }
         else
         {
@@ -1484,25 +2287,42 @@ public sealed class SalesController(
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
-        var productLines = invoice.Lines.Where(x => x.ProductId.HasValue).ToList();
-        var productIds = productLines.Select(x => x.ProductId!.Value).Distinct().ToList();
+        var movements = await db.StockMovements.Where(x =>
+                x.ReferenceType == nameof(SalesInvoice) &&
+                x.ReferenceId == invoice.Id &&
+                x.Type == StockMovementType.Sale)
+            .ToListAsync(cancellationToken);
+        var productIds = movements.Select(x => x.ProductId).Distinct().ToList();
         var products = await db.Products.Where(x => productIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, cancellationToken);
-        foreach (var line in productLines)
+        foreach (var movement in movements)
         {
-            if (products.TryGetValue(line.ProductId!.Value, out var product) && product.TrackInventory)
+            if (products.TryGetValue(movement.ProductId, out var product) && product.TrackInventory)
             {
-                product.StockQuantity += line.Quantity;
+                product.StockQuantity += Math.Abs(movement.Quantity);
                 if (product.StockQuantity > 0) product.Availability = ProductAvailability.InStock;
             }
         }
-        var movements = await db.StockMovements.Where(x => x.ReferenceType == nameof(SalesInvoice) && x.ReferenceId == invoice.Id)
-            .ToListAsync(cancellationToken);
         db.StockMovements.RemoveRange(movements);
+        foreach (var reservation in invoice.InventoryReservations.Where(item => item.Status == SalesReservationStatus.Active))
+        {
+            reservation.Status = SalesReservationStatus.Released;
+            reservation.ReleasedAtUtc = DateTimeOffset.UtcNow;
+            reservation.Reason = "Giải phóng do xóa đơn hàng";
+            if (!reservation.ProductSerialId.HasValue) continue;
+            var serial = await db.ProductSerials.SingleOrDefaultAsync(
+                item => item.Id == reservation.ProductSerialId.Value,
+                cancellationToken);
+            if (serial?.Status == ProductSerialStatus.Reserved)
+            {
+                serial.Status = ProductSerialStatus.InStock;
+                serial.SalesInvoiceLineId = null;
+            }
+        }
         await RestoreVoucherUsageAsync(invoice, cancellationToken);
         if (invoice.CustomerId.HasValue)
         {
             var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == invoice.CustomerId.Value, cancellationToken);
-            if (customer is not null && IsProcessed(invoice)) customer.TotalSpent = Math.Max(0, customer.TotalSpent - invoice.TotalAmount);
+            if (customer is not null && IsRevenueEligible(invoice)) customer.TotalSpent = Math.Max(0, customer.TotalSpent - invoice.TotalAmount);
         }
         db.SalesInvoiceLines.RemoveRange(invoice.Lines);
         db.SalesDiscountLines.RemoveRange(invoice.Discounts);
@@ -2274,6 +3094,297 @@ public sealed class SalesController(
         ? InvoiceStatus.Paid
         : paid > 0 ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Confirmed;
 
+    private static DocumentPaymentStatus ResolvePaymentStatus(decimal total, decimal paid) => paid >= total
+        ? DocumentPaymentStatus.Paid
+        : paid > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid;
+
+    private bool CanPerform(string permission, string compatibilityPermission) =>
+        User.IsInRole(SystemRoles.Administrator) ||
+        User.IsInRole(SystemRoles.Manager) ||
+        User.HasClaim("permission", permission) ||
+        User.HasClaim("permission", compatibilityPermission);
+
+    private bool CanDeliverWithDebt() =>
+        User.IsInRole(SystemRoles.Administrator) ||
+        User.IsInRole(SystemRoles.Manager) ||
+        User.HasClaim("permission", Permissions.SalesDeliverWithDebt);
+
+    private bool CanDeliverRepairWithDebt() =>
+        User.IsInRole(SystemRoles.Administrator) ||
+        User.IsInRole(SystemRoles.Manager) ||
+        User.HasClaim("permission", Permissions.RepairDeliverWithDebt);
+
+    private void TransitionSalesStatus(
+        SalesInvoice invoice,
+        SalesOrderStatus target,
+        DateTimeOffset changedAtUtc,
+        string? reason)
+    {
+        var current = invoice.SalesOrderStatus;
+        if (current == target) return;
+        invoice.SalesOrderStatus = target;
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        var history = new SalesStatusHistory
+        {
+            CompanyId = invoice.CompanyId,
+            FromStatus = current,
+            ToStatus = target,
+            ChangedAtUtc = changedAtUtc,
+            Reason = Clean(reason)
+        };
+        invoice.StatusHistory.Add(history);
+        db.Entry(history).State = EntityState.Added;
+    }
+
+    private static bool CanTransitionRepair(RepairStatus current, RepairStatus target) => target switch
+    {
+        RepairStatus.Diagnosing => current is RepairStatus.Received or RepairStatus.Diagnosing,
+        RepairStatus.AwaitingCustomerApproval => current is RepairStatus.Diagnosing or RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval,
+        RepairStatus.Repairing => current is RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval or RepairStatus.Repairing or RepairStatus.InProgress or RepairStatus.AwaitingParts,
+        RepairStatus.AwaitingPickup => current is RepairStatus.Repairing or RepairStatus.InProgress or RepairStatus.AwaitingParts or RepairStatus.RepairCompleted or RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn,
+        RepairStatus.Delivered => current is RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn,
+        _ => false
+    };
+
+    private void TransitionRepairStatus(
+        RepairOrder repair,
+        RepairStatus target,
+        DateTimeOffset changedAtUtc,
+        string? reason,
+        Guid? technicianUserId)
+    {
+        var current = repair.Status;
+        if (current == target) return;
+        repair.Status = target;
+        repair.TechnicianUserId = technicianUserId ?? repair.TechnicianUserId;
+        repair.ConcurrencyToken = Guid.NewGuid();
+        repair.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        if (target == RepairStatus.Diagnosing) repair.DiagnosedAtUtc = changedAtUtc;
+        if (target == RepairStatus.AwaitingCustomerApproval) repair.QuotedAtUtc = changedAtUtc;
+        if (target == RepairStatus.Repairing)
+        {
+            repair.CustomerApprovedAtUtc = changedAtUtc;
+            repair.RepairStartedAtUtc ??= changedAtUtc;
+        }
+        if (target == RepairStatus.AwaitingPickup) repair.CompletedAtUtc = changedAtUtc;
+        if (target == RepairStatus.Delivered) repair.DeliveredAtUtc = changedAtUtc;
+        var history = new RepairStatusHistory
+        {
+            CompanyId = repair.CompanyId,
+            FromStatus = current,
+            ToStatus = target,
+            ChangedAtUtc = changedAtUtc,
+            TechnicianUserId = technicianUserId,
+            Reason = Clean(reason)
+        };
+        repair.StatusHistory.Add(history);
+        db.Entry(history).State = EntityState.Added;
+    }
+
+    private static RepairStatus ResolveAggregateRepairStatus(IEnumerable<RepairOrder> repairs)
+    {
+        var statuses = repairs.Select(item => item.Status).ToList();
+        if (statuses.Count == 0) return RepairStatus.Received;
+        if (statuses.All(item => item is RepairStatus.Delivered or RepairStatus.Returned)) return RepairStatus.Delivered;
+        if (statuses.All(item => item == RepairStatus.Cancelled)) return RepairStatus.Cancelled;
+        if (statuses.Any(item => item is RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn)) return RepairStatus.AwaitingPickup;
+        if (statuses.Any(item => item is RepairStatus.Repairing or RepairStatus.InProgress or RepairStatus.AwaitingParts or RepairStatus.RepairCompleted)) return RepairStatus.Repairing;
+        if (statuses.Any(item => item is RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval)) return RepairStatus.AwaitingCustomerApproval;
+        if (statuses.Any(item => item == RepairStatus.Diagnosing)) return RepairStatus.Diagnosing;
+        return RepairStatus.Received;
+    }
+
+    private static SalesInventoryReservation NewReservation(
+        SalesInvoice invoice,
+        SalesInvoiceLine line,
+        decimal quantity,
+        DateTimeOffset reservedAtUtc,
+        string? reason,
+        Guid? productSerialId) =>
+        new()
+        {
+            CompanyId = invoice.CompanyId,
+            SalesInvoiceId = invoice.Id,
+            SalesInvoiceLineId = line.Id,
+            ProductId = line.ProductId!.Value,
+            ProductSerialId = productSerialId,
+            Quantity = quantity,
+            ReservedAtUtc = reservedAtUtc,
+            Reason = Clean(reason)
+        };
+
+    private static List<string> NormalizeSerialNumbers(IEnumerable<string>? serialNumbers) =>
+        (serialNumbers ?? [])
+            .Select(item => item.Trim())
+            .Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(item => item, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private async Task ReserveAllProductLinesAsync(
+        SalesInvoice invoice,
+        DateTimeOffset reservedAtUtc,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        var productLines = invoice.Lines.Where(line => line.ProductId.HasValue).ToList();
+        foreach (var line in productLines)
+        {
+            var product = await db.Products
+                .FromSqlInterpolated($"SELECT * FROM \"Products\" WHERE \"Id\" = {line.ProductId!.Value} FOR UPDATE")
+                .SingleAsync(cancellationToken);
+            if (!product.TrackInventory) continue;
+            var reservedElsewhere = await db.SalesInventoryReservations
+                .Where(item => item.ProductId == product.Id &&
+                    item.SalesInvoiceId != invoice.Id &&
+                    item.Status == SalesReservationStatus.Active)
+                .SumAsync(item => item.Quantity, cancellationToken);
+            if (product.StockQuantity - reservedElsewhere < line.Quantity)
+            {
+                throw new FinancialServiceException(
+                    FinancialErrorCodes.ValidationFailed,
+                    $"Sản phẩm {product.Name} không đủ số lượng khả dụng để giữ hàng.");
+            }
+
+            var reservation = new SalesInventoryReservation
+            {
+                CompanyId = invoice.CompanyId,
+                SalesInvoiceLineId = line.Id,
+                ProductId = product.Id,
+                Quantity = line.Quantity,
+                ReservedAtUtc = reservedAtUtc,
+                Reason = reason
+            };
+            invoice.InventoryReservations.Add(reservation);
+            db.Entry(reservation).State = EntityState.Added;
+        }
+
+        if (invoice.SalesOrderStatus != SalesOrderStatus.AwaitingDelivery)
+        {
+            var previous = invoice.SalesOrderStatus;
+            invoice.SalesOrderStatus = SalesOrderStatus.AwaitingDelivery;
+            var history = new SalesStatusHistory
+            {
+                CompanyId = invoice.CompanyId,
+                FromStatus = previous,
+                ToStatus = SalesOrderStatus.AwaitingDelivery,
+                ChangedAtUtc = reservedAtUtc,
+                Reason = reason
+            };
+            invoice.StatusHistory.Add(history);
+            db.Entry(history).State = EntityState.Added;
+        }
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task RecognizeSaleRevenueAsync(
+        SalesInvoice invoice,
+        DateTimeOffset deliveredAtUtc,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        if (!financialPayments.IsFinancialCoreWriter) return;
+        if (revenueRecognition is null)
+            throw new InvalidOperationException("Revenue recognition service is required by the Financial Core writer.");
+        if (await db.RevenueEvents.AnyAsync(item =>
+                item.SalesInvoiceId == invoice.Id &&
+                item.RepairOrderId == null &&
+                item.EventType == RevenueEventType.Recognition &&
+                item.Status == FinancialRecordStatus.Posted,
+                cancellationToken))
+        {
+            return;
+        }
+
+        var actorUserId = currentUser.UserId ?? throw new UnauthorizedAccessException();
+        var command = new RecognizeRevenueCommand(
+            invoice.Id,
+            null,
+            invoice.TotalAmount,
+            deliveredAtUtc,
+            "Ghi nhận doanh thu khi bàn giao hàng");
+        var fingerprint = Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command))));
+        await revenueRecognition.RecognizeAsync(
+            new FinancialCommandContext(
+                invoice.CompanyId,
+                actorUserId,
+                "sales-delivery-revenue",
+                $"{idempotencyKey}:revenue",
+                fingerprint,
+                deliveredAtUtc,
+                HttpContext.TraceIdentifier),
+            command,
+            cancellationToken);
+        invoice.RevenueRecognizedAtUtc = deliveredAtUtc;
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task RecognizeRepairRevenueAsync(
+        SalesInvoice invoice,
+        DateTimeOffset deliveredAtUtc,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        if (!financialPayments.IsFinancialCoreWriter) return;
+        if (revenueRecognition is null)
+            throw new InvalidOperationException("Revenue recognition service is required by the Financial Core writer.");
+        var repairs = invoice.Repairs.OrderBy(item => item.CreatedAtUtc).ThenBy(item => item.Id).ToList();
+        var postedRepairIds = await db.RevenueEvents
+            .Where(item => item.SalesInvoiceId == invoice.Id &&
+                item.RepairOrderId.HasValue &&
+                item.EventType == RevenueEventType.Recognition &&
+                item.Status == FinancialRecordStatus.Posted)
+            .Select(item => item.RepairOrderId!.Value)
+            .ToListAsync(cancellationToken);
+        if (postedRepairIds.Count > 0)
+        {
+            if (postedRepairIds.Count == repairs.Count)
+            {
+                invoice.RevenueRecognizedAtUtc ??= deliveredAtUtc;
+                return;
+            }
+            throw new FinancialServiceException(
+                FinancialErrorCodes.ValidationFailed,
+                "Phiếu sửa chữa đang có dữ liệu doanh thu dở dang và cần đối soát trước khi bàn giao.");
+        }
+
+        var basisTotal = repairs.Sum(item => Math.Max(0m, item.EstimatedCost));
+        var remaining = invoice.TotalAmount;
+        for (var index = 0; index < repairs.Count; index++)
+        {
+            var repair = repairs[index];
+            var amount = index == repairs.Count - 1
+                ? remaining
+                : basisTotal > 0m
+                    ? Math.Round(invoice.TotalAmount * Math.Max(0m, repair.EstimatedCost) / basisTotal, 2, MidpointRounding.AwayFromZero)
+                    : Math.Round(invoice.TotalAmount / repairs.Count, 2, MidpointRounding.AwayFromZero);
+            remaining -= amount;
+            if (amount <= 0m) continue;
+            var command = new RecognizeRevenueCommand(
+                invoice.Id,
+                repair.Id,
+                amount,
+                deliveredAtUtc,
+                $"Ghi nhận doanh thu khi bàn giao {repair.DeviceModel}");
+            var fingerprint = Convert.ToHexString(SHA256.HashData(
+                Encoding.UTF8.GetBytes(JsonSerializer.Serialize(command))));
+            await revenueRecognition.RecognizeAsync(
+                new FinancialCommandContext(
+                    invoice.CompanyId,
+                    currentUser.UserId ?? throw new UnauthorizedAccessException(),
+                    $"repair-delivery-revenue:{repair.Id:N}",
+                    $"{idempotencyKey}:revenue:{repair.Id:N}",
+                    fingerprint,
+                    deliveredAtUtc,
+                    HttpContext.TraceIdentifier),
+                command,
+                cancellationToken);
+        }
+        invoice.RevenueRecognizedAtUtc = deliveredAtUtc;
+    }
+
     private string? GetFinancialIdempotencyKey()
     {
         if (HttpContext?.Request.Headers.TryGetValue("Idempotency-Key", out var values) != true)
@@ -2352,8 +3463,12 @@ public sealed class SalesController(
     private static string NormalizePhone(string value) => new(value.Where(char.IsDigit).ToArray());
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string JoinDiscountNames(string? current, string next) => string.IsNullOrWhiteSpace(current) ? next : $"{current} + {next}";
-    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status ?? RepairStatus.Returned;
-    private static bool IsProcessed(SalesInvoice invoice) => invoice.RepairStatus == RepairStatus.Returned;
+    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status ?? RepairStatus.Received;
+    private static bool IsProcessed(SalesInvoice invoice) => IsRevenueEligible(invoice);
+    private static bool IsRevenueEligible(SalesInvoice invoice) =>
+        invoice.Type == SalesInvoiceType.Sale
+            ? invoice.SalesOrderStatus is null or SalesOrderStatus.Delivered
+            : invoice.RepairStatus is RepairStatus.Delivered or RepairStatus.Returned;
     private static TimeZoneInfo GetBusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
 
     private static bool TryParseBusinessDate(string value, out DateTimeOffset startUtc, out DateTimeOffset endUtc)
@@ -2434,6 +3549,7 @@ public sealed class SalesController(
         var repairs = await db.RepairOrders.AsNoTracking()
             .Where(x => x.SalesInvoiceId == invoice.Id)
             .Include(x => x.ServiceTypes).ThenInclude(x => x.ServiceType)
+            .Include(x => x.StatusHistory)
             .OrderBy(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
         var repairItems = repairs.Select(repair => new RepairOrderItem(
@@ -2449,6 +3565,18 @@ public sealed class SalesController(
             repair.Notes)
         {
             Id = repair.Id,
+            TechnicianUserId = repair.TechnicianUserId,
+            ReceivedAtUtc = repair.ReceivedAtUtc,
+            DiagnosedAtUtc = repair.DiagnosedAtUtc,
+            QuotedAtUtc = repair.QuotedAtUtc,
+            CustomerApprovedAtUtc = repair.CustomerApprovedAtUtc,
+            RepairStartedAtUtc = repair.RepairStartedAtUtc,
+            CompletedAtUtc = repair.CompletedAtUtc,
+            DeliveredAtUtc = repair.DeliveredAtUtc,
+            ConcurrencyToken = repair.ConcurrencyToken,
+            StatusHistory = repair.StatusHistory.OrderBy(item => item.ChangedAtUtc)
+                .Select(item => new RepairStatusHistoryItem(item.FromStatus, item.ToStatus, item.ChangedAtUtc, item.TechnicianUserId, item.Reason))
+                .ToList(),
             ServiceTypes = repair.ServiceTypes.OrderBy(x => x.ServiceType.DisplayOrder).ThenBy(x => x.ServiceType.Name)
                 .Select(x => new ServiceTypeItem(x.ServiceType.Id, x.ServiceType.Name, x.ServiceType.Code, x.ServiceType.IsActive, x.ServiceType.DisplayOrder)).ToList(),
             Services = repair.ServiceTypes.OrderBy(x => x.ServiceType.DisplayOrder).ThenBy(x => x.ServiceType.Name)
@@ -2510,6 +3638,16 @@ public sealed class SalesController(
             paymentItems,
             repairItems.FirstOrDefault())
         {
+            SalesOrderStatus = invoice.SalesOrderStatus,
+            PaymentStatus = selectedPaidAmount >= invoice.TotalAmount
+                ? DocumentPaymentStatus.Paid
+                : selectedPaidAmount > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid,
+            ConfirmedAtUtc = invoice.ConfirmedAtUtc,
+            DeliveredAtUtc = invoice.DeliveredAtUtc,
+            InventoryPostedAtUtc = invoice.InventoryPostedAtUtc,
+            RevenueRecognizedAtUtc = invoice.RevenueRecognizedAtUtc,
+            DeliveryDebtReason = invoice.DeliveryDebtReason,
+            ConcurrencyToken = invoice.ConcurrencyToken,
             InstallmentPaymentAccountId = invoice.InstallmentPaymentAccountId,
             InstallmentPaymentAccountName = invoice.InstallmentPaymentAccount?.Name,
             RepairStatus = invoice.RepairStatus,
@@ -2524,6 +3662,9 @@ public sealed class SalesController(
 public sealed record SalesSummary(decimal InvoiceTotalToday, decimal CollectedToday, decimal Outstanding, int ActiveRepairs, int ReadyForReturnRepairs);
 public sealed record SalesInvoiceListItem(Guid Id, string Number, SalesInvoiceType Type, Guid? CustomerId, string CustomerName, string? CustomerPhone, DateTimeOffset InvoiceDateUtc, InvoiceStatus Status, decimal TotalAmount, decimal PaidAmount, decimal OutstandingAmount, bool IsInstallment, DateTimeOffset? PaymentDueDateUtc, string? RepairDeviceModel, DateTimeOffset? ExpectedReturnAtUtc, RepairStatus? RepairStatus, string? Notes)
 {
+    public SalesOrderStatus? SalesOrderStatus { get; init; }
+    public DocumentPaymentStatus PaymentStatus { get; init; }
+    public DateTimeOffset? DeliveredAtUtc { get; init; }
     public Guid? CreatedByUserId { get; init; }
     public string CreatedByName { get; init; } = "Dữ liệu cũ";
     public decimal ReceivedAmount { get; init; }
@@ -2544,6 +3685,14 @@ public sealed record SalesCreatorFilterItem(Guid Id, string Name);
 public sealed record SalesFilterOptions(IReadOnlyList<SalesCreatorFilterItem> Creators, IReadOnlyList<PaymentAccountItem> PaymentAccounts);
 public sealed record SalesInvoiceDetails(Guid Id, string Number, SalesInvoiceType Type, Guid? CustomerId, string CustomerName, string? CustomerPhone, string? CustomerEmail, string? CustomerAddress, DateTimeOffset InvoiceDateUtc, InvoiceStatus Status, decimal Subtotal, decimal DiscountAmount, Guid? PromotionId, string? PromotionName, decimal PromotionDiscountAmount, string? VoucherCode, decimal VoucherDiscountAmount, decimal TotalAmount, decimal PaidAmount, decimal OutstandingAmount, bool IsInstallment, string? InstallmentProvider, string? InstallmentReference, DateTimeOffset? PaymentDueDateUtc, string? Notes, InvoiceCompanyItem Company, InvoiceIssuerItem Issuer, IReadOnlyList<SalesDiscountItem> Discounts, IReadOnlyList<SalesInvoiceLineItem> Lines, IReadOnlyList<SalesPaymentItem> Payments, RepairOrderItem? Repair)
 {
+    public SalesOrderStatus? SalesOrderStatus { get; init; }
+    public DocumentPaymentStatus PaymentStatus { get; init; }
+    public DateTimeOffset? ConfirmedAtUtc { get; init; }
+    public DateTimeOffset? DeliveredAtUtc { get; init; }
+    public DateTimeOffset? InventoryPostedAtUtc { get; init; }
+    public DateTimeOffset? RevenueRecognizedAtUtc { get; init; }
+    public string? DeliveryDebtReason { get; init; }
+    public Guid ConcurrencyToken { get; init; }
     public Guid? InstallmentPaymentAccountId { get; init; }
     public string? InstallmentPaymentAccountName { get; init; }
     public RepairStatus? RepairStatus { get; init; }
@@ -2561,9 +3710,20 @@ public sealed record SalesPaymentItem(Guid Id, PaymentMethod Method, Guid? Payme
 public sealed record RepairOrderItem(string DeviceModel, string? SerialNumber, string? Accessories, string DeviceCondition, string CustomerRequest, string? TechnicianAssessment, decimal EstimatedCost, DateTimeOffset? ExpectedReturnAtUtc, RepairStatus Status, string? Notes)
 {
     public Guid Id { get; init; }
+    public Guid? TechnicianUserId { get; init; }
+    public DateTimeOffset ReceivedAtUtc { get; init; }
+    public DateTimeOffset? DiagnosedAtUtc { get; init; }
+    public DateTimeOffset? QuotedAtUtc { get; init; }
+    public DateTimeOffset? CustomerApprovedAtUtc { get; init; }
+    public DateTimeOffset? RepairStartedAtUtc { get; init; }
+    public DateTimeOffset? CompletedAtUtc { get; init; }
+    public DateTimeOffset? DeliveredAtUtc { get; init; }
+    public Guid ConcurrencyToken { get; init; }
     public IReadOnlyList<ServiceTypeItem> ServiceTypes { get; init; } = [];
     public IReadOnlyList<RepairServiceItem> Services { get; init; } = [];
+    public IReadOnlyList<RepairStatusHistoryItem> StatusHistory { get; init; } = [];
 }
+public sealed record RepairStatusHistoryItem(RepairStatus? FromStatus, RepairStatus ToStatus, DateTimeOffset ChangedAtUtc, Guid? TechnicianUserId, string? Reason);
 public sealed record InvoiceCompanyItem(string Name, string? TaxCode, string? Address, string? Phone, string? Email, string? Website, string? LogoDataUrl);
 public sealed record InvoiceIssuerItem(Guid? Id, string Name, string? Email);
 
@@ -2577,6 +3737,10 @@ public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string Cus
     public RepairStatus? RepairStatus { get; init; }
     public DateTimeOffset? ExpectedReturnAtUtc { get; init; }
     public string? PrintNotes { get; init; }
+    public SalesOrderStatus? SalesOrderStatus { get; init; }
+    public SalesSettlementMode SettlementMode { get; init; } = SalesSettlementMode.FullPayment;
+    public bool ReserveInventory { get; init; }
+    public string? DeliveryDebtReason { get; init; }
 }
 public sealed record CreateSalesInvoiceLineRequest(Guid? ProductId, string? ProductName, decimal Quantity, string? UnitName, decimal UnitPrice, decimal DiscountAmount, string? Notes)
 {
@@ -2593,6 +3757,55 @@ public sealed record CreateRepairOrderRequest(string DeviceModel, string? Serial
 }
 public sealed record CreateRepairServiceRequest(Guid ServiceTypeId, decimal Amount, string? Notes, string? WarrantyPeriod);
 public sealed record AddSalesPaymentRequest(PaymentMethod Method, Guid? PaymentAccountId, decimal Amount, DateTimeOffset? PaidAtUtc, string? Reference, string? Notes);
+
+public enum SalesSettlementMode
+{
+    FullPayment,
+    Deposit,
+    PartialPayment,
+    PayLater
+}
+
+public enum DocumentPaymentStatus
+{
+    Unpaid,
+    PartiallyPaid,
+    Paid
+}
+
+public sealed record ConfirmSalesInvoiceRequest(DateTimeOffset? ConfirmedAtUtc, string? Reason);
+public sealed record ReserveSalesInvoiceRequest(IReadOnlyList<ReserveSalesLineRequest>? Lines, DateTimeOffset? ReservedAtUtc, string? Reason);
+public sealed record ReserveSalesLineRequest(Guid SalesInvoiceLineId, decimal? Quantity, IReadOnlyList<string>? SerialNumbers);
+public sealed record DeliverSalesInvoiceRequest(
+    DateTimeOffset? DeliveredAtUtc,
+    IReadOnlyList<DeliverSalesLineRequest>? Lines,
+    IReadOnlyList<CreateSalesPaymentRequest>? Payments,
+    DateTimeOffset? PaymentDueDateUtc,
+    string? DebtReason);
+public sealed record DeliverSalesLineRequest(Guid SalesInvoiceLineId, IReadOnlyList<string>? SerialNumbers);
+public sealed record RepairWorkflowRequest(
+    IReadOnlyList<Guid>? RepairOrderIds,
+    DateTimeOffset? EffectiveAtUtc,
+    string? TechnicianAssessment,
+    string? Reason);
+public sealed record DeliverRepairRequest(
+    DateTimeOffset? DeliveredAtUtc,
+    IReadOnlyList<CreateSalesPaymentRequest>? Payments,
+    DateTimeOffset? PaymentDueDateUtc,
+    string? DebtReason,
+    string? Reason);
+public sealed record CancelSalesInvoiceRequest(DateTimeOffset? CancelledAtUtc, string? Reason);
+public sealed record SalesFinancialSummary(
+    Guid SalesInvoiceId,
+    decimal DocumentTotal,
+    decimal PaidAmount,
+    decimal OutstandingAmount,
+    decimal ScheduledAmount,
+    decimal RecognizedRevenue,
+    DocumentPaymentStatus PaymentStatus,
+    SalesOrderStatus? BusinessStatus,
+    DateTimeOffset? DeliveredAtUtc,
+    DateTimeOffset? PaymentDueDateUtc);
 
 public sealed record PaymentAccountItem(Guid Id, string Name, string BankName, string AccountNumber, string AccountHolder, bool IsActive, int DisplayOrder);
 public sealed record SavePaymentAccountRequest(string Name, string BankName, string AccountNumber, string? AccountHolder, bool IsActive = true, int DisplayOrder = 0);

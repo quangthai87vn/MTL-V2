@@ -161,12 +161,17 @@ public sealed class FinancialRehearsalRunner
         IEnumerable<string> appliedMigrations,
         CancellationToken cancellationToken)
     {
-        const string expectedMigration = "20261202051944_AddFinancialCoreFoundation";
+        var allowedLatestMigrations = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "20261202051944_AddFinancialCoreFoundation",
+            "20261205091803_AddP1SalesWorkflow",
+            "20261205093731_AddP1RepairWorkflow"
+        };
         var latestMigration = appliedMigrations.LastOrDefault();
-        if (!string.Equals(latestMigration, expectedMigration, StringComparison.Ordinal))
+        if (latestMigration is null || !allowedLatestMigrations.Contains(latestMigration))
         {
             throw new InvalidOperationException(
-                $"Production migration phải đúng {expectedMigration}; hiện tại là {latestMigration ?? "không xác định"}.");
+                $"Production migration phải thuộc tập schema Financial Core/P1 đã duyệt; hiện tại là {latestMigration ?? "không xác định"}.");
         }
 
         var hasCanonicalWriterData =

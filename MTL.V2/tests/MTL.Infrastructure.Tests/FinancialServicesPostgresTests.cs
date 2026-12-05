@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +9,8 @@ using MTL.Domain.Catalog;
 using MTL.Domain.Companies;
 using MTL.Domain.Crm;
 using MTL.Domain.Finance;
+using MTL.Domain.Identity;
+using MTL.Domain.Inventory;
 using MTL.Domain.Purchasing;
 using MTL.Domain.Sales;
 using MTL.Infrastructure.Financial;
@@ -228,7 +231,8 @@ public sealed class FinancialServicesPostgresTests
             db,
             user,
             new TestLegacyFinancialWriteGuard(),
-            gateway)
+            gateway,
+            services.Revenue)
         {
             ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
         };
@@ -273,6 +277,392 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(1, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == invoice.Id)));
         Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync(item => item.Payment != null && item.Payment.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == invoice.Id)));
         Assert.Equal(1, await db.SalesInvoices.CountAsync(item => item.Id == invoice.Id));
+        Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == invoice.Id));
+    }
+
+    [PostgresFact]
+    public async Task SalesWorkflow_DepositAndReservation_DoNotPostInventoryOrRevenue_UntilIdempotentDelivery()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-RESERVE",
+            Name = "Laptop P1 reservation",
+            SalePrice = 1_000_000m,
+            CostPrice = 700_000m,
+            StockQuantity = 5m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var httpContext = new DefaultHttpContext { User = AdministratorPrincipal() };
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            gateway,
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "p11-deposit-reservation";
+        controller.HttpContext.TraceIdentifier = "p11-deposit-reservation-correlation";
+        var createRequest = NewSaleRequest(
+            seed,
+            product.Id,
+            SalesOrderStatus.Confirmed,
+            SalesSettlementMode.Deposit,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 200_000m, EffectiveAtUtc, null, "Đặt cọc")]) with
+        {
+            ReserveInventory = true
+        };
+
+        var createdAction = await controller.Create(createRequest, CancellationToken.None);
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(createdAction.Result).Value);
+
+        Assert.Equal(SalesOrderStatus.AwaitingDelivery, created.SalesOrderStatus);
+        Assert.Equal(DocumentPaymentStatus.PartiallyPaid, created.PaymentStatus);
+        Assert.Equal(5m, (await db.Products.SingleAsync(item => item.Id == product.Id)).StockQuantity);
+        Assert.Equal(0, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id));
+        Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+        Assert.Equal(1m, await db.SalesInventoryReservations
+            .Where(item => item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Active)
+            .SumAsync(item => item.Quantity));
+        Assert.Equal(200_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-deliver-and-collect";
+        var deliveryRequest = new DeliverSalesInvoiceRequest(
+            EffectiveAtUtc.AddHours(1),
+            null,
+            [new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, seed.BankAccountId, 800_000m, EffectiveAtUtc.AddHours(1), "VCB-P1", null)],
+            null,
+            null);
+        var deliveredAction = await controller.Deliver(created.Id, deliveryRequest, CancellationToken.None);
+        var replayedAction = await controller.Deliver(created.Id, deliveryRequest, CancellationToken.None);
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(deliveredAction.Result).Value);
+        var replayed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replayedAction.Result).Value);
+
+        Assert.Equal(delivered.Id, replayed.Id);
+        Assert.Equal(SalesOrderStatus.Delivered, delivered.SalesOrderStatus);
+        Assert.Equal(DocumentPaymentStatus.Paid, delivered.PaymentStatus);
+        Assert.Equal(4m, (await db.Products.AsNoTracking().SingleAsync(item => item.Id == product.Id)).StockQuantity);
+        Assert.Equal(1, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id && item.Type == StockMovementType.Sale));
+        Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id && item.EventType == RevenueEventType.Recognition));
+        Assert.Equal(1_000_000m, await db.RevenueEvents.Where(item => item.SalesInvoiceId == created.Id).SumAsync(item => item.Amount));
+        Assert.Equal(0, await db.SalesInventoryReservations.CountAsync(item => item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Active));
+        Assert.Equal(1, await db.SalesInventoryReservations.CountAsync(item => item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Fulfilled));
+        Assert.Equal(2, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
+        Assert.Equal(1_000_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+    }
+
+    [PostgresFact]
+    public async Task SalesWorkflow_DeliveryWithDebt_RequiresPermissionDueDateAndReason_AndDoesNotInventCash()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-DEBT",
+            Name = "Laptop P1 debt",
+            SalePrice = 1_000_000m,
+            CostPrice = 700_000m,
+            StockQuantity = 2m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var httpContext = new DefaultHttpContext { User = PermissionPrincipal(Permissions.SalesDeliver) };
+        var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway, services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "p11-debt-create";
+        var createdAction = await controller.Create(
+            NewSaleRequest(seed, product.Id, SalesOrderStatus.AwaitingDelivery, SalesSettlementMode.PayLater, []),
+            CancellationToken.None);
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(createdAction.Result).Value);
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-debt-no-permission";
+        var forbidden = await controller.Deliver(
+            created.Id,
+            new DeliverSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), null, [], EffectiveAtUtc.AddDays(7), "Khách hẹn thanh toán"),
+            CancellationToken.None);
+        Assert.IsType<ForbidResult>(forbidden.Result);
+        Assert.Equal(2m, (await db.Products.AsNoTracking().SingleAsync(item => item.Id == product.Id)).StockQuantity);
+
+        controller.HttpContext.User = PermissionPrincipal(Permissions.SalesDeliver, Permissions.SalesDeliverWithDebt);
+        controller.Request.Headers["Idempotency-Key"] = "p11-debt-missing-due-date";
+        var missingDueDate = await controller.Deliver(
+            created.Id,
+            new DeliverSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), null, [], null, "Khách hẹn thanh toán"),
+            CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(missingDueDate.Result);
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-debt-approved";
+        var deliveredAction = await controller.Deliver(
+            created.Id,
+            new DeliverSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), null, [], EffectiveAtUtc.AddDays(7), "Quản lý duyệt công nợ"),
+            CancellationToken.None);
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(deliveredAction.Result).Value);
+
+        Assert.Equal(SalesOrderStatus.Delivered, delivered.SalesOrderStatus);
+        Assert.Equal(DocumentPaymentStatus.Unpaid, delivered.PaymentStatus);
+        Assert.Equal(1_000_000m, delivered.OutstandingAmount);
+        Assert.Equal(1m, (await db.Products.AsNoTracking().SingleAsync(item => item.Id == product.Id)).StockQuantity);
+        Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+        Assert.Equal(0, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
+        Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-debt-edit-after-delivery";
+        var unsafeEdit = await controller.Update(
+            delivered.Id,
+            NewSaleRequest(seed, product.Id, SalesOrderStatus.Delivered, SalesSettlementMode.PayLater, []),
+            CancellationToken.None);
+        Assert.IsType<ConflictObjectResult>(unsafeEdit.Result);
+    }
+
+    [PostgresFact]
+    public async Task RepairIntake_UpdateWithoutPreselectedService_PreservesCustomerRequest()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            CreateCoreGateway(db, seed, services.Payment),
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        var request = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [],
+            null,
+            null,
+            0m,
+            null,
+            [],
+            false,
+            null,
+            null,
+            null,
+            null,
+            "Tiếp nhận kiểm tra")
+        {
+            CustomerId = seed.CustomerId,
+            SettlementMode = SalesSettlementMode.PayLater,
+            Repairs =
+            [
+                new CreateRepairOrderRequest(
+                    "Laptop chưa chẩn đoán",
+                    "P1-NO-SERVICE",
+                    "Sạc",
+                    "Không lên nguồn",
+                    "Kiểm tra và báo giá trước khi sửa",
+                    null,
+                    0m,
+                    EffectiveAtUtc.AddDays(3),
+                    null)
+            ]
+        };
+
+        controller.Request.Headers["Idempotency-Key"] = "p12-intake-no-service";
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(request, CancellationToken.None)).Result).Value);
+        Assert.Empty(created.Repairs.Single().Services);
+
+        controller.Request.Headers["Idempotency-Key"] = "p12-intake-no-service-update";
+        var updated = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Update(created.Id, request with { Notes = "Đã bổ sung mô tả tiếp nhận" }, CancellationToken.None)).Result).Value);
+
+        Assert.Equal(RepairStatus.Received, updated.RepairStatus);
+        Assert.Equal("Kiểm tra và báo giá trước khi sửa", updated.Repairs.Single().CustomerRequest);
+        Assert.Empty(updated.Repairs.Single().Services);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
+    }
+
+    [PostgresFact]
+    public async Task SalesWorkflow_DeletingPendingOrder_DoesNotIncreaseStock()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-DELETE-PENDING",
+            Name = "Laptop pending delete",
+            SalePrice = 1_000_000m,
+            StockQuantity = 3m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway, services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "p11-delete-pending-create";
+        var createdAction = await controller.Create(
+            NewSaleRequest(seed, product.Id, SalesOrderStatus.Confirmed, SalesSettlementMode.PayLater, []),
+            CancellationToken.None);
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(createdAction.Result).Value);
+
+        var deleted = await controller.Delete(created.Id, CancellationToken.None);
+
+        Assert.IsType<NoContentResult>(deleted);
+        Assert.Equal(3m, (await db.Products.AsNoTracking().SingleAsync(item => item.Id == product.Id)).StockQuantity);
+        Assert.Equal(0, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id));
+    }
+
+    [PostgresFact]
+    public async Task SalesWorkflow_CancelPendingOrder_ReleasesReservationsWithoutCreatingFinancialEntries()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-CANCEL-PENDING",
+            Name = "Laptop pending cancellation",
+            SalePrice = 1_000_000m,
+            StockQuantity = 3m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            CreateCoreGateway(db, seed, services.Payment),
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "p11-cancel-pending-create";
+        var request = NewSaleRequest(
+            seed,
+            product.Id,
+            SalesOrderStatus.Confirmed,
+            SalesSettlementMode.PayLater,
+            []) with
+        {
+            ReserveInventory = true
+        };
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(request, CancellationToken.None)).Result).Value);
+        Assert.Equal(1, await db.SalesInventoryReservations.CountAsync(item =>
+            item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Active));
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-cancel-pending";
+        var cancelRequest = new CancelSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), "Khách không còn nhu cầu mua");
+        var cancelledAction = await controller.Cancel(created.Id, cancelRequest, CancellationToken.None);
+        var replayedAction = await controller.Cancel(created.Id, cancelRequest, CancellationToken.None);
+        var cancelled = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(cancelledAction.Result).Value);
+        var replayed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replayedAction.Result).Value);
+        controller.Request.Headers["Idempotency-Key"] = "p11-cancel-pending-already-cancelled";
+        var alreadyCancelled = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Cancel(created.Id, cancelRequest, CancellationToken.None)).Result).Value);
+
+        Assert.Equal(cancelled.Id, replayed.Id);
+        Assert.Single(alreadyCancelled.Lines);
+        Assert.Equal(SalesOrderStatus.Cancelled, cancelled.SalesOrderStatus);
+        Assert.Equal(InvoiceStatus.Cancelled, cancelled.Status);
+        Assert.Equal(3m, (await db.Products.AsNoTracking().SingleAsync(item => item.Id == product.Id)).StockQuantity);
+        Assert.Equal(0, await db.SalesInventoryReservations.CountAsync(item =>
+            item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Active));
+        Assert.Equal(1, await db.SalesInventoryReservations.CountAsync(item =>
+            item.SalesInvoiceId == created.Id && item.Status == SalesReservationStatus.Released));
+        Assert.Equal(1, await db.SalesStatusHistories.CountAsync(item =>
+            item.SalesInvoiceId == created.Id && item.ToStatus == SalesOrderStatus.Cancelled));
+        Assert.Equal(0, await db.StockMovements.CountAsync(item => item.ReferenceId == created.Id));
+        Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+        Assert.Equal(0, await db.FinancialPayments.CountAsync(item =>
+            item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
+    }
+
+    [PostgresFact]
+    public async Task SalesWorkflow_CancelPaidPendingOrder_IsBlockedUntilRefund()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-CANCEL-DEPOSIT",
+            Name = "Laptop deposited cancellation",
+            SalePrice = 1_000_000m,
+            StockQuantity = 2m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            CreateCoreGateway(db, seed, services.Payment),
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "p11-cancel-deposit-create";
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(
+                NewSaleRequest(
+                    seed,
+                    product.Id,
+                    SalesOrderStatus.Confirmed,
+                    SalesSettlementMode.Deposit,
+                    [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 200_000m, EffectiveAtUtc, null, "Đặt cọc")]),
+                CancellationToken.None)).Result).Value);
+
+        controller.Request.Headers["Idempotency-Key"] = "p11-cancel-deposit-blocked";
+        var blocked = await controller.Cancel(
+            created.Id,
+            new CancelSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), "Khách yêu cầu hủy đơn đã đặt cọc"),
+            CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(blocked.Result);
+        Assert.Equal(SalesOrderStatus.Confirmed, (await db.SalesInvoices.AsNoTracking().SingleAsync(item => item.Id == created.Id)).SalesOrderStatus);
+        Assert.Equal(200_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
     }
 
     [PostgresFact]
@@ -339,6 +729,120 @@ public sealed class FinancialServicesPostgresTests
         Assert.Empty(invoice.Payments);
         Assert.Equal(0, await db.FinancialPayments.CountAsync());
         Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+    }
+
+    [PostgresFact]
+    public async Task RepairWorkflow_CompletionDoesNotPostMoneyOrRevenue_UntilIdempotentDelivery()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var serviceType = new ServiceType
+        {
+            CompanyId = seed.CompanyId,
+            Name = "Sửa nguồn P1",
+            Code = "P1-REPAIR-POWER",
+            IsActive = true
+        };
+        db.ServiceTypes.Add(serviceType);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            CreateCoreGateway(db, seed, services.Payment),
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.HttpContext.TraceIdentifier = "p12-repair-workflow";
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-intake";
+        var createRequest = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [],
+            null,
+            null,
+            0m,
+            null,
+            [],
+            false,
+            null,
+            null,
+            null,
+            null,
+            "Tiếp nhận sửa chữa")
+        {
+            CustomerId = seed.CustomerId,
+            SettlementMode = SalesSettlementMode.PayLater,
+            Repairs =
+            [
+                new CreateRepairOrderRequest(
+                    "Laptop P1 repair",
+                    "SERIAL-P1",
+                    "Sạc",
+                    "Không lên nguồn",
+                    "Kiểm tra và báo giá",
+                    null,
+                    500_000m,
+                    EffectiveAtUtc.AddDays(3),
+                    null)
+                {
+                    Services = [new CreateRepairServiceRequest(serviceType.Id, 500_000m, "Sửa nguồn", "3 tháng")]
+                }
+            ]
+        };
+
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
+        Assert.Equal(RepairStatus.Received, created.RepairStatus);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-diagnose";
+        await controller.DiagnoseRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(1), "Hỏng khối nguồn", "Đã kiểm tra"), CancellationToken.None);
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-quote";
+        await controller.QuoteRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(2), "Sửa khối nguồn", "Đã gửi báo giá"), CancellationToken.None);
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-approve";
+        await controller.ApproveRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(3), null, "Khách đồng ý"), CancellationToken.None);
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-complete";
+        var completedAction = await controller.CompleteRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddDays(1), null, "Sửa xong"), CancellationToken.None);
+        var completed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(completedAction.Result).Value);
+
+        Assert.Equal(RepairStatus.AwaitingPickup, completed.RepairStatus);
+        Assert.NotNull(completed.Repairs.Single().CompletedAtUtc);
+        Assert.Equal(0, await db.FinancialPayments.CountAsync());
+        Assert.Equal(0, await db.FinancialLedgerEntries.CountAsync());
+        Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-deliver";
+        var deliveryRequest = new DeliverRepairRequest(
+            EffectiveAtUtc.AddDays(2),
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 500_000m, EffectiveAtUtc.AddDays(2), null, "Thu tiền và trả máy")],
+            null,
+            null,
+            "Đã bàn giao");
+        var deliveredAction = await controller.DeliverRepair(created.Id, deliveryRequest, CancellationToken.None);
+        var replayedAction = await controller.DeliverRepair(created.Id, deliveryRequest, CancellationToken.None);
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(deliveredAction.Result).Value);
+        var replayed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replayedAction.Result).Value);
+
+        Assert.Equal(delivered.Id, replayed.Id);
+        Assert.Equal(RepairStatus.Delivered, delivered.RepairStatus);
+        Assert.Equal(DocumentPaymentStatus.Paid, delivered.PaymentStatus);
+        Assert.Equal(500_000m, delivered.PaidAmount);
+        Assert.NotNull(delivered.Repairs.Single().DeliveredAtUtc);
+        Assert.Equal(1, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
+        Assert.Equal(500_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
+        Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id && item.EventType == RevenueEventType.Recognition));
+        Assert.Equal(500_000m, await db.RevenueEvents.Where(item => item.SalesInvoiceId == created.Id).SumAsync(item => item.Amount));
     }
 
     [PostgresFact]
@@ -1237,6 +1741,48 @@ public sealed class FinancialServicesPostgresTests
         }
     }
 
+    private static CreateSalesInvoiceRequest NewSaleRequest(
+        SeedData seed,
+        Guid productId,
+        SalesOrderStatus status,
+        SalesSettlementMode settlementMode,
+        IReadOnlyList<CreateSalesPaymentRequest> payments) =>
+        new(
+            SalesInvoiceType.Sale,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [new CreateSalesInvoiceLineRequest(productId, null, 1m, "Cái", 1_000_000m, 0m, null)],
+            null,
+            null,
+            0m,
+            null,
+            payments,
+            false,
+            null,
+            null,
+            null,
+            null,
+            null)
+        {
+            CustomerId = seed.CustomerId,
+            SalesOrderStatus = status,
+            SettlementMode = settlementMode
+        };
+
+    private static ClaimsPrincipal AdministratorPrincipal() =>
+        new(new ClaimsIdentity(
+            [new Claim(ClaimTypes.Role, SystemRoles.Administrator)],
+            "Test"));
+
+    private static ClaimsPrincipal PermissionPrincipal(params string[] permissions) =>
+        new(new ClaimsIdentity(
+            permissions.Select(permission => new Claim("permission", permission)),
+            "Test"));
+
     private static async Task<SeedData> ResetDatabaseAsync()
     {
         var seed = new SeedData(
@@ -1294,10 +1840,12 @@ public sealed class FinancialServicesPostgresTests
             Id = seed.InvoiceId,
             CompanyId = seed.CompanyId,
             Number = "HD-TEST",
+            Type = SalesInvoiceType.Sale,
             CustomerId = seed.CustomerId,
             CustomerName = "Financial Test Customer",
             Status = InvoiceStatus.Confirmed,
-            RepairStatus = RepairStatus.Returned,
+            SalesOrderStatus = SalesOrderStatus.Delivered,
+            DeliveredAtUtc = EffectiveAtUtc,
             InvoiceDateUtc = EffectiveAtUtc,
             TotalAmount = 1_000_000m
         });
@@ -1422,6 +1970,9 @@ public sealed class FinancialServicesPostgresTests
     private sealed class AllowAllFinancialAuthorization : IFinancialAuthorization
     {
         public Task EnsureAllowedAsync(string permission, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task EnsureAnyAllowedAsync(IReadOnlyCollection<string> permissions, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }
 }

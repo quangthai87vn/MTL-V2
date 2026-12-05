@@ -84,7 +84,7 @@ public sealed class SalesCustomerSelectionTests
 
         Assert.Equal(selectedCustomer.Id, invoice.CustomerId);
         Assert.Equal(selectedCustomer.FullName, invoice.CustomerName);
-        Assert.Equal(RepairStatus.Returned, invoice.RepairStatus);
+        Assert.Null(invoice.RepairStatus);
         Assert.Equal(selectedCustomer.Id, await scope.Db.SalesInvoices
             .Where(item => item.Id == invoice.Id)
             .Select(item => item.CustomerId)

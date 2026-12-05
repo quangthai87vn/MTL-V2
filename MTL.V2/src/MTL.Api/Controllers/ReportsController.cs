@@ -92,7 +92,9 @@ public sealed class ReportsController(
 
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var invoiceBase = ApplyInvoiceFilters(
-            db.SalesInvoices.AsNoTracking().Where(invoice => invoice.RepairStatus == RepairStatus.Returned),
+            db.SalesInvoices.AsNoTracking().Where(invoice =>
+                (invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus == SalesOrderStatus.Delivered) ||
+                (invoice.Type == SalesInvoiceType.Repair && (invoice.RepairStatus == RepairStatus.Delivered || invoice.RepairStatus == RepairStatus.Returned))),
             type,
             source.Value,
             paymentAccountId,
@@ -155,7 +157,7 @@ public sealed class ReportsController(
         if (useFinancialCore)
         {
             var paymentBase = ApplyCorePaymentFilters(
-                CoreSalesAllocationMovements(db).Where(allocation => allocation.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                CoreSalesAllocationMovements(db),
                 type,
                 source.Value,
                 paymentAccountId,
@@ -165,8 +167,7 @@ public sealed class ReportsController(
                 db.PaymentSchedules.AsNoTracking().Where(schedule =>
                     schedule.Status == PaymentScheduleStatus.Pending &&
                     schedule.ActualPaymentId == null &&
-                    schedule.ExpectedAmount > 0 &&
-                    schedule.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                    schedule.ExpectedAmount > 0),
                 type,
                 source.Value,
                 paymentAccountId,
@@ -213,8 +214,7 @@ public sealed class ReportsController(
             var paymentBase = ApplyLegacyPaymentFilters(
                 db.SalesPayments.AsNoTracking().Where(payment =>
                     !payment.IsScheduled &&
-                    payment.Amount > 0 &&
-                    payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                    payment.Amount > 0),
                 type,
                 source.Value,
                 paymentAccountId,
@@ -222,8 +222,7 @@ public sealed class ReportsController(
             var scheduledBase = ApplyLegacyPaymentFilters(
                 db.SalesPayments.AsNoTracking().Where(payment =>
                     payment.IsScheduled &&
-                    payment.Amount > 0 &&
-                    payment.SalesInvoice.RepairStatus == RepairStatus.Returned),
+                    payment.Amount > 0),
                 type,
                 source.Value,
                 paymentAccountId,

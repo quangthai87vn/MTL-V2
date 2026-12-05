@@ -1,20 +1,31 @@
-import { Banknote, Building2, CalendarClock, CreditCard, FileText, Phone, Printer, ReceiptText, Wrench, X } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { Banknote, Building2, CalendarClock, CheckCircle2, CircleX, CreditCard, FileText, PackageCheck, Phone, Printer, ReceiptText, Wrench, X } from 'lucide-react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
-import type { RepairStatus, SalesInvoiceDetails } from '../types'
+import type { PaymentAccount, PaymentMethod, RepairStatus, SalesInvoiceDetails, SalesOrderStatus } from '../types'
 import { StatusBadge } from './StatusBadge'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 
-export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose }: { invoiceId: string; autoPrintMode?: 'a4' | 'bill'; onClose: () => void; onChanged: () => void }) {
+export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose, onChanged }: { invoiceId: string; autoPrintMode?: 'a4' | 'bill'; onClose: () => void; onChanged: () => void }) {
   const [printMode, setPrintMode] = useState<'a4' | 'bill'>('a4')
   const [referenceNow] = useState(() => Date.now())
+  const [collectionMethod, setCollectionMethod] = useState<PaymentMethod>('Cash')
+  const [collectionAccountId, setCollectionAccountId] = useState('')
+  const [collectionAmount, setCollectionAmount] = useState(0)
+  const [collectionDate, setCollectionDate] = useState(() => toDateTimeLocal(new Date()))
+  const [debtDueDate, setDebtDueDate] = useState('')
+  const [debtReason, setDebtReason] = useState('')
+  const [repairAssessment, setRepairAssessment] = useState('')
+  const [repairReason, setRepairReason] = useState('')
+  const [cancelReason, setCancelReason] = useState('')
   const autoPrinted = useRef(false)
+  const collectionHydrated = useRef(false)
 
   const invoiceQuery = useQuery({ queryKey: ['sales-invoice', invoiceId], queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${invoiceId}`) })
+  const accountsQuery = useQuery({ queryKey: ['sales-payment-accounts'], queryFn: () => api.get<PaymentAccount[]>('/api/sales/payment-accounts') })
 
   function printInvoice(mode: 'a4' | 'bill') {
     setPrintMode(mode)
@@ -27,12 +38,69 @@ export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose }:
   const scheduledPayments = invoice?.payments.filter((payment) => payment.isScheduled) ?? []
   const scheduledAmount = scheduledPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const nextScheduledPayment = scheduledPayments.find((payment) => new Date(payment.paidAtUtc).getTime() > referenceNow) ?? scheduledPayments[0]
+  const collectionRemaining = Math.max(0, outstanding - collectionAmount)
+  const isRepairDelivered = invoiceRepairStatus === 'Delivered' || invoiceRepairStatus === 'Returned'
+  const isRepairAwaitingPickup = invoiceRepairStatus === 'AwaitingPickup' || invoiceRepairStatus === 'ReadyForReturn'
+  const workflowMutation = useMutation({
+    mutationFn: async (action: 'confirm' | 'reserve' | 'deliver' | 'collect' | 'cancel' | 'diagnoseRepair' | 'quoteRepair' | 'approveRepair' | 'completeRepair' | 'deliverRepair') => {
+      const options = { idempotencyKey: crypto.randomUUID() }
+      if (action === 'confirm') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/confirm`, { confirmedAtUtc: new Date().toISOString(), reason: 'Xác nhận trên giao diện bán hàng' }, options)
+      if (action === 'reserve') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/reserve`, { lines: null, reservedAtUtc: new Date().toISOString(), reason: 'Giữ hàng trên giao diện bán hàng' }, options)
+      if (action === 'cancel') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/cancel`, { cancelledAtUtc: new Date().toISOString(), reason: cancelReason.trim() }, options)
+      if (action === 'diagnoseRepair' || action === 'quoteRepair' || action === 'approveRepair' || action === 'completeRepair') {
+        const route = action === 'diagnoseRepair' ? 'diagnose' : action === 'quoteRepair' ? 'quote' : action === 'approveRepair' ? 'approve' : 'complete'
+        return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/${route}`, {
+          repairOrderIds: null,
+          effectiveAtUtc: new Date().toISOString(),
+          technicianAssessment: repairAssessment.trim() || null,
+          reason: repairReason.trim() || null,
+        }, options)
+      }
+      const payment = collectionAmount > 0 ? {
+        method: collectionMethod,
+        paymentAccountId: collectionMethod === 'BankTransfer' ? collectionAccountId || null : null,
+        amount: collectionAmount,
+        paidAtUtc: new Date(collectionDate).toISOString(),
+        reference: null,
+        notes: null,
+      } : null
+      if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
+      if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
+        deliveredAtUtc: new Date().toISOString(),
+        payments: payment ? [payment] : [],
+        paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
+        debtReason: collectionRemaining > 0 ? debtReason.trim() || null : null,
+        reason: repairReason.trim() || 'Bàn giao thiết bị cho khách',
+      }, options)
+      return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/deliver`, {
+        deliveredAtUtc: new Date().toISOString(),
+        lines: null,
+        payments: payment ? [payment] : [],
+        paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
+        debtReason: collectionRemaining > 0 ? debtReason.trim() || null : null,
+      }, options)
+    },
+    onSuccess: () => {
+      collectionHydrated.current = false
+      setCancelReason('')
+      void invoiceQuery.refetch()
+      onChanged()
+    },
+  })
   useEffect(() => {
     if (!invoice || !autoPrintMode || autoPrinted.current) return
     autoPrinted.current = true
     setPrintMode(autoPrintMode)
     window.setTimeout(() => window.print(), 80)
   }, [autoPrintMode, invoice])
+  useEffect(() => {
+    if (!invoice || collectionHydrated.current) return
+    collectionHydrated.current = true
+    setCollectionAmount(invoice.outstandingAmount)
+    setDebtDueDate(invoice.paymentDueDateUtc ? toDateTimeLocal(new Date(invoice.paymentDueDateUtc)) : '')
+    setDebtReason(invoice.deliveryDebtReason ?? '')
+    setRepairAssessment(invoice.repairs?.find((repair) => repair.technicianAssessment)?.technicianAssessment ?? '')
+  }, [invoice])
 
   return <><div className="modal-backdrop sales-details-backdrop" onMouseDown={onClose}>
     <section className={`modal-card sales-details-dialog invoice-print-area print-${printMode}`} onMouseDown={(event) => event.stopPropagation()}>
@@ -45,10 +113,56 @@ export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose }:
       {invoiceQuery.isError && <div className="form-alert">{invoiceQuery.error.message}</div>}
       {invoiceQuery.isLoading && <div className="sales-details-loading">Đang tải hóa đơn…</div>}
       {invoice && <>
+        {workflowMutation.isError && <div className="form-alert no-print">{workflowMutation.error.message}</div>}
+        {invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' && invoice.salesOrderStatus !== 'Cancelled' && invoice.salesOrderStatus !== 'Returned' && <section className="sales-details-section sales-workflow-panel no-print">
+          <h3><PackageCheck size={18} /> Xử lý đơn bán hàng</h3>
+          <p>Trạng thái nghiệp vụ và thanh toán được xử lý độc lập. Chỉ thao tác bàn giao mới xuất kho và ghi nhận doanh thu.</p>
+          <div className="sales-workflow-actions">
+            {invoice.salesOrderStatus === 'Draft' && <button type="button" className="secondary-button" disabled={workflowMutation.isPending} onClick={() => workflowMutation.mutate('confirm')}><CheckCircle2 size={16} /> Xác nhận đơn</button>}
+            {(invoice.salesOrderStatus === 'Confirmed' || invoice.salesOrderStatus === 'AwaitingDelivery') && <button type="button" className="secondary-button" disabled={workflowMutation.isPending} onClick={() => workflowMutation.mutate('reserve')}><PackageCheck size={16} /> Giữ hàng</button>}
+          </div>
+          <label className="repair-reason-field"><span>Lý do hủy đơn</span><input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="Bắt buộc; đơn đã thu tiền hoặc giao hàng không thể hủy tại đây" /></label>
+          <div className="sales-workflow-actions"><button type="button" className="danger-button" disabled={workflowMutation.isPending || !cancelReason.trim()} onClick={() => window.confirm(`Hủy đơn ${invoice.number}? Hàng đang giữ sẽ được giải phóng.`) && workflowMutation.mutate('cancel')}><CircleX size={16} /> Hủy đơn chưa giao</button></div>
+        </section>}
+        {invoice.type === 'Repair' && !isRepairDelivered && invoiceRepairStatus !== 'Cancelled' && <section className="sales-details-section repair-workflow-panel no-print">
+          <h3><Wrench size={18} /> Quy trình sửa chữa</h3>
+          <p>Mỗi mốc được lưu riêng. Sửa xong không tự thu tiền và chưa tự chuyển sang đã trả máy.</p>
+          {(invoiceRepairStatus === 'Diagnosing' || invoiceRepairStatus === 'Quoted' || invoiceRepairStatus === 'AwaitingCustomerApproval') && <label className="repair-assessment-field"><span>Kết quả kiểm tra / phương án sửa chữa</span><textarea rows={3} value={repairAssessment} onChange={(event) => setRepairAssessment(event.target.value)} placeholder="Nhập kết quả kiểm tra, phương án xử lý hoặc nội dung báo giá…" /></label>}
+          <label className="repair-reason-field"><span>Ghi chú chuyển trạng thái</span><input value={repairReason} onChange={(event) => setRepairReason(event.target.value)} placeholder="Không bắt buộc" /></label>
+          <div className="sales-workflow-actions">
+            {invoiceRepairStatus === 'Received' && <button type="button" className="primary-button" disabled={workflowMutation.isPending} onClick={() => workflowMutation.mutate('diagnoseRepair')}><Wrench size={16} /> Bắt đầu chẩn đoán</button>}
+            {invoiceRepairStatus === 'Diagnosing' && <button type="button" className="primary-button" disabled={workflowMutation.isPending || !repairAssessment.trim()} onClick={() => workflowMutation.mutate('quoteRepair')}><ReceiptText size={16} /> Gửi báo giá</button>}
+            {(invoiceRepairStatus === 'Quoted' || invoiceRepairStatus === 'AwaitingCustomerApproval') && <button type="button" className="primary-button" disabled={workflowMutation.isPending} onClick={() => workflowMutation.mutate('approveRepair')}><CheckCircle2 size={16} /> Khách đồng ý sửa</button>}
+            {(invoiceRepairStatus === 'Repairing' || invoiceRepairStatus === 'InProgress' || invoiceRepairStatus === 'AwaitingParts' || invoiceRepairStatus === 'RepairCompleted') && <button type="button" className="primary-button" disabled={workflowMutation.isPending} onClick={() => workflowMutation.mutate('completeRepair')}><PackageCheck size={16} /> Hoàn tất · Chờ khách nhận</button>}
+            {isRepairAwaitingPickup && <span className="repair-ready-note"><CheckCircle2 size={16} /> Máy đã sửa xong, có thể in bill và chờ khách nhận.</span>}
+          </div>
+          <label className="repair-reason-field"><span>Lý do hủy phiếu</span><input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="Bắt buộc; phiếu đã thu tiền hoặc bàn giao không thể hủy tại đây" /></label>
+          <div className="sales-workflow-actions"><button type="button" className="danger-button" disabled={workflowMutation.isPending || !cancelReason.trim()} onClick={() => window.confirm(`Hủy phiếu ${invoice.number}? Thao tác sẽ được ghi vào timeline.`) && workflowMutation.mutate('cancel')}><CircleX size={16} /> Hủy phiếu chưa bàn giao</button></div>
+        </section>}
+        {((outstanding > 0 && (invoice.type === 'Sale' || (invoice.type === 'Repair' && invoiceRepairStatus !== 'Cancelled'))) || (invoice.type === 'Repair' && isRepairAwaitingPickup)) && <section className="sales-details-section debt-collection-panel no-print">
+          <h3><Banknote size={18} /> {invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' ? 'Bàn giao và thu tiền' : invoice.type === 'Repair' && isRepairAwaitingPickup ? 'Thu tiền và trả máy' : isRepairDelivered ? 'Thu công nợ sửa chữa' : 'Nhận cọc / thu tiền sửa chữa'}</h3>
+          <div className="debt-collection-grid">
+            <label><span>Số tiền nhận lần này</span><input type="number" min={0} max={outstanding} step={1000} value={collectionAmount} onChange={(event) => setCollectionAmount(Math.min(outstanding, Math.max(0, Number(event.target.value))))} /></label>
+            <label><span>Phương thức</span><select value={collectionMethod} onChange={(event) => setCollectionMethod(event.target.value as PaymentMethod)}><option value="Cash">Tiền mặt</option><option value="BankTransfer">Chuyển khoản</option></select></label>
+            {collectionMethod === 'BankTransfer' && <label><span>Tài khoản nhận tiền</span><select value={collectionAccountId} onChange={(event) => setCollectionAccountId(event.target.value)}><option value="">Chọn tài khoản…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName}</option>)}</select></label>}
+            <label><span>Ngày thực nhận</span><input type="datetime-local" value={collectionDate} onChange={(event) => setCollectionDate(event.target.value)} /></label>
+          </div>
+          {((invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered') || (invoice.type === 'Repair' && isRepairAwaitingPickup)) && collectionRemaining > 0 && <div className="delivery-debt-approval">
+            <label><span>Hạn thanh toán phần còn lại</span><input type="datetime-local" value={debtDueDate} onChange={(event) => setDebtDueDate(event.target.value)} /></label>
+            <label><span>Lý do giao hàng còn nợ</span><textarea rows={2} value={debtReason} onChange={(event) => setDebtReason(event.target.value)} placeholder="Bắt buộc có quyền phê duyệt công nợ" /></label>
+          </div>}
+          <div className="sales-workflow-actions">
+            {invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered'
+              ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => workflowMutation.mutate('deliver')}><PackageCheck size={16} /> Bàn giao {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
+              : invoice.type === 'Repair' && isRepairAwaitingPickup
+                ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => workflowMutation.mutate('deliverRepair')}><PackageCheck size={16} /> Trả máy {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
+                : <button type="button" className="primary-button" disabled={workflowMutation.isPending || collectionAmount <= 0 || (collectionMethod === 'BankTransfer' && !collectionAccountId)} onClick={() => workflowMutation.mutate('collect')}><Banknote size={16} /> Ghi nhận thu tiền</button>}
+          </div>
+        </section>}
         <div className="sales-details-overview">
           <article><small>Khách hàng</small><strong>{invoice.customerName}</strong><span><Phone size={14} /> {invoice.customerPhone || 'Chưa có số điện thoại'}</span>{invoice.customerAddress && <span>{invoice.customerAddress}</span>}</article>
-          <article><small>Nghiệp vụ</small><strong>{invoice.type === 'Sale' ? 'Bán sản phẩm' : 'Tiếp nhận sửa chữa'}</strong><StatusBadge tone={repairStatusTone(invoiceRepairStatus)}>{repairStatusLabel(invoiceRepairStatus)}</StatusBadge></article>
-          <article><small>Tổng hóa đơn</small><strong className="details-total">{currency.format(invoice.totalAmount)}</strong><span>{invoiceRepairStatus === 'Returned' ? 'Đã ghi nhận' : 'Phân bổ dự kiến'}: {currency.format(invoice.paidAmount)}</span></article>
+          <article><small>Nghiệp vụ</small><strong>{invoice.type === 'Sale' ? 'Bán sản phẩm' : 'Tiếp nhận sửa chữa'}</strong>{invoice.type === 'Sale' ? <StatusBadge tone={salesOrderStatusTone(invoice.salesOrderStatus)}>{salesOrderStatusLabel(invoice.salesOrderStatus)}</StatusBadge> : <StatusBadge tone={repairStatusTone(invoiceRepairStatus)}>{repairStatusLabel(invoiceRepairStatus)}</StatusBadge>}</article>
+          <article><small>Tổng hóa đơn</small><strong className="details-total">{currency.format(invoice.totalAmount)}</strong><span>Đã thanh toán: {currency.format(invoice.paidAmount)}</span></article>
           <article className={outstanding > 0 || scheduledAmount > 0 ? 'has-debt' : ''}><small>{invoice.isInstallment ? 'Banking đã lên lịch' : 'Còn phải thu'}</small><strong>{currency.format(invoice.isInstallment ? scheduledAmount : outstanding)}</strong>{nextScheduledPayment && <span><CalendarClock size={14} /> Dự kiến {dateTime.format(new Date(nextScheduledPayment.paidAtUtc))}</span>}</article>
         </div>
         <div className="invoice-issued-by"><span>Người xuất hóa đơn</span><strong>{invoice.issuer.name}</strong>{invoice.issuer.email && <small>{invoice.issuer.email}</small>}</div>
@@ -59,7 +173,7 @@ export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose }:
         {(invoice.repairs?.length || invoice.repair) && <section className="sales-details-section repair-details">
           <h3><Wrench size={18} /> Thông tin máy sửa chữa ({invoice.repairs?.length || 1})</h3>
           <div className="repair-overall-status"><span>Trạng thái xử lý toàn phiếu</span><StatusBadge tone={repairStatusTone(invoiceRepairStatus)}>{repairStatusLabel(invoiceRepairStatus)}</StatusBadge>{invoice.expectedReturnAtUtc && <strong><CalendarClock size={15} /> Dự kiến trả {dateTime.format(new Date(invoice.expectedReturnAtUtc))}</strong>}</div>
-          <div className="repair-detail-list">{(invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []).map((repair, index) => <article key={repair.id || `${repair.deviceModel}-${index}`}><header><strong>Máy {index + 1}: {repair.deviceModel}</strong><span>{repair.services?.map((item) => item.name).join(' · ') || repair.serviceTypes?.map((item) => item.name).join(' · ') || 'Chưa gắn loại dịch vụ'}</span></header><dl><div><dt>Serial / Service Tag</dt><dd>{repair.serialNumber || '—'}</dd></div><div><dt>Phụ kiện nhận kèm</dt><dd>{repair.accessories || 'Không ghi nhận'}</dd></div><div><dt>Tổng dịch vụ</dt><dd>{currency.format(repair.estimatedCost)}</dd></div><div className="full"><dt>Dịch vụ & chi phí</dt><dd>{repair.services?.length ? repair.services.map((service) => `${service.name}${service.notes ? ` — ${service.notes}` : ''} · Bảo hành ${service.warrantyPeriod || '—'}: ${currency.format(service.amount)}`).join(' · ') : 'Chưa tách chi phí dịch vụ'}</dd></div><div className="full"><dt>Tình trạng</dt><dd>{repair.deviceCondition || 'Không ghi nhận'}</dd></div></dl></article>)}</div>
+          <div className="repair-detail-list">{(invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []).map((repair, index) => <article key={repair.id || `${repair.deviceModel}-${index}`}><header><strong>Máy {index + 1}: {repair.deviceModel}</strong><span>{repair.services?.map((item) => item.name).join(' · ') || repair.serviceTypes?.map((item) => item.name).join(' · ') || 'Chưa gắn loại dịch vụ'}</span></header><dl><div><dt>Serial / Service Tag</dt><dd>{repair.serialNumber || '—'}</dd></div><div><dt>Phụ kiện nhận kèm</dt><dd>{repair.accessories || 'Không ghi nhận'}</dd></div><div><dt>Tổng dịch vụ</dt><dd>{currency.format(repair.estimatedCost)}</dd></div><div><dt>Trạng thái</dt><dd>{repairStatusLabel(repair.status)}</dd></div><div className="full"><dt>Dịch vụ & chi phí</dt><dd>{repair.services?.length ? repair.services.map((service) => `${service.name}${service.notes ? ` — ${service.notes}` : ''} · ${formatWarrantyLabel(service.warrantyPeriod)}: ${currency.format(service.amount)}`).join(' · ') : 'Chưa tách chi phí dịch vụ'}</dd></div><div className="full"><dt>Tình trạng / yêu cầu</dt><dd>{[repair.deviceCondition, repair.customerRequest].filter(Boolean).join(' · ') || 'Không ghi nhận'}</dd></div>{repair.technicianAssessment && <div className="full"><dt>Kết quả kiểm tra</dt><dd>{repair.technicianAssessment}</dd></div>}</dl>{repair.statusHistory?.length > 0 && <div className="repair-status-timeline">{repair.statusHistory.map((entry, historyIndex) => <span key={`${entry.changedAtUtc}-${historyIndex}`}><b>{repairStatusLabel(entry.toStatus)}</b><small>{dateTime.format(new Date(entry.changedAtUtc))}{entry.reason ? ` · ${entry.reason}` : ''}</small></span>)}</div>}</article>)}</div>
         </section>}
 
         <section className="sales-details-section">
@@ -70,7 +184,9 @@ export function SalesInvoiceDetailsDialog({ invoiceId, autoPrintMode, onClose }:
 
         <section className="sales-details-section">
           <h3><CreditCard size={18} /> Lịch sử thanh toán</h3>
-          <div className="payment-history">{invoice.payments.map((payment) => <article className={payment.isScheduled || invoiceRepairStatus !== 'Returned' ? 'is-scheduled' : ''} key={payment.id}><span className="payment-method-icon">{payment.method === 'Cash' ? <Banknote size={17} /> : <Building2 size={17} />}</span><div><strong>{payment.isScheduled ? `Dự kiến về ${payment.paymentAccountName || 'tài khoản banking'}` : payment.method === 'Cash' ? 'Tiền mặt' : payment.paymentAccountName || 'Chuyển khoản'}</strong><small>{invoiceRepairStatus === 'Returned' ? 'Đã ghi nhận' : 'Sẽ ghi nhận khi phiếu được xử lý'} · {dateTime.format(new Date(payment.paidAtUtc))}</small></div><b>{currency.format(payment.amount)}</b></article>)}{invoice.payments.length === 0 && <p>Chưa phân bổ nguồn tiền.</p>}</div>
+          <div className="payment-history">{invoice.payments.map((payment) => {
+            return <article className={payment.isScheduled ? 'is-scheduled' : ''} key={payment.id}><span className="payment-method-icon">{payment.method === 'Cash' ? <Banknote size={17} /> : <Building2 size={17} />}</span><div><strong>{payment.isScheduled ? `Dự kiến về ${payment.paymentAccountName || 'tài khoản banking'}` : payment.method === 'Cash' ? 'Tiền mặt' : payment.paymentAccountName || 'Chuyển khoản'}</strong><small>{payment.isScheduled ? 'Sẽ ghi nhận khi đủ điều kiện' : 'Đã ghi nhận'} · {dateTime.format(new Date(payment.paidAtUtc))}</small></div><b>{currency.format(payment.amount)}</b></article>
+          })}{invoice.payments.length === 0 && <p>Chưa phát sinh giao dịch thanh toán.</p>}</div>
         </section>
 
         {invoice.isInstallment && <section className="installment-detail"><CalendarClock size={18} /><div><strong>Khoản tiền góp đã tự động lên lịch</strong><p>{invoice.installmentProvider || 'Chưa ghi đơn vị'}{invoice.installmentReference ? ` · Hồ sơ ${invoice.installmentReference}` : ''}{invoice.installmentPaymentAccountName ? ` · Tiền góp về ${invoice.installmentPaymentAccountName}` : ''}{nextScheduledPayment ? ` · ${dateTime.format(new Date(nextScheduledPayment.paidAtUtc))}` : ''}</p></div><b>{currency.format(scheduledAmount)}</b></section>}
@@ -205,15 +321,43 @@ function readThreeDigits(value: number, full: boolean) {
 }
 
 function repairStatusLabel(status?: RepairStatus) {
-  if (status === 'Returned') return 'Đã xử lý'
+  if (status === 'Received') return 'Đã tiếp nhận'
+  if (status === 'Diagnosing') return 'Đang chẩn đoán'
+  if (status === 'Quoted' || status === 'AwaitingCustomerApproval') return 'Chờ khách duyệt báo giá'
+  if (status === 'Repairing' || status === 'InProgress') return 'Đang sửa chữa'
+  if (status === 'AwaitingParts') return 'Chờ linh kiện'
+  if (status === 'RepairCompleted' || status === 'AwaitingPickup' || status === 'ReadyForReturn') return 'Sửa xong · Chờ khách nhận'
+  if (status === 'Delivered' || status === 'Returned') return 'Đã trả máy'
   if (status === 'Cancelled') return 'Đã hủy'
-  return 'Đang xử lý'
+  return 'Chưa xác định'
 }
 
 function repairStatusTone(status?: RepairStatus): 'success' | 'danger' | 'warning' | 'neutral' {
-  if (status === 'ReadyForReturn' || status === 'Returned') return 'success'
+  if (status === 'RepairCompleted' || status === 'AwaitingPickup' || status === 'ReadyForReturn' || status === 'Delivered' || status === 'Returned') return 'success'
   if (status === 'Cancelled') return 'danger'
   if (status === 'Diagnosing' || status === 'Quoted' || status === 'InProgress') return 'warning'
   return 'neutral'
+}
+
+function salesOrderStatusLabel(status?: SalesOrderStatus) {
+  if (status === 'Draft') return 'Bản nháp'
+  if (status === 'Confirmed') return 'Đã xác nhận'
+  if (status === 'AwaitingDelivery') return 'Chờ giao hàng'
+  if (status === 'Delivered') return 'Đã giao hàng'
+  if (status === 'Cancelled') return 'Đã hủy'
+  if (status === 'Returned') return 'Đã trả hàng'
+  return 'Chưa xác định'
+}
+
+function salesOrderStatusTone(status?: SalesOrderStatus): 'success' | 'danger' | 'warning' | 'neutral' {
+  if (status === 'Delivered') return 'success'
+  if (status === 'Cancelled' || status === 'Returned') return 'danger'
+  if (status === 'Confirmed' || status === 'AwaitingDelivery') return 'warning'
+  return 'neutral'
+}
+
+function toDateTimeLocal(value: Date) {
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`
 }
 

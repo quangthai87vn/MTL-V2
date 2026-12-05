@@ -130,10 +130,13 @@ export type CustomerDetails = Customer & {
 
 export type SalesInvoiceType = 'Sale' | 'Repair'
 export type InvoiceStatus = 'Draft' | 'Confirmed' | 'PartiallyPaid' | 'Paid' | 'Cancelled' | 'Refunded'
+export type SalesOrderStatus = 'Draft' | 'Confirmed' | 'AwaitingDelivery' | 'Delivered' | 'Cancelled' | 'Returned'
+export type DocumentPaymentStatus = 'Unpaid' | 'PartiallyPaid' | 'Paid'
+export type SalesSettlementMode = 'FullPayment' | 'Deposit' | 'PartialPayment' | 'PayLater'
 export type PaymentMethod = 'Cash' | 'BankTransfer'
 export type DiscountType = 'FixedAmount' | 'Percentage'
 export type SalesDiscountSource = 'Promotion' | 'Voucher' | 'Manual'
-export type RepairStatus = 'Received' | 'Diagnosing' | 'Quoted' | 'InProgress' | 'ReadyForReturn' | 'Returned' | 'Cancelled'
+export type RepairStatus = 'Received' | 'Diagnosing' | 'Quoted' | 'AwaitingCustomerApproval' | 'Repairing' | 'AwaitingParts' | 'RepairCompleted' | 'AwaitingPickup' | 'Delivered' | 'InProgress' | 'ReadyForReturn' | 'Returned' | 'Cancelled'
 
 export type SalesSummary = {
   invoiceTotalToday: number
@@ -153,6 +156,9 @@ export type SalesInvoice = {
   invoiceDateUtc: string
   createdByName: string
   status: InvoiceStatus
+  salesOrderStatus?: SalesOrderStatus
+  paymentStatus: DocumentPaymentStatus
+  deliveredAtUtc?: string
   totalAmount: number
   paidAmount: number
   outstandingAmount: number
@@ -285,6 +291,11 @@ export type SalesInvoiceDetails = SalesInvoice & {
   discounts: SalesDiscountLine[]
   lines: SalesInvoiceLine[]
   payments: SalesPayment[]
+  confirmedAtUtc?: string
+  inventoryPostedAtUtc?: string
+  revenueRecognizedAtUtc?: string
+  deliveryDebtReason?: string
+  concurrencyToken: string
   repair?: RepairOrder
   repairs: RepairOrder[]
 }
@@ -337,9 +348,27 @@ export type RepairOrder = {
   estimatedCost: number
   expectedReturnAtUtc?: string
   status: RepairStatus
+  technicianUserId?: string
+  receivedAtUtc: string
+  diagnosedAtUtc?: string
+  quotedAtUtc?: string
+  customerApprovedAtUtc?: string
+  repairStartedAtUtc?: string
+  completedAtUtc?: string
+  deliveredAtUtc?: string
+  concurrencyToken: string
   notes?: string
   serviceTypes: ServiceType[]
   services: RepairService[]
+  statusHistory: RepairStatusHistory[]
+}
+
+export type RepairStatusHistory = {
+  fromStatus?: RepairStatus
+  toStatus: RepairStatus
+  changedAtUtc: string
+  technicianUserId?: string
+  reason?: string
 }
 
 export type RepairService = {

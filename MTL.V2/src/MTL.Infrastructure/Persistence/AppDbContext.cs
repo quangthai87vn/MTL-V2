@@ -40,9 +40,12 @@ public sealed class AppDbContext(
     public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<Voucher> Vouchers => Set<Voucher>();
     public DbSet<RepairOrder> RepairOrders => Set<RepairOrder>();
+    public DbSet<RepairStatusHistory> RepairStatusHistories => Set<RepairStatusHistory>();
     public DbSet<ServiceType> ServiceTypes => Set<ServiceType>();
     public DbSet<SalesInvoiceServiceType> SalesInvoiceServiceTypes => Set<SalesInvoiceServiceType>();
     public DbSet<RepairOrderServiceType> RepairOrderServiceTypes => Set<RepairOrderServiceType>();
+    public DbSet<SalesInventoryReservation> SalesInventoryReservations => Set<SalesInventoryReservation>();
+    public DbSet<SalesStatusHistory> SalesStatusHistories => Set<SalesStatusHistory>();
     public DbSet<PurchaseInvoice> PurchaseInvoices => Set<PurchaseInvoice>();
     public DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines => Set<PurchaseInvoiceLine>();
     public DbSet<PurchasePayment> PurchasePayments => Set<PurchasePayment>();
@@ -168,10 +171,13 @@ public sealed class AppDbContext(
         {
             entity.Property(x => x.Type).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.SalesOrderStatus).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.RepairStatus).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.PromotionDiscountAmount).HasPrecision(18, 2);
             entity.Property(x => x.VoucherDiscountAmount).HasPrecision(18, 2);
             entity.Property(x => x.PrintNotes).HasMaxLength(2000);
+            entity.Property(x => x.DeliveryDebtReason).HasMaxLength(1000);
+            entity.Property(x => x.ConcurrencyToken).IsConcurrencyToken();
             entity.HasOne(x => x.InstallmentPaymentAccount).WithMany().HasForeignKey(x => x.InstallmentPaymentAccountId).OnDelete(DeleteBehavior.SetNull);
             ConfigureMoney(entity);
             entity.Property(x => x.LegacySource).HasMaxLength(50);
@@ -287,7 +293,18 @@ public sealed class AppDbContext(
             entity.Property(x => x.SerialNumber).HasMaxLength(200);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.EstimatedCost).HasPrecision(18, 2);
+            entity.Property(x => x.ConcurrencyToken).IsConcurrencyToken();
             entity.HasOne(x => x.SalesInvoice).WithMany(x => x.Repairs).HasForeignKey(x => x.SalesInvoiceId);
+        });
+
+        builder.Entity<RepairStatusHistory>(entity =>
+        {
+            entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
+            entity.HasIndex(x => new { x.CompanyId, x.RepairOrderId, x.ChangedAtUtc });
+            entity.Property(x => x.FromStatus).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.ToStatus).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.Reason).HasMaxLength(1000);
+            entity.HasOne(x => x.RepairOrder).WithMany(x => x.StatusHistory).HasForeignKey(x => x.RepairOrderId);
         });
 
         builder.Entity<ServiceType>(entity =>
@@ -316,6 +333,33 @@ public sealed class AppDbContext(
             entity.Property(x => x.Amount).HasPrecision(18, 2);
             entity.HasOne(x => x.RepairOrder).WithMany(x => x.ServiceTypes).HasForeignKey(x => x.RepairOrderId);
             entity.HasOne(x => x.ServiceType).WithMany(x => x.RepairOrders).HasForeignKey(x => x.ServiceTypeId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<SalesInventoryReservation>(entity =>
+        {
+            entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
+            entity.HasIndex(x => new { x.CompanyId, x.ProductId, x.Status });
+            entity.HasIndex(x => new { x.CompanyId, x.SalesInvoiceId, x.Status });
+            entity.HasIndex(x => new { x.CompanyId, x.ProductSerialId, x.Status })
+                .IsUnique()
+                .HasFilter("\"ProductSerialId\" IS NOT NULL AND \"Status\" = 'Active' AND \"IsDeleted\" = false");
+            entity.Property(x => x.Quantity).HasPrecision(18, 3);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.Reason).HasMaxLength(1000);
+            entity.HasOne(x => x.SalesInvoice).WithMany(x => x.InventoryReservations).HasForeignKey(x => x.SalesInvoiceId);
+            entity.HasOne(x => x.SalesInvoiceLine).WithMany(x => x.InventoryReservations).HasForeignKey(x => x.SalesInvoiceLineId);
+            entity.HasOne<Product>().WithMany().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ProductSerial>().WithMany().HasForeignKey(x => x.ProductSerialId).OnDelete(DeleteBehavior.Restrict);
+        });
+
+        builder.Entity<SalesStatusHistory>(entity =>
+        {
+            entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
+            entity.HasIndex(x => new { x.CompanyId, x.SalesInvoiceId, x.ChangedAtUtc });
+            entity.Property(x => x.FromStatus).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.ToStatus).HasConversion<string>().HasMaxLength(30);
+            entity.Property(x => x.Reason).HasMaxLength(1000);
+            entity.HasOne(x => x.SalesInvoice).WithMany(x => x.StatusHistory).HasForeignKey(x => x.SalesInvoiceId);
         });
 
         builder.Entity<PurchaseInvoice>(entity =>
