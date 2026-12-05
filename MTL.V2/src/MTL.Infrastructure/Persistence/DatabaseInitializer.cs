@@ -67,8 +67,6 @@ public sealed class DatabaseInitializer(
             Permissions.CustomersRead,
             Permissions.CustomersManage
         ], cancellationToken);
-        await EnsureRolePermissionAsync(SystemRoles.Sales, Permissions.PaymentsPost, cancellationToken);
-
         await EnsureRoleAsync(SystemRoles.Warehouse,
         [
             Permissions.DashboardRead,
@@ -80,8 +78,6 @@ public sealed class DatabaseInitializer(
             Permissions.InventoryRead,
             Permissions.InventoryManage
         ], cancellationToken);
-        await EnsureRolePermissionAsync(SystemRoles.Warehouse, Permissions.PaymentsPost, cancellationToken);
-
         if (string.IsNullOrWhiteSpace(options.AdminEmail) || string.IsNullOrWhiteSpace(options.AdminPassword))
         {
             logger.LogWarning("Admin seed skipped. Configure Seed:AdminEmail and Seed:AdminPassword.");
@@ -160,30 +156,5 @@ public sealed class DatabaseInitializer(
         cancellationToken.ThrowIfCancellationRequested();
     }
 
-    private async Task EnsureRolePermissionAsync(
-        string roleName,
-        string permission,
-        CancellationToken cancellationToken)
-    {
-        var role = await roleManager.FindByNameAsync(roleName)
-            ?? throw new InvalidOperationException($"Role {roleName} was not initialized.");
-        var claims = await roleManager.GetClaimsAsync(role);
-        if (claims.Any(claim =>
-                claim.Type == "permission" &&
-                string.Equals(claim.Value, permission, StringComparison.OrdinalIgnoreCase)))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return;
-        }
-
-        var result = await roleManager.AddClaimAsync(role, new Claim("permission", permission));
-        if (!result.Succeeded)
-        {
-            throw new InvalidOperationException(
-                $"Cannot grant {permission} to role {roleName}: {string.Join(", ", result.Errors.Select(error => error.Description))}");
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-    }
 }
 

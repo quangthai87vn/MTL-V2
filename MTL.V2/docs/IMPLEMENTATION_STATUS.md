@@ -326,7 +326,7 @@ Completed locally on 04/12/2026 and review-hardened on 05/12/2026:
 - Required an audit reason for every actual backdated payment and exposed the reason in Sales, purchase-invoice and later supplier-payment forms.
 - Preserved historical account names after account soft deletion, prevented deleting accounts referenced by canonical rows, and made reversal movements appear on their actual historical dates without changing the original receipt date.
 - Added a row lock and guarded balance update to the Legacy supplier-payment path so concurrent requests cannot overpay while the production writer still remains Legacy.
-- Granted `payments.post` additively to both newly seeded and already-existing Sales and Warehouse roles so approved operational users can reach the canonical writer after cutover without losing custom claims.
+- Included `payments.post` in newly seeded Sales and Warehouse roles. Existing production roles are never changed at startup; an administrator must explicitly grant the permission during the cutover checklist so a later revocation is not silently undone.
 - Unified create/update idempotency scopes so replaying an older operational request cannot overwrite a newer status or note. Repair returns now post only the additional receipt, preserve earlier deposits, and store the actual receipt date independently from the invoice date.
 - Locked prepaid purchase processing at the database row level, applied corrected receiving quantities/serials before the first inventory posting, and rejected later receiving edits so concurrent requests cannot post stock twice.
 - Did not create or change a migration, did not change production configuration and did not switch the production writer.
@@ -345,6 +345,6 @@ Production gate still required:
 1. Merge and publish this writer-integration release while production remains `WriteMode=Legacy`; verify startup configuration and run API/Web smoke tests without creating canonical writer transactions.
 2. Freeze legacy financial writes for the final cutover window.
 3. Run one final incremental reconciliation/backfill from the P0.3-C snapshot through the frozen `AsOfUtc`.
-4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check.
+4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check; explicitly grant `finance.payments.post` only to the approved production roles/users.
 5. Only then switch to `WriteMode=FinancialCore` plus the approved core read mode, restart API/Web and execute controlled sale, repair, purchase and replay smoke tests.
 6. Keep the old application image available only for code rollback before any new canonical writer transaction exists. After the first new canonical transaction, rollback must preserve Financial Core reads/writes and must not reactivate an incompatible legacy writer.

@@ -353,7 +353,15 @@ public sealed class FinancialServicesPostgresTests
             Code = "TEST-PAID-REPAIR",
             IsActive = true
         };
+        var finalBankAccount = new PaymentAccount
+        {
+            CompanyId = seed.CompanyId,
+            Code = "BANK-REPAIR-FINAL",
+            Name = "Ngân hàng nhận phần còn lại",
+            AccountType = FinancialAccountType.Bank
+        };
         db.ServiceTypes.Add(serviceType);
+        db.PaymentAccounts.Add(finalBankAccount);
         await db.SaveChangesAsync();
         var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
         var services = CreateServices(db, seed);
@@ -371,7 +379,7 @@ public sealed class FinancialServicesPostgresTests
         var createRequest = new CreateSalesInvoiceRequest(
             SalesInvoiceType.Repair, "Financial Test Customer", "0900000000", null, null, null, EffectiveAtUtc,
             [], null, null, 0m, null,
-            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa")],
+            [new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, seed.BankAccountId, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa")],
             false, null, null, null, null, "Đang sửa")
         {
             CustomerId = seed.CustomerId,
@@ -382,7 +390,14 @@ public sealed class FinancialServicesPostgresTests
             (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
 
         controller.Request.Headers["Idempotency-Key"] = "paid-repair-operation-update";
-        var updateRequest = createRequest with { Notes = "Đã sửa xong, chờ khách nhận", Payments = [] };
+        var updateRequest = createRequest with
+        {
+            Notes = "Đã sửa xong, chờ khách nhận",
+            Payments =
+            [
+                new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, seed.BankAccountId, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa")
+            ]
+        };
         updateRequest = updateRequest with
         {
             RepairStatus = RepairStatus.ReadyForReturn,
@@ -404,7 +419,11 @@ public sealed class FinancialServicesPostgresTests
             Notes = "Đã thu đủ và trả máy",
             RepairStatus = RepairStatus.Returned,
             Repairs = [repair with { Status = RepairStatus.Returned }],
-            Payments = [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 500_000m, returnedAt, null, "Thu phần còn lại khi trả máy")]
+            Payments =
+            [
+                new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, seed.BankAccountId, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa"),
+                new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, finalBankAccount.Id, 400_000m, returnedAt, null, "Thu phần còn lại khi trả máy")
+            ]
         };
         var returned = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
             (await controller.Update(created.Id, returnRequest, CancellationToken.None)).Result).Value);
@@ -414,6 +433,7 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(2, await db.PaymentSalesAllocations.CountAsync());
         Assert.Equal(2, await db.FinancialLedgerEntries.CountAsync());
         Assert.Equal(returnedAt, await db.FinancialPayments.OrderByDescending(item => item.PaidAtUtc).Select(item => item.PaidAtUtc).FirstAsync());
+        Assert.Equal(finalBankAccount.Id, await db.FinancialPayments.OrderByDescending(item => item.PaidAtUtc).Select(item => item.FinancialAccountId).FirstAsync());
 
         controller.Request.Headers["Idempotency-Key"] = "paid-repair-later-note";
         var laterNoteRequest = returnRequest with { Notes = "Ghi chú mới hơn" };
