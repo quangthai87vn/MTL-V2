@@ -47,6 +47,32 @@ jobs:
         working-directory: MTL.V2/src/MTL.Web
         run: npm run build
 
+      - name: Validate safe production Compose defaults
+        run: |
+          docker compose --env-file MTL.V2/.env.example -f MTL.V2/compose.prod.yml config --format json > /tmp/mtl-compose-defaults.json
+          jq -e '
+            .services.api.environment.FinancialCore__Enabled == "false" and
+            .services.api.environment.FinancialCore__ReadMode == "LegacyOnly" and
+            .services.api.environment.FinancialCore__WriteMode == "Legacy"
+          ' /tmp/mtl-compose-defaults.json
+
+      - name: Validate Financial Core cutover wiring
+        env:
+          MTL_FINANCIAL_CORE_ENABLED: "true"
+          MTL_FINANCIAL_CORE_READ_MODE: FinancialCoreOnly
+          MTL_FINANCIAL_CORE_WRITE_MODE: FinancialCore
+          MTL_FINANCIAL_CORE_CUTOVER_EFFECTIVE_AT_UTC: "2026-12-05T07:45:18Z"
+          MTL_FINANCIAL_CORE_RECONCILIATION_APPROVAL_REFERENCE: CI-CUTOVER-CONFIG-CHECK
+        run: |
+          docker compose --env-file MTL.V2/.env.example -f MTL.V2/compose.prod.yml config --format json > /tmp/mtl-compose.json
+          jq -e '
+            .services.api.environment.FinancialCore__Enabled == "true" and
+            .services.api.environment.FinancialCore__ReadMode == "FinancialCoreOnly" and
+            .services.api.environment.FinancialCore__WriteMode == "FinancialCore" and
+            .services.api.environment.FinancialCore__CutoverEffectiveAtUtc == "2026-12-05T07:45:18Z" and
+            .services.api.environment.FinancialCore__ReconciliationApprovalReference == "CI-CUTOVER-CONFIG-CHECK"
+          ' /tmp/mtl-compose.json
+
   app-mtl:
     name: APP.MTL legacy build
     runs-on: windows-latest

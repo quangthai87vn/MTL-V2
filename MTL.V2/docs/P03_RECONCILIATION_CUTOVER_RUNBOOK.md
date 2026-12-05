@@ -4,17 +4,17 @@
 
 This runbook controls the transition from legacy `SalesPayment`/`PurchasePayment` reads and writes to the centralized Financial Core.
 
-Current P0.3-B rehearsal checkpoint is safe by default:
+Current P0.3-E production checkpoint is safe by default:
 
 - `FinancialCore.Enabled=false`.
 - `ReadMode=LegacyOnly`.
 - `WriteMode=Legacy`.
-- Additive migration `20261202051944_AddFinancialCoreFoundation` has been created and applied only to an isolated restored database copy.
-- Migration down/up rehearsal preserved all legacy payment counts and totals.
+- Additive migration `20261202051944_AddFinancialCoreFoundation` is present on production and was first rehearsed on an isolated restored database copy.
+- Migration down/up rehearsal preserved all legacy payment counts and totals; production execution was additive only.
 - The idempotent `tools/MTL.FinancialRehearsal` utility and an evidence-gated manifest are available.
-- Management approved all five accounts opening at 0 VND on 01/12/2026; this is documented as an opening policy, not independent bank/cash verification.
-- Backfill and idempotent reapply completed on the isolated copy with `IsCutoverReady=true` and zero blockers.
-- The read-only reconciliation endpoints exist, but Core/dual reads require the approved additive schema to be present.
+- Management approved all seven accounts opening at 0 VND on 01/12/2026; this is documented as an opening policy, not independent bank/cash verification.
+- Production backfill, final incremental pass and idempotent verification completed through `2026-12-05T07:45:18Z` with `IsCutoverReady=true`, zero blockers and zero account differences.
+- The reviewed writer-capable release is deployed, but production remains `LegacyOnly/Legacy` and has zero non-P03 canonical writer records.
 
 ## 2. Runtime modes
 
@@ -27,6 +27,19 @@ Current P0.3-B rehearsal checkpoint is safe by default:
 Unsafe combinations fail startup. `FinancialCoreOnly + Legacy writer` is forbidden. Selecting the Financial Core writer requires both `CutoverEffectiveAtUtc` and `ReconciliationApprovalReference`.
 
 There is no financial dual-write mode.
+
+Production Compose receives these values only through the approved `.env` controls:
+
+```dotenv
+MTL_FINANCIAL_CORE_ENABLED=false
+MTL_FINANCIAL_CORE_READ_MODE=LegacyOnly
+MTL_FINANCIAL_CORE_WRITE_MODE=Legacy
+MTL_FINANCIAL_CORE_CUTOVER_EFFECTIVE_AT_UTC=
+MTL_FINANCIAL_CORE_RECONCILIATION_APPROVAL_REFERENCE=
+MTL_FINANCIAL_CORE_RECONCILIATION_TOLERANCE=0.01
+```
+
+The empty cutover/reference fields are valid only while the writer remains Legacy. The approved switch must set `Enabled=true`, `ReadMode=FinancialCoreOnly`, `WriteMode=FinancialCore`, an immutable UTC cutover timestamp and the exact reconciliation approval reference in one configuration change. Startup validation rejects partial or unsafe combinations.
 
 ## 3. Legacy classification rules
 
@@ -77,6 +90,16 @@ Generating these reports has no financial side effects.
 
 ## 7. Cutover behavior
 
+Immediately before editing the five production mode/cutover values:
+
+1. Stop API financial writes and choose a new immutable `AsOfUtc`.
+2. If any legacy payment exists after the last green snapshot, run another fingerprint-gated incremental backfill and require zero blockers again.
+3. Create and checksum a fresh PostgreSQL backup.
+4. Grant `finance.payments.post` only to the explicitly approved roles/users.
+5. Set the complete Financial Core configuration atomically, keep the immutable application image tag, and recreate only API first.
+6. Require API health before recreating Web; verify the effective API environment without printing secrets.
+7. Execute controlled sale, repair, purchase and idempotency replay tests, then confirm the first canonical Payment/Allocation/Ledger records and zero Legacy payment writes.
+
 At or after `CutoverEffectiveAtUtc`, or immediately after `WriteMode=FinancialCore`:
 
 - Legacy sales/purchase payment mutation paths return HTTP 409.
@@ -92,7 +115,7 @@ Before the first Core write, a rehearsal can return to `LegacyOnly/Legacy` after
 
 ## 9. Explicit approvals still required
 
-- Production additive migration and evidence-gated backfill were approved on 03/12/2026. Apply still requires a fresh backup, a zero-blocker dry-run and the exact source fingerprint.
-- Production zero-blocker reconciliation report after that backfill.
-- Actual writer switch.
-- Production deployment of any writer-switch configuration.
+- Production additive migration, evidence-gated backfill and final incremental reconciliation are complete and recorded in `docs/reconciliation/P03_FINAL_INCREMENTAL_RECONCILIATION_REPORT.md`.
+- Actual writer switch, selected read mode and the cutover approval reference.
+- Exact production roles/users that receive `finance.payments.post`.
+- Production deployment of the writer-switch configuration and the controlled smoke-test transactions.

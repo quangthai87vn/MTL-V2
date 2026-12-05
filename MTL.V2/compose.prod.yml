@@ -30,6 +30,12 @@ services:
       Seed__AdminPassword: ${MTL_ADMIN_PASSWORD:?Set MTL_ADMIN_PASSWORD in .env}
       RecoveryGateway__BaseUrl: http://recovery-agent:8090/
       RecoveryGateway__SharedSecret: ${MTL_RECOVERY_AGENT_KEY:?Set MTL_RECOVERY_AGENT_KEY in .env}
+      FinancialCore__Enabled: ${MTL_FINANCIAL_CORE_ENABLED:-false}
+      FinancialCore__ReadMode: ${MTL_FINANCIAL_CORE_READ_MODE:-LegacyOnly}
+      FinancialCore__WriteMode: ${MTL_FINANCIAL_CORE_WRITE_MODE:-Legacy}
+      FinancialCore__CutoverEffectiveAtUtc: ${MTL_FINANCIAL_CORE_CUTOVER_EFFECTIVE_AT_UTC:-}
+      FinancialCore__ReconciliationApprovalReference: ${MTL_FINANCIAL_CORE_RECONCILIATION_APPROVAL_REFERENCE:-}
+      FinancialCore__ReconciliationTolerance: ${MTL_FINANCIAL_CORE_RECONCILIATION_TOLERANCE:-0.01}
     volumes:
       - data-protection-keys:/keys
     depends_on:
