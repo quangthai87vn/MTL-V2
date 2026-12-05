@@ -12,8 +12,8 @@ This plan is gated by explicit checkpoints.
 - P0.3-D Financial Core writer integration: deployed to production under Legacy mode at immutable SHA `e5bf55d6585ce0fb978e7adc109bb659edb3d61f` on 05/12/2026.
 - P0.3-E final incremental reconciliation: completed on 05/12/2026 with zero blockers, zero account differences and a verified fresh backup.
 - P0.3-F Financial Core writer cutover: completed on 05/12/2026 with `FinancialCoreOnly/FinancialCore`, approved role grants, zero-net controlled smoke tests and a compatible Recovery release.
-- P1 sales/repair/payment/receivable core workflow: implemented locally and PostgreSQL-verified; additive migrations and production deployment remain separately gated.
-- Next checkpoint: review/deploy the P1 core release, then implement the explicitly deferred return/refund, quote-version, repair-parts and partial-device-delivery extensions.
+- P1 sales/repair/payment/receivable core workflow: deployed to production on 05/12/2026 at immutable SHA `b31e0980f631258205e02be70860345ca2498ee1`; additive migrations, backup verification, API/UI smoke tests and Financial Core invariants passed.
+- Next checkpoint: implement the explicitly deferred return/refund, quote-version, repair-parts and partial-device-delivery extensions.
 
 ## Objectives
 
