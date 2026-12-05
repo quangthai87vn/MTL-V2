@@ -18,7 +18,11 @@ public sealed class PromotionValueTests
         if (fixture is null) return;
 
         await using var scope = fixture;
-        var controller = new SalesController(scope.Db, scope.CurrentUser, new TestLegacyFinancialWriteGuard());
+        var controller = new SalesController(
+            scope.Db,
+            scope.CurrentUser,
+            new TestLegacyFinancialWriteGuard(),
+            new TestFinancialDocumentPaymentGateway());
         var request = new SavePromotionRequest(
             Name: $"Khuyến mãi 0 đồng {Guid.NewGuid():N}",
             Description: "Chương trình dùng để kiểm tra giá trị mặc định bằng 0.",

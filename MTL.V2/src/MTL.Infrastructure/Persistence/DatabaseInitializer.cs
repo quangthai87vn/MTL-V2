@@ -61,12 +61,12 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsRead,
             Permissions.SalesRead,
             Permissions.SalesManage,
+            Permissions.PaymentsPost,
             Permissions.TradeInsRead,
             Permissions.TradeInsManage,
             Permissions.CustomersRead,
             Permissions.CustomersManage
         ], cancellationToken);
-
         await EnsureRoleAsync(SystemRoles.Warehouse,
         [
             Permissions.DashboardRead,
@@ -74,10 +74,10 @@ public sealed class DatabaseInitializer(
             Permissions.ProductsManage,
             Permissions.PurchasesRead,
             Permissions.PurchasesManage,
+            Permissions.PaymentsPost,
             Permissions.InventoryRead,
             Permissions.InventoryManage
         ], cancellationToken);
-
         if (string.IsNullOrWhiteSpace(options.AdminEmail) || string.IsNullOrWhiteSpace(options.AdminPassword))
         {
             logger.LogWarning("Admin seed skipped. Configure Seed:AdminEmail and Seed:AdminPassword.");
@@ -155,5 +155,6 @@ public sealed class DatabaseInitializer(
 
         cancellationToken.ThrowIfCancellationRequested();
     }
+
 }
 

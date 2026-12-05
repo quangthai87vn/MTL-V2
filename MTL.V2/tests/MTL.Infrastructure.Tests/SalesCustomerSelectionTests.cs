@@ -48,7 +48,11 @@ public sealed class SalesCustomerSelectionTests
         var lookupOk = Assert.IsType<OkObjectResult>(selectedLookup.Result);
         Assert.Equal(selectedCustomer.Id, Assert.IsType<CustomerLookupResult>(lookupOk.Value).Id);
 
-        var salesController = new SalesController(scope.Db, scope.CurrentUser, new TestLegacyFinancialWriteGuard());
+        var salesController = new SalesController(
+            scope.Db,
+            scope.CurrentUser,
+            new TestLegacyFinancialWriteGuard(),
+            new TestFinancialDocumentPaymentGateway());
         var request = new CreateSalesInvoiceRequest(
             SalesInvoiceType.Sale,
             selectedCustomer.FullName,

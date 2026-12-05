@@ -7,10 +7,10 @@ This plan is gated by explicit checkpoints.
 - P0.1 documentation and design: completed.
 - P0.2-A Foundation and Test-first: completed and explicitly approved on 01/12/2026.
 - P0.2-B Domain/Persistence: completed and approved.
-- P0.2-C Financial Services: implemented on the development branch; awaiting checkpoint review.
-- EF database migration creation/execution: not authorized.
-- Production migration: not authorized.
-- Production deployment: not authorized.
+- P0.2-C Financial Services: completed and approved.
+- P0.3-A/B/C migration, rehearsal, production backfill and zero-blocker reconciliation: completed.
+- P0.3-D Financial Core writer integration: release candidate completed locally on 04/12/2026; production remains `WriteMode=Legacy`.
+- Next gate: merge/deploy P0.3-D under Legacy mode, freeze writes, run final incremental reconciliation/backfill, then separately authorize the writer switch only if all gates are green.
 
 ## Objectives
 
@@ -130,7 +130,7 @@ Exit criteria:
 
 ## Phase P0.3 – Cutover protection and reconciliation
 
-Status on 02/12/2026: source checkpoint P0.3-A completed; database migration/backfill rehearsal and production cutover remain gated.
+Status on 04/12/2026: additive migration, isolated rehearsal, production backfill and the first zero-blocker reconciliation are complete. P0.3-D writer integration is a locally verified release candidate; the production writer remains Legacy until deployment-under-Legacy and final incremental reconciliation succeed.
 
 Completed in P0.3-A:
 
@@ -141,16 +141,21 @@ Completed in P0.3-A:
 - Validate unsafe read/write/cutover configuration at startup.
 - Detect opening-balance double-count risk and exclude `Unverified` ledger rows from operational balances.
 
-Still gated; requires migration/data approval:
+Completed after P0.3-A:
 
-- Create/review additive EF migration.
-- Rehearse migration on a production copy.
-- Define and approve OpeningBalance/LedgerStartAt/CutoverAt per account.
-- Backfill only verified transactions.
-- Move legacy scheduled rows to PaymentSchedule.
-- Approve reconciliation totals and review exceptions.
-- Switch one adapter to the Financial Core writer, then block the old writer permanently.
-- Perform rollback rehearsal that preserves all new Posted records.
+- Created/reviewed the additive EF migration and rehearsed it on a production-data copy.
+- Approved zero OpeningBalance and 01/12/2026 ledger/cutover baseline for every financial account.
+- Backfilled only verified transactions, persisted approved exclusions and proved idempotent reapply.
+- Applied the additive migration/backfill on production with a fresh backup and reached zero blockers.
+- Implemented and locally verified the single Financial Core writer adapter without enabling it in production.
+
+Still gated:
+
+- Merge/deploy the P0.3-D application release while `WriteMode=Legacy`.
+- Freeze Legacy writes and run incremental backfill/reconciliation from the production snapshot to a new immutable `AsOfUtc`.
+- Require account/document parity, zero unclassified rows and zero blockers.
+- Switch to the Financial Core writer only in the approved cutover window, then run controlled sale, repair, purchase and replay smoke tests.
+- Never reactivate an incompatible Legacy writer after the first new canonical writer transaction.
 
 Exit criteria:
 

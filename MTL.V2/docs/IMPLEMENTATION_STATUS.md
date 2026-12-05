@@ -2,7 +2,7 @@
 
 ## Current phase
 
-P0.3-C – Production additive migration and audited backfill completed on 03/12/2026. The production apply and idempotent reapply reached zero blockers with `IsCutoverReady=true`; Financial Core writer cutover remains prohibited pending separate approval.
+P0.3-D – Financial Core writer integration release candidate completed locally on 04/12/2026. Production additive migration/backfill remains reconciled, but production still runs `WriteMode=Legacy`; the new release must be deployed under Legacy mode and pass the final incremental reconciliation before writer cutover.
 
 ## Authorization
 
@@ -20,7 +20,7 @@ P0.3-C – Production additive migration and audited backfill completed on 03/12
 | P0.3 reconciliation/cutover | Production migration/backfill and idempotency proof completed; writer cutover remains gated |
 | Database migration creation | Approved; additive draft created and reviewed |
 | Database migration execution | Additive migration is present on production and remains compatible with the approved safe release |
-| Production application deployment | Completed with the default-locked Recovery Center; production backfill completed, writer switch prohibited |
+| Production application deployment | Recovery Center release deployed; P0.3-D writer-integration release is not deployed yet and writer switch remains prohibited |
 
 ## Approved architecture decisions
 
@@ -93,7 +93,7 @@ At the P0.1 checkpoint no source code, entity, API behavior, migration or databa
 
 ## Remaining/deferred user decisions
 
-- Opening balances and cutover dates per account, based on P0.3 reconciliation evidence.
+- Final production cutover window and operator approval after the incremental zero-blocker reconciliation.
 - Branch model and future BranchId boundary.
 - Concrete role assignments and approval thresholds for delivery with debt, refund, credit note, write-off and period reopen.
 - Reservation expiry.
@@ -305,3 +305,46 @@ Evidence gate outcome:
 - Management approved a zero opening for all five accounts at 01/12/2026; this is explicitly documented as policy rather than independent balance verification.
 - Cash mapping and all three negative-row exclusions have traceable approval references.
 - Isolated-copy apply and idempotent reapply completed with zero blockers; production was unchanged at this historical P0.3-B checkpoint. Production execution is documented separately in P0.3-C.
+
+## P0.3-D Financial Core writer integration checkpoint
+
+Completed locally on 04/12/2026 and review-hardened on 05/12/2026:
+
+- Added a single `IFinancialDocumentPaymentGateway` adapter for Sales and Purchases. When `WriteMode=FinancialCore`, document payments are posted only through Payment Service and atomically create Payment, Allocation, Ledger and idempotency records; no `SalesPayment` or `PurchasePayment` row is written.
+- The gateway also owns a transaction when it is called directly with multiple payment drafts, so a later invalid payment rolls back the entire batch instead of leaving an earlier partial receipt or disbursement.
+- Extended the Financial command executor to participate in an existing document transaction. Invoice, payment, allocation, ledger and idempotency state now commit or roll back together.
+- Kept the Legacy path intact while `WriteMode=Legacy`; no dual-write behavior was introduced.
+- Added canonical read projections for sales lists/details/summary/search/filtering, purchase lists/details/summary/filtering and the revenue report.
+- Kept pending installment schedules separate from actual settlement and cashflow. Reports expose scheduled values without adding them to collected cash or ledger balance.
+- Added an independent `POST /api/purchases/{id}/payments` flow and UI action so later supplier payments do not rebuild a posted purchase invoice.
+- Added browser-generated `Idempotency-Key` headers to mutating Web requests. Replaying the same canonical payment request returns the committed result and does not create a second Payment, Allocation or Ledger entry.
+- Protected the canonical cash account from the banking catalog. Cash accounts are excluded from bank selectors, cannot be used for bank-transfer postings and cannot be edited/deleted through the legacy banking endpoints.
+- Posted canonical payments make document financial history immutable. Existing invoices with posted core settlements reject rebuild/delete; later collection/disbursement must use the dedicated payment operation and future corrections must use refund/reversal/adjustment services.
+- Added document-level idempotency for Sales and Purchases create/update commands. A retry with the same key and payload replays the committed document; a changed payload with the same key is rejected.
+- Stopped planned/in-progress repair intake from creating fake cash. Repair payment is posted only when the repair is returned, while paid repair records still permit operational status/date/note updates without rebuilding financial rows.
+- Allowed prepaid purchases to transition from InProgress to Processed without recreating settlement rows, while preserving the immutable financial shape and protected inventory rules.
+- Required an audit reason for every actual backdated payment and exposed the reason in Sales, purchase-invoice and later supplier-payment forms.
+- Preserved historical account names after account soft deletion, prevented deleting accounts referenced by canonical rows, and made reversal movements appear on their actual historical dates without changing the original receipt date.
+- Added a row lock and guarded balance update to the Legacy supplier-payment path so concurrent requests cannot overpay while the production writer still remains Legacy.
+- Included `payments.post` in newly seeded Sales and Warehouse roles. Existing production roles are never changed at startup; an administrator must explicitly grant the permission during the cutover checklist so a later revocation is not silently undone.
+- Unified create/update idempotency scopes so replaying an older operational request cannot overwrite a newer status or note. Repair returns now post only the additional receipt, preserve earlier deposits, and store the actual receipt date independently from the invoice date.
+- Locked prepaid purchase processing at the database row level, applied corrected receiving quantities/serials before the first inventory posting, and rejected later receiving edits so concurrent requests cannot post stock twice.
+- Did not create or change a migration, did not change production configuration and did not switch the production writer.
+
+Verification:
+
+- .NET solution build: passed with 0 warnings and 0 errors.
+- Web production build: passed. Vite reported only the existing non-blocking chunk-size advisory.
+- Web lint: 0 errors; one pre-existing `EmployeesPage.tsx` hook-dependency warning remains outside this change.
+- Full solution tests against isolated PostgreSQL `mtl_v2_gateway_test`: 64 passed, 0 failed, 0 skipped (3 Domain, 7 Application and 54 Infrastructure).
+- PostgreSQL integration coverage proves document/payment/ledger atomicity, document and payment replay, backdate-reason enforcement, no cash at repair intake, incremental repair collection on the actual receipt date, paid-repair operational updates, prepaid-purchase receiving fields, concurrent single inventory posting, concurrent Legacy supplier-payment protection, historical soft-deleted account reads, historical reversal reporting, canonical purchase debt reads, canonical sales search/report reads and separation of pending schedules from actual cash.
+- Scoped `dotnet format --verify-no-changes` passed for every modified .NET source/test file.
+
+Production gate still required:
+
+1. Merge and publish this writer-integration release while production remains `WriteMode=Legacy`; verify startup configuration and run API/Web smoke tests without creating canonical writer transactions.
+2. Freeze legacy financial writes for the final cutover window.
+3. Run one final incremental reconciliation/backfill from the P0.3-C snapshot through the frozen `AsOfUtc`.
+4. Require zero blockers, zero unclassified rows, parity by account/document and a fresh backup/recovery check; explicitly grant `finance.payments.post` only to the approved production roles/users.
+5. Only then switch to `WriteMode=FinancialCore` plus the approved core read mode, restart API/Web and execute controlled sale, repair, purchase and replay smoke tests.
+6. Keep the old application image available only for code rollback before any new canonical writer transaction exists. After the first new canonical transaction, rollback must preserve Financial Core reads/writes and must not reactivate an incompatible legacy writer.

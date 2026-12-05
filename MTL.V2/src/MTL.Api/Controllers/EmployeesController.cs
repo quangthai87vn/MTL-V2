@@ -312,6 +312,7 @@ internal static class PermissionLabels
         new(Permissions.WooCommerceManage, "Sản phẩm", "Quản lý đồng bộ WooCommerce"),
         new(Permissions.SalesRead, "Bán hàng", "Xem hóa đơn"),
         new(Permissions.SalesManage, "Bán hàng", "Tạo, sửa, xóa và thu tiền"),
+        new(Permissions.PaymentsPost, "Tài chính", "Ghi nhận thanh toán thực tế"),
         new(Permissions.TradeInsRead, "Thu hàng", "Xem phiếu thu hàng"),
         new(Permissions.TradeInsManage, "Thu hàng", "Tạo, sửa và xóa phiếu thu hàng"),
         new(Permissions.PurchasesRead, "Nhập hàng", "Xem hóa đơn nhập"),

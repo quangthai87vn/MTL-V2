@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using MTL.Application.Financial;
 using MTL.Domain.Catalog;
 using MTL.Domain.Crm;
+using MTL.Domain.Finance;
 using MTL.Domain.Identity;
 using MTL.Domain.Inventory;
 using MTL.Domain.Sales;
@@ -19,7 +20,8 @@ namespace MTL.Api.Controllers;
 public sealed class SalesController(
     AppDbContext db,
     ICurrentUser currentUser,
-    ILegacyFinancialWriteGuard legacyFinancialWriteGuard) : ControllerBase
+    ILegacyFinancialWriteGuard legacyFinancialWriteGuard,
+    IFinancialDocumentPaymentGateway financialPayments) : ControllerBase
 {
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet]
@@ -39,6 +41,7 @@ public sealed class SalesController(
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
+        var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var query = db.SalesInvoices.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(search))
@@ -81,13 +84,21 @@ public sealed class SalesController(
                 x.ServiceTypes.Any(link =>
                     EF.Functions.ILike(link.ServiceType.Name, pattern) ||
                     EF.Functions.ILike(link.ServiceType.Code, pattern)) ||
-                x.Payments.Any(payment =>
-                    (payment.Reference != null && EF.Functions.ILike(payment.Reference, pattern)) ||
-                    (payment.PaymentAccount != null &&
-                        (EF.Functions.ILike(payment.PaymentAccount.Name, pattern) ||
-                         EF.Functions.ILike(payment.PaymentAccount.BankName, pattern) ||
-                         EF.Functions.ILike(payment.PaymentAccount.AccountNumber, pattern) ||
-                         EF.Functions.ILike(payment.PaymentAccount.AccountHolder, pattern)))) ||
+                (useFinancialCore
+                    ? ValidCoreSalesAllocations(db).Any(allocation =>
+                        allocation.SalesInvoiceId == x.Id &&
+                        ((allocation.Payment.BankReference != null && EF.Functions.ILike(allocation.Payment.BankReference, pattern)) ||
+                         EF.Functions.ILike(allocation.Payment.FinancialAccount.Name, pattern) ||
+                         EF.Functions.ILike(allocation.Payment.FinancialAccount.BankName, pattern) ||
+                         EF.Functions.ILike(allocation.Payment.FinancialAccount.AccountNumber, pattern) ||
+                         EF.Functions.ILike(allocation.Payment.FinancialAccount.AccountHolder, pattern)))
+                    : x.Payments.Any(payment =>
+                        (payment.Reference != null && EF.Functions.ILike(payment.Reference, pattern)) ||
+                        (payment.PaymentAccount != null &&
+                            (EF.Functions.ILike(payment.PaymentAccount.Name, pattern) ||
+                             EF.Functions.ILike(payment.PaymentAccount.BankName, pattern) ||
+                             EF.Functions.ILike(payment.PaymentAccount.AccountNumber, pattern) ||
+                             EF.Functions.ILike(payment.PaymentAccount.AccountHolder, pattern))))) ||
                 (x.InstallmentPaymentAccount != null &&
                     (EF.Functions.ILike(x.InstallmentPaymentAccount.Name, pattern) ||
                      EF.Functions.ILike(x.InstallmentPaymentAccount.BankName, pattern) ||
@@ -102,21 +113,33 @@ public sealed class SalesController(
                 (matchesRepair && x.Type == SalesInvoiceType.Repair) ||
                 (matchesInstallment && x.IsInstallment) ||
                 (matchesDirect && !x.IsInstallment) ||
-                (matchesMixedPayment &&
-                    x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
-                    x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)) ||
-                (!matchesMixedPayment && matchesCashPayment &&
-                    x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash)) ||
-                (!matchesMixedPayment && !matchesNoBank && matchesBankPayment &&
-                    x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)) ||
-                (matchesUnallocated && !x.Payments.Any(payment => payment.Amount > 0)) ||
-                (matchesNoBank && !x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer)) ||
+                (matchesMixedPayment && (useFinancialCore
+                    ? ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.Cash) &&
+                      ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)
+                    : x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
+                      x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer))) ||
+                (!matchesMixedPayment && matchesCashPayment && (useFinancialCore
+                    ? ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.Cash)
+                    : x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash))) ||
+                (!matchesMixedPayment && !matchesNoBank && matchesBankPayment && (useFinancialCore
+                    ? ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)
+                    : x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer))) ||
+                (matchesUnallocated && (useFinancialCore
+                    ? !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id)
+                    : !x.Payments.Any(payment => payment.Amount > 0))) ||
+                (matchesNoBank && (useFinancialCore
+                    ? !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Payment.Method == FinancialPaymentMethod.BankTransfer)
+                    : !x.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer))) ||
                 (matchesProcessed && x.RepairStatus == RepairStatus.Returned) ||
                 (matchesPending && x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled) ||
                 (matchesCancelled && x.RepairStatus == RepairStatus.Cancelled) ||
-                (hasMoney &&
-                    (x.TotalAmount == money || x.PaidAmount == money || x.TotalAmount - x.PaidAmount == money ||
-                     x.Payments.Any(payment => payment.Amount == money))) ||
+                (hasMoney && (useFinancialCore
+                    ? x.TotalAmount == money ||
+                      (ValidCoreSalesAllocations(db).Where(allocation => allocation.SalesInvoiceId == x.Id).Sum(allocation => (decimal?)allocation.Amount) ?? 0m) == money ||
+                      x.TotalAmount - (ValidCoreSalesAllocations(db).Where(allocation => allocation.SalesInvoiceId == x.Id).Sum(allocation => (decimal?)allocation.Amount) ?? 0m) == money ||
+                      ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == x.Id && allocation.Amount == money)
+                    : x.TotalAmount == money || x.PaidAmount == money || x.TotalAmount - x.PaidAmount == money ||
+                      x.Payments.Any(payment => payment.Amount == money))) ||
                 (hasBusinessDate &&
                     ((x.InvoiceDateUtc >= dateStartUtc && x.InvoiceDateUtc < dateEndUtc) ||
                      (x.ExpectedReturnAtUtc.HasValue && x.ExpectedReturnAtUtc.Value >= dateStartUtc && x.ExpectedReturnAtUtc.Value < dateEndUtc) ||
@@ -128,8 +151,13 @@ public sealed class SalesController(
         if (serviceTypeId.HasValue) query = query.Where(x => x.ServiceTypes.Any(link => link.ServiceTypeId == serviceTypeId.Value));
         if (createdByUserId.HasValue) query = query.Where(x => x.CreatedByUserId == createdByUserId.Value);
         if (paymentAccountId.HasValue)
-            query = query.Where(x => x.InstallmentPaymentAccountId == paymentAccountId.Value ||
-                x.Payments.Any(payment => payment.PaymentAccountId == paymentAccountId.Value));
+            query = useFinancialCore
+                ? query.Where(x => x.InstallmentPaymentAccountId == paymentAccountId.Value ||
+                    ValidCoreSalesAllocations(db).Any(allocation =>
+                        allocation.SalesInvoiceId == x.Id &&
+                        allocation.Payment.FinancialAccountId == paymentAccountId.Value))
+                : query.Where(x => x.InstallmentPaymentAccountId == paymentAccountId.Value ||
+                    x.Payments.Any(payment => payment.PaymentAccountId == paymentAccountId.Value));
         if (string.Equals(saleMode, "installment", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => x.IsInstallment);
         else if (string.Equals(saleMode, "direct", StringComparison.OrdinalIgnoreCase))
@@ -140,15 +168,33 @@ public sealed class SalesController(
         var hasBankPayment = (System.Linq.Expressions.Expression<Func<SalesInvoice, bool>>)(invoice =>
             invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer));
         if (string.Equals(paymentMethod, "cash", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(hasCashPayment);
+            query = useFinancialCore
+                ? query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation =>
+                    allocation.SalesInvoiceId == invoice.Id &&
+                    allocation.Payment.Method == FinancialPaymentMethod.Cash))
+                : query.Where(hasCashPayment);
         else if (string.Equals(paymentMethod, "bank", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(hasBankPayment);
+            query = useFinancialCore
+                ? query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation =>
+                    allocation.SalesInvoiceId == invoice.Id &&
+                    allocation.Payment.Method == FinancialPaymentMethod.BankTransfer))
+                : query.Where(hasBankPayment);
         else if (string.Equals(paymentMethod, "mixed", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(invoice =>
-                invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
-                invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer));
+            query = useFinancialCore
+                ? query.Where(invoice =>
+                    ValidCoreSalesAllocations(db).Any(allocation =>
+                        allocation.SalesInvoiceId == invoice.Id &&
+                        allocation.Payment.Method == FinancialPaymentMethod.Cash) &&
+                    ValidCoreSalesAllocations(db).Any(allocation =>
+                        allocation.SalesInvoiceId == invoice.Id &&
+                        allocation.Payment.Method == FinancialPaymentMethod.BankTransfer))
+                : query.Where(invoice =>
+                    invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
+                    invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer));
         else if (string.Equals(paymentMethod, "unallocated", StringComparison.OrdinalIgnoreCase))
-            query = query.Where(invoice => !invoice.Payments.Any(payment => payment.Amount > 0));
+            query = useFinancialCore
+                ? query.Where(invoice => !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id))
+                : query.Where(invoice => !invoice.Payments.Any(payment => payment.Amount > 0));
 
         if (string.Equals(repairProgress, "pending", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled);
@@ -208,6 +254,88 @@ public sealed class SalesController(
             })
             .ToListAsync(cancellationToken);
 
+        if (useFinancialCore && items.Count > 0)
+        {
+            var invoiceIds = items.Select(item => item.Id).ToList();
+            var actualPayments = await db.PaymentSalesAllocations.AsNoTracking()
+                .Where(allocation =>
+                    invoiceIds.Contains(allocation.SalesInvoiceId) &&
+                    allocation.Status == FinancialRecordStatus.Posted &&
+                    allocation.ReversalOfAllocationId == null &&
+                    allocation.Payment.Status != PaymentStatus.Reversed &&
+                    allocation.Payment.Status != PaymentStatus.Failed &&
+                    !db.PaymentSalesAllocations.Any(reversal =>
+                        reversal.ReversalOfAllocationId == allocation.Id &&
+                        reversal.Status == FinancialRecordStatus.Posted))
+                .Select(allocation => new
+                {
+                    allocation.SalesInvoiceId,
+                    allocation.Amount,
+                    allocation.EffectiveAtUtc,
+                    allocation.Payment.Method,
+                    allocation.Payment.FinancialAccountId,
+                    AccountName = allocation.Payment.FinancialAccount.Name,
+                    allocation.Payment.FinancialAccount.BankName,
+                    allocation.Payment.FinancialAccount.AccountNumber
+                })
+                .ToListAsync(cancellationToken);
+            var schedules = await db.PaymentSchedules.AsNoTracking()
+                .Where(schedule =>
+                    invoiceIds.Contains(schedule.SalesInvoiceId) &&
+                    schedule.Status == PaymentScheduleStatus.Pending &&
+                    schedule.ActualPaymentId == null)
+                .Select(schedule => new
+                {
+                    schedule.SalesInvoiceId,
+                    schedule.ExpectedAmount,
+                    schedule.ExpectedFinancialAccountId,
+                    AccountName = schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.Name,
+                    BankName = schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.BankName,
+                    AccountNumber = schedule.ExpectedFinancialAccount == null ? null : schedule.ExpectedFinancialAccount.AccountNumber
+                })
+                .ToListAsync(cancellationToken);
+            var actualByInvoice = actualPayments.GroupBy(payment => payment.SalesInvoiceId)
+                .ToDictionary(group => group.Key, group => group.ToList());
+            var schedulesByInvoice = schedules.GroupBy(schedule => schedule.SalesInvoiceId)
+                .ToDictionary(group => group.Key, group => group.ToList());
+
+            items = items.Select(item =>
+            {
+                actualByInvoice.TryGetValue(item.Id, out var actual);
+                schedulesByInvoice.TryGetValue(item.Id, out var expected);
+                actual ??= [];
+                expected ??= [];
+                var settled = actual.Sum(payment => payment.Amount);
+                var scheduled = expected.Sum(payment => payment.ExpectedAmount);
+                var showFinancials = item.RepairStatus == RepairStatus.Returned;
+                var sources = actual.Select(payment => new SalesPaymentSourceListItem(
+                        payment.Method == FinancialPaymentMethod.Cash ? PaymentMethod.Cash : PaymentMethod.BankTransfer,
+                        payment.Method == FinancialPaymentMethod.Cash ? null : payment.FinancialAccountId,
+                        payment.Method == FinancialPaymentMethod.Cash ? null : payment.AccountName,
+                        payment.Method == FinancialPaymentMethod.Cash ? null : payment.BankName,
+                        payment.Method == FinancialPaymentMethod.Cash ? null : payment.AccountNumber,
+                        payment.Amount,
+                        false))
+                    .Concat(expected.Select(schedule => new SalesPaymentSourceListItem(
+                        PaymentMethod.BankTransfer,
+                        schedule.ExpectedFinancialAccountId,
+                        schedule.AccountName,
+                        schedule.BankName,
+                        schedule.AccountNumber,
+                        schedule.ExpectedAmount,
+                        true)))
+                    .ToList();
+                return item with
+                {
+                    PaidAmount = showFinancials ? settled : 0m,
+                    OutstandingAmount = showFinancials ? Math.Max(0m, item.TotalAmount - settled) : item.TotalAmount,
+                    ReceivedAmount = showFinancials ? settled : 0m,
+                    ScheduledAmount = showFinancials ? scheduled : 0m,
+                    PaymentSources = sources
+                };
+            }).ToList();
+        }
+
         var customerIds = items.Where(x => x.CustomerId.HasValue).Select(x => x.CustomerId!.Value).Distinct().ToList();
         if (customerIds.Count > 0)
         {
@@ -256,6 +384,7 @@ public sealed class SalesController(
             .Select(user => new SalesCreatorFilterItem(user.Id, user.FullName))
             .ToListAsync(cancellationToken);
         var paymentAccounts = await db.PaymentAccounts.AsNoTracking()
+            .Where(account => account.AccountType != FinancialAccountType.Cash)
             .OrderByDescending(account => account.IsActive)
             .ThenBy(account => account.DisplayOrder)
             .ThenBy(account => account.Name)
@@ -285,12 +414,50 @@ public sealed class SalesController(
         var invoiceTotalToday = await db.SalesInvoices
             .Where(x => x.InvoiceDateUtc >= utcStart && x.InvoiceDateUtc < utcEnd && x.RepairStatus == RepairStatus.Returned)
             .SumAsync(x => (decimal?)x.TotalAmount, cancellationToken) ?? 0;
-        var collectedToday = await db.SalesPayments
-            .Where(x => x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd && x.SalesInvoice.RepairStatus == RepairStatus.Returned)
-            .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0;
-        var outstanding = await db.SalesInvoices
-            .Where(x => x.RepairStatus == RepairStatus.Returned && x.Status != InvoiceStatus.Paid)
-            .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), cancellationToken) ?? 0;
+        decimal collectedToday;
+        decimal outstanding;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            collectedToday = await db.FinancialPayments.AsNoTracking()
+                .Where(payment =>
+                    payment.Direction == PaymentDirection.Inbound &&
+                    payment.Status != PaymentStatus.Reversed &&
+                    payment.Status != PaymentStatus.Failed &&
+                    payment.PaidAtUtc >= utcStart &&
+                    payment.PaidAtUtc < utcEnd &&
+                    payment.SalesAllocations.Any(allocation =>
+                        allocation.Status == FinancialRecordStatus.Posted &&
+                        allocation.SalesInvoice.RepairStatus == RepairStatus.Returned))
+                .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
+            var positions = await db.SalesInvoices.AsNoTracking()
+                .Where(invoice => invoice.RepairStatus == RepairStatus.Returned)
+                .Select(invoice => new
+                {
+                    invoice.TotalAmount,
+                    Settled = db.PaymentSalesAllocations
+                        .Where(allocation =>
+                            allocation.SalesInvoiceId == invoice.Id &&
+                            allocation.Status == FinancialRecordStatus.Posted &&
+                            allocation.ReversalOfAllocationId == null &&
+                            allocation.Payment.Status != PaymentStatus.Reversed &&
+                            allocation.Payment.Status != PaymentStatus.Failed &&
+                            !db.PaymentSalesAllocations.Any(reversal =>
+                                reversal.ReversalOfAllocationId == allocation.Id &&
+                                reversal.Status == FinancialRecordStatus.Posted))
+                        .Sum(allocation => (decimal?)allocation.Amount) ?? 0m
+                })
+                .ToListAsync(cancellationToken);
+            outstanding = positions.Sum(position => Math.Max(0m, position.TotalAmount - position.Settled));
+        }
+        else
+        {
+            collectedToday = await db.SalesPayments
+                .Where(x => x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd && x.SalesInvoice.RepairStatus == RepairStatus.Returned)
+                .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
+            outstanding = await db.SalesInvoices
+                .Where(x => x.RepairStatus == RepairStatus.Returned && x.Status != InvoiceStatus.Paid)
+                .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), cancellationToken) ?? 0m;
+        }
         var activeRepairs = await db.SalesInvoices
             .Where(x => x.Type == SalesInvoiceType.Repair &&
                 x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled)
@@ -322,7 +489,8 @@ public sealed class SalesController(
         CancellationToken cancellationToken)
     {
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
-        if (request.IsInstallment || request.Payments.Any(item => item.Amount > 0m))
+        if (!financialPayments.IsFinancialCoreWriter &&
+            (request.IsInstallment || request.Payments.Any(item => item.Amount > 0m)))
         {
             var financialEffectiveAtUtc = request.Payments
                 .Where(item => item.Amount > 0m)
@@ -333,6 +501,16 @@ public sealed class SalesController(
             var writeDecision = legacyFinancialWriteGuard.Check(financialEffectiveAtUtc, "lưu thanh toán hóa đơn");
             if (!writeDecision.IsAllowed)
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
+
+        var financialIdempotencyKey = GetFinancialIdempotencyKey();
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
+        {
+            return BadRequest(new
+            {
+                message = "Yêu cầu tạo hóa đơn cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                code = "idempotency_key_required"
+            });
         }
 
         await EnsureDefaultServiceTypesAsync(companyId, cancellationToken);
@@ -367,6 +545,21 @@ public sealed class SalesController(
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                "sales-create",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         if (customer is null)
         {
             customer = new Customer
@@ -545,8 +738,8 @@ public sealed class SalesController(
         if (invoice.IsInstallment && request.Payments.Any(x => x.Amount > 0 && x.Method != PaymentMethod.Cash))
             return BadRequest(new { message = "Hóa đơn trả góp chỉ nhập khoản tiền mặt khách trả trước. Phần còn lại được tự động phân bổ vào tài khoản ngân hàng đã chọn." });
 
-        var paymentAccountIds = request.Payments.Where(x => x.PaymentAccountId.HasValue).Select(x => x.PaymentAccountId!.Value).Distinct().ToList();
-        var paymentAccounts = await db.PaymentAccounts.Where(x => paymentAccountIds.Contains(x.Id) && x.IsActive).ToDictionaryAsync(x => x.Id, cancellationToken);
+        var paymentAccountIds = request.Payments.Where(x => x.Method == PaymentMethod.BankTransfer && x.PaymentAccountId.HasValue).Select(x => x.PaymentAccountId!.Value).Distinct().ToList();
+        var paymentAccounts = await db.PaymentAccounts.Where(x => paymentAccountIds.Contains(x.Id) && x.IsActive && x.AccountType != FinancialAccountType.Cash).ToDictionaryAsync(x => x.Id, cancellationToken);
         foreach (var paymentRequest in request.Payments)
         {
             if (paymentRequest.Amount <= 0) continue;
@@ -556,44 +749,50 @@ public sealed class SalesController(
                 if (!paymentRequest.PaymentAccountId.HasValue || !paymentAccounts.TryGetValue(paymentRequest.PaymentAccountId.Value, out account))
                     return BadRequest(new { message = "Mỗi khoản chuyển khoản phải chọn tài khoản ngân hàng nhận tiền." });
             }
-            invoice.Payments.Add(new SalesPayment
+            if (!financialPayments.IsFinancialCoreWriter)
             {
-                CompanyId = companyId,
-                Method = paymentRequest.Method,
-                PaymentAccountId = account?.Id,
-                PaymentAccount = account,
-                Amount = paymentRequest.Amount,
-                PaidAtUtc = (paymentRequest.PaidAtUtc ?? invoice.InvoiceDateUtc).ToUniversalTime(),
-                IsScheduled = false,
-                Reference = Clean(paymentRequest.Reference),
-                Notes = Clean(paymentRequest.Notes)
-            });
+                invoice.Payments.Add(new SalesPayment
+                {
+                    CompanyId = companyId,
+                    Method = paymentRequest.Method,
+                    PaymentAccountId = account?.Id,
+                    PaymentAccount = account,
+                    Amount = paymentRequest.Amount,
+                    PaidAtUtc = (paymentRequest.PaidAtUtc ?? invoice.InvoiceDateUtc).ToUniversalTime(),
+                    IsScheduled = false,
+                    Reference = Clean(paymentRequest.Reference),
+                    Notes = Clean(paymentRequest.Notes)
+                });
+            }
         }
 
-        invoice.PaidAmount = invoice.Payments.Sum(x => x.Amount);
-        if (invoice.PaidAmount > invoice.TotalAmount)
+        var immediatePaymentTotal = request.Payments.Where(x => x.Amount > 0m).Sum(x => x.Amount);
+        invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : invoice.Payments.Sum(x => x.Amount);
+        if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        if (!invoice.IsInstallment && invoice.PaidAmount != invoice.TotalAmount)
+        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
+            invoice.RepairStatus == RepairStatus.Returned;
+        if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
-        if (invoice.IsInstallment && invoice.PaidAmount <= 0)
+        if (invoice.IsInstallment && immediatePaymentTotal <= 0)
             return BadRequest(new { message = "Hóa đơn trả góp cần nhập số tiền mặt khách trả trước." });
-        if (invoice.IsInstallment && invoice.PaidAmount >= invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal >= invoice.TotalAmount)
             return BadRequest(new { message = "Tiền trả trước phải nhỏ hơn tổng hóa đơn trả góp." });
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount)
         {
             if (!invoice.InstallmentPaymentAccountId.HasValue)
                 return BadRequest(new { message = "Hóa đơn trả góp cần chọn tài khoản ngân hàng sẽ nhận tiền góp." });
             invoice.InstallmentPaymentAccount = await db.PaymentAccounts.SingleOrDefaultAsync(
-                x => x.Id == invoice.InstallmentPaymentAccountId.Value && x.IsActive,
+                x => x.Id == invoice.InstallmentPaymentAccountId.Value && x.IsActive && x.AccountType != FinancialAccountType.Cash,
                 cancellationToken);
             if (invoice.InstallmentPaymentAccount is null)
                 return BadRequest(new { message = "Tài khoản ngân hàng nhận tiền góp không còn hoạt động." });
         }
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount && invoice.PaymentDueDateUtc is null)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount && invoice.PaymentDueDateUtc is null)
             return BadRequest(new { message = "Hóa đơn trả góp cần ngày dự kiến nhận phần tiền còn lại." });
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount && !financialPayments.IsFinancialCoreWriter)
         {
-            var scheduledAmount = invoice.TotalAmount - invoice.PaidAmount;
+            var scheduledAmount = invoice.TotalAmount - immediatePaymentTotal;
             invoice.Payments.Add(new SalesPayment
             {
                 CompanyId = companyId,
@@ -610,7 +809,7 @@ public sealed class SalesController(
             });
             invoice.PaidAmount += scheduledAmount;
         }
-        invoice.Status = ResolveStatus(invoice.TotalAmount, invoice.PaidAmount);
+        invoice.Status = ResolveStatus(invoice.TotalAmount, immediatePaymentTotal);
 
         if (IsProcessed(invoice))
         {
@@ -619,6 +818,39 @@ public sealed class SalesController(
         }
         db.SalesInvoices.Add(invoice);
         await db.SaveChangesAsync(cancellationToken);
+
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            var state = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    invoice.Type == SalesInvoiceType.Repair
+                        ? FinancialBusinessSource.Repair
+                        : FinancialBusinessSource.Sale,
+                    invoice.IsInstallment
+                        ? FinancialPaymentPurpose.Deposit
+                        : FinancialPaymentPurpose.ImmediatePayment,
+                    request.Payments
+                        .Where(item => item.Amount > 0m)
+                        .Select(ToFinancialDraft)
+                        .ToList(),
+                    financialIdempotencyKey!,
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+            await ReplaceCoreInstallmentScheduleAsync(
+                invoice,
+                installmentProviderName,
+                state.SettledAmount,
+                cancellationToken);
+            invoice.PaidAmount = state.SettledAmount;
+            invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
@@ -648,16 +880,34 @@ public sealed class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var financialIdempotencyKey = GetFinancialIdempotencyKey();
+        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
+        {
+            return BadRequest(new
+            {
+                message = "Yêu cầu cập nhật hóa đơn cần Idempotency-Key. Hãy tải lại trang và thử lưu lần nữa.",
+                code = "idempotency_key_required"
+            });
+        }
+        FinancialDocumentPaymentState? existingCoreState = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            existingCoreState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+            if (existingCoreState.SettledAmount > 0m)
+                return await UpdatePostedSalesOperationsAsync(invoice, request, existingCoreState, financialIdempotencyKey!, cancellationToken);
+        }
         var financialEffectiveAtUtc = request.Payments
             .Where(item => item.Amount > 0m)
             .Select(item => item.PaidAtUtc ?? request.InvoiceDateUtc ?? invoice.InvoiceDateUtc)
             .Append(request.PaymentDueDateUtc ?? request.InvoiceDateUtc ?? invoice.InvoiceDateUtc)
             .Max()
             .ToUniversalTime();
-        var writeDecision = legacyFinancialWriteGuard.Check(financialEffectiveAtUtc, "cập nhật hóa đơn bằng luồng cũ");
-        if (!writeDecision.IsAllowed)
-            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
-
+        if (!financialPayments.IsFinancialCoreWriter)
+        {
+            var writeDecision = legacyFinancialWriteGuard.Check(financialEffectiveAtUtc, "cập nhật hóa đơn bằng luồng cũ");
+            if (!writeDecision.IsAllowed)
+                return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
         if (request.Type != invoice.Type)
             return BadRequest(new { message = "Không thể đổi loại hóa đơn sau khi đã tạo." });
         if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
@@ -682,6 +932,21 @@ public sealed class SalesController(
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        FinancialDocumentRequestClaim? documentClaim = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            documentClaim = await financialPayments.BeginDocumentRequestAsync(
+                $"sales-update:{invoice.Id:N}",
+                financialIdempotencyKey!,
+                request,
+                cancellationToken);
+            if (documentClaim.IsReplay)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                db.ChangeTracker.Clear();
+                return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
+            }
+        }
         var oldTotal = invoice.TotalAmount;
         var oldWasProcessed = IsProcessed(invoice);
         var oldCustomer = invoice.CustomerId.HasValue
@@ -730,12 +995,14 @@ public sealed class SalesController(
         db.SalesInvoiceLines.RemoveRange(invoice.Lines);
         await RestoreVoucherUsageAsync(invoice, cancellationToken);
         db.SalesDiscountLines.RemoveRange(invoice.Discounts);
-        db.SalesPayments.RemoveRange(invoice.Payments);
+        if (!financialPayments.IsFinancialCoreWriter)
+            db.SalesPayments.RemoveRange(invoice.Payments);
         db.SalesInvoiceServiceTypes.RemoveRange(invoice.ServiceTypes);
         db.RepairOrderServiceTypes.RemoveRange(invoice.Repairs.SelectMany(x => x.ServiceTypes));
         invoice.Lines.Clear();
         invoice.Discounts.Clear();
-        invoice.Payments.Clear();
+        if (!financialPayments.IsFinancialCoreWriter)
+            invoice.Payments.Clear();
         invoice.ServiceTypes.Clear();
         if (invoice.Repairs.Count > 0) db.RepairOrders.RemoveRange(invoice.Repairs);
         invoice.Repairs.Clear();
@@ -921,8 +1188,8 @@ public sealed class SalesController(
         if (invoice.IsInstallment && request.Payments.Any(x => x.Amount > 0 && x.Method != PaymentMethod.Cash))
             return BadRequest(new { message = "Hóa đơn trả góp chỉ nhập khoản tiền mặt khách trả trước. Phần còn lại được tự động phân bổ vào tài khoản ngân hàng đã chọn." });
 
-        var paymentAccountIds = request.Payments.Where(x => x.PaymentAccountId.HasValue).Select(x => x.PaymentAccountId!.Value).Distinct().ToList();
-        var paymentAccounts = await db.PaymentAccounts.Where(x => paymentAccountIds.Contains(x.Id) && x.IsActive).ToDictionaryAsync(x => x.Id, cancellationToken);
+        var paymentAccountIds = request.Payments.Where(x => x.Method == PaymentMethod.BankTransfer && x.PaymentAccountId.HasValue).Select(x => x.PaymentAccountId!.Value).Distinct().ToList();
+        var paymentAccounts = await db.PaymentAccounts.Where(x => paymentAccountIds.Contains(x.Id) && x.IsActive && x.AccountType != FinancialAccountType.Cash).ToDictionaryAsync(x => x.Id, cancellationToken);
         var immediatePaymentTotal = 0m;
         foreach (var paymentRequest in request.Payments.Where(x => x.Amount > 0))
         {
@@ -932,45 +1199,50 @@ public sealed class SalesController(
                 if (!paymentRequest.PaymentAccountId.HasValue || !paymentAccounts.TryGetValue(paymentRequest.PaymentAccountId.Value, out account))
                     return BadRequest(new { message = "Mỗi khoản chuyển khoản phải chọn tài khoản ngân hàng nhận tiền." });
             }
-            db.SalesPayments.Add(new SalesPayment
+            if (!financialPayments.IsFinancialCoreWriter)
             {
-                CompanyId = companyId,
-                SalesInvoiceId = invoice.Id,
-                Method = paymentRequest.Method,
-                PaymentAccountId = account?.Id,
-                PaymentAccount = account,
-                Amount = paymentRequest.Amount,
-                PaidAtUtc = (paymentRequest.PaidAtUtc ?? invoice.InvoiceDateUtc).ToUniversalTime(),
-                IsScheduled = false,
-                Reference = Clean(paymentRequest.Reference),
-                Notes = Clean(paymentRequest.Notes)
-            });
+                db.SalesPayments.Add(new SalesPayment
+                {
+                    CompanyId = companyId,
+                    SalesInvoiceId = invoice.Id,
+                    Method = paymentRequest.Method,
+                    PaymentAccountId = account?.Id,
+                    PaymentAccount = account,
+                    Amount = paymentRequest.Amount,
+                    PaidAtUtc = (paymentRequest.PaidAtUtc ?? invoice.InvoiceDateUtc).ToUniversalTime(),
+                    IsScheduled = false,
+                    Reference = Clean(paymentRequest.Reference),
+                    Notes = Clean(paymentRequest.Notes)
+                });
+            }
             immediatePaymentTotal += paymentRequest.Amount;
         }
-        invoice.PaidAmount = immediatePaymentTotal;
-        if (invoice.PaidAmount > invoice.TotalAmount)
+        invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : immediatePaymentTotal;
+        if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
-        if (!invoice.IsInstallment && invoice.PaidAmount != invoice.TotalAmount)
+        var requiresImmediateSettlement = invoice.Type == SalesInvoiceType.Sale ||
+            invoice.RepairStatus == RepairStatus.Returned;
+        if (requiresImmediateSettlement && !invoice.IsInstallment && immediatePaymentTotal != invoice.TotalAmount)
             return BadRequest(new { message = "Thanh toán trực tiếp phải được phân bổ đủ 100% giá trị hóa đơn." });
-        if (invoice.IsInstallment && invoice.PaidAmount <= 0)
+        if (invoice.IsInstallment && immediatePaymentTotal <= 0)
             return BadRequest(new { message = "Hóa đơn trả góp cần nhập số tiền mặt khách trả trước." });
-        if (invoice.IsInstallment && invoice.PaidAmount >= invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal >= invoice.TotalAmount)
             return BadRequest(new { message = "Tiền trả trước phải nhỏ hơn tổng hóa đơn trả góp." });
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount)
         {
             if (!invoice.InstallmentPaymentAccountId.HasValue)
                 return BadRequest(new { message = "Hóa đơn trả góp cần chọn tài khoản ngân hàng sẽ nhận tiền góp." });
             invoice.InstallmentPaymentAccount = await db.PaymentAccounts.SingleOrDefaultAsync(
-                x => x.Id == invoice.InstallmentPaymentAccountId.Value && x.IsActive,
+                x => x.Id == invoice.InstallmentPaymentAccountId.Value && x.IsActive && x.AccountType != FinancialAccountType.Cash,
                 cancellationToken);
             if (invoice.InstallmentPaymentAccount is null)
                 return BadRequest(new { message = "Tài khoản ngân hàng nhận tiền góp không còn hoạt động." });
         }
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount && invoice.PaymentDueDateUtc is null)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount && invoice.PaymentDueDateUtc is null)
             return BadRequest(new { message = "Hóa đơn trả góp cần ngày dự kiến nhận phần tiền còn lại." });
-        if (invoice.IsInstallment && invoice.PaidAmount < invoice.TotalAmount)
+        if (invoice.IsInstallment && immediatePaymentTotal < invoice.TotalAmount && !financialPayments.IsFinancialCoreWriter)
         {
-            var scheduledAmount = invoice.TotalAmount - invoice.PaidAmount;
+            var scheduledAmount = invoice.TotalAmount - immediatePaymentTotal;
             db.SalesPayments.Add(new SalesPayment
             {
                 CompanyId = companyId,
@@ -988,7 +1260,7 @@ public sealed class SalesController(
             });
             invoice.PaidAmount += scheduledAmount;
         }
-        invoice.Status = ResolveStatus(invoice.TotalAmount, invoice.PaidAmount);
+        invoice.Status = ResolveStatus(invoice.TotalAmount, immediatePaymentTotal);
 
         var newContribution = IsProcessed(invoice) ? invoice.TotalAmount : 0;
         var oldContribution = oldWasProcessed ? oldTotal : 0;
@@ -1002,6 +1274,38 @@ public sealed class SalesController(
         if (IsProcessed(invoice)) customer.LastPurchaseAtUtc = invoice.InvoiceDateUtc;
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            var state = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    invoice.Type == SalesInvoiceType.Repair
+                        ? FinancialBusinessSource.Repair
+                        : FinancialBusinessSource.Sale,
+                    invoice.IsInstallment
+                        ? FinancialPaymentPurpose.Deposit
+                        : FinancialPaymentPurpose.ImmediatePayment,
+                    request.Payments
+                        .Where(item => item.Amount > 0m)
+                        .Select(ToFinancialDraft)
+                        .ToList(),
+                    financialIdempotencyKey ?? $"sales-update-no-payment:{invoice.Id:N}",
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+            await ReplaceCoreInstallmentScheduleAsync(
+                invoice,
+                installmentProviderName,
+                state.SettledAmount,
+                cancellationToken);
+            invoice.PaidAmount = state.SettledAmount;
+            invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        if (documentClaim is not null)
+            await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -1016,6 +1320,137 @@ public sealed class SalesController(
         return Ok(await ToDetailsAsync(refreshed, cancellationToken));
     }
 
+    private async Task<ActionResult<SalesInvoiceDetails>> UpdatePostedSalesOperationsAsync(
+        SalesInvoice invoice,
+        CreateSalesInvoiceRequest request,
+        FinancialDocumentPaymentState state,
+        string idempotencyKey,
+        CancellationToken cancellationToken)
+    {
+        if (invoice.Type != SalesInvoiceType.Repair || request.Type != invoice.Type)
+        {
+            return Conflict(new
+            {
+                message = "Hóa đơn bán hàng đã ghi sổ chỉ được thay đổi qua nghiệp vụ điều chỉnh riêng.",
+                code = "posted_financial_records_are_immutable"
+            });
+        }
+
+        var requestedPayments = request.Payments.Where(item => item.Amount > 0m).Sum(item => item.Amount);
+        var requestedRepairs = GetRepairRequests(request);
+        if (request.CustomerId != invoice.CustomerId ||
+            request.IsInstallment != invoice.IsInstallment ||
+            (requestedPayments != 0m && (requestedPayments < state.SettledAmount || requestedPayments > invoice.TotalAmount)) ||
+            requestedRepairs.Count != invoice.Repairs.Count)
+        {
+            return Conflict(new
+            {
+                message = "Phiếu đã ghi sổ chỉ cho phép cập nhật trạng thái sửa chữa, ngày hẹn và ghi chú; khách hàng, giá trị và thanh toán phải giữ nguyên.",
+                code = "posted_financial_shape_changed"
+            });
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var claim = await financialPayments.BeginDocumentRequestAsync(
+            $"sales-update:{invoice.Id:N}",
+            idempotencyKey,
+            request,
+            cancellationToken);
+        if (claim.IsReplay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            db.ChangeTracker.Clear();
+            return await GetById(claim.ResourceId!.Value, cancellationToken);
+        }
+
+        var additionalPayments = GetAdditionalRepairPayments(request.Payments, state.Items);
+        var additionalAmount = additionalPayments.Sum(item => item.Amount);
+        if (state.SettledAmount + additionalAmount > invoice.TotalAmount)
+        {
+            return Conflict(new
+            {
+                message = "Khoản thu mới vượt số tiền còn phải thu của phiếu sửa chữa.",
+                code = "payment_exceeds_outstanding"
+            });
+        }
+        if (additionalPayments.Count > 0)
+        {
+            state = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    FinancialBusinessSource.Repair,
+                    FinancialPaymentPurpose.DebtCollection,
+                    additionalPayments.Select(ToFinancialDraft).ToList(),
+                    $"{idempotencyKey}:payment",
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+            invoice.PaidAmount = state.SettledAmount;
+            invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+        }
+
+        invoice.RepairStatus = NormalizeProcessingStatus(request.RepairStatus ?? invoice.RepairStatus);
+        invoice.ExpectedReturnAtUtc = request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc;
+        invoice.Notes = Clean(request.Notes);
+        invoice.PrintNotes = Clean(request.PrintNotes);
+        foreach (var repair in invoice.Repairs)
+        {
+            repair.Status = invoice.RepairStatus ?? repair.Status;
+            repair.ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc;
+        }
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        db.ChangeTracker.Clear();
+        return await GetById(invoice.Id, cancellationToken);
+    }
+
+    private static List<CreateSalesPaymentRequest> GetAdditionalRepairPayments(
+        IReadOnlyList<CreateSalesPaymentRequest> requestedPayments,
+        IReadOnlyList<FinancialDocumentPaymentItem> existingItems)
+    {
+        if (requestedPayments.Count == 0) return [];
+        var existing = existingItems
+            .Where(item => !item.IsScheduled)
+            .GroupBy(item =>
+            {
+                var method = ToLegacyPaymentMethod(item.Method);
+                return (Method: method, FinancialAccountId: method == PaymentMethod.BankTransfer ? item.FinancialAccountId : null);
+            })
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Amount));
+        var result = new List<CreateSalesPaymentRequest>();
+        foreach (var requested in requestedPayments.Where(item => item.Amount > 0m))
+        {
+            var accountId = requested.Method == PaymentMethod.BankTransfer ? requested.PaymentAccountId : null;
+            var key = (requested.Method, accountId);
+            var covered = Math.Min(requested.Amount, existing.GetValueOrDefault(key));
+            if (covered > 0m) existing[key] -= covered;
+            var additional = requested.Amount - covered;
+            if (additional > 0m) result.Add(requested with { Amount = additional });
+        }
+
+        if (existing.Values.Any(amount => amount > 0m))
+        {
+            throw new FinancialServiceException(
+                FinancialErrorCodes.ValidationFailed,
+                "Các khoản thanh toán đã ghi sổ phải được giữ nguyên khi cập nhật phiếu sửa chữa.");
+        }
+        return result;
+    }
+
+    private static PaymentMethod ToLegacyPaymentMethod(FinancialPaymentMethod method) => method switch
+    {
+        FinancialPaymentMethod.Cash => PaymentMethod.Cash,
+        FinancialPaymentMethod.BankTransfer => PaymentMethod.BankTransfer,
+        _ => throw new FinancialServiceException(
+            FinancialErrorCodes.ValidationFailed,
+            "Phương thức thanh toán hiện có không thể cập nhật từ biểu mẫu phiếu sửa chữa.")
+    };
+
     [Authorize(Policy = Permissions.SalesManage)]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
@@ -1028,9 +1463,24 @@ public sealed class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
-        var writeDecision = legacyFinancialWriteGuard.Check(DateTimeOffset.UtcNow, "xóa hóa đơn bằng luồng cũ");
-        if (!writeDecision.IsAllowed)
-            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            var state = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+            if (state.Items.Count > 0)
+            {
+                return Conflict(new
+                {
+                    message = "Không thể xóa hóa đơn đã có giao dịch hoặc lịch thanh toán Financial Core. Hãy hủy/đảo nghiệp vụ tài chính trước.",
+                    code = "financial_records_exist"
+                });
+            }
+        }
+        else
+        {
+            var writeDecision = legacyFinancialWriteGuard.Check(DateTimeOffset.UtcNow, "xóa hóa đơn bằng luồng cũ");
+            if (!writeDecision.IsAllowed)
+                return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
 
@@ -1056,7 +1506,8 @@ public sealed class SalesController(
         }
         db.SalesInvoiceLines.RemoveRange(invoice.Lines);
         db.SalesDiscountLines.RemoveRange(invoice.Discounts);
-        db.SalesPayments.RemoveRange(invoice.Payments);
+        if (!financialPayments.IsFinancialCoreWriter)
+            db.SalesPayments.RemoveRange(invoice.Payments);
         db.SalesInvoiceServiceTypes.RemoveRange(invoice.ServiceTypes);
         if (invoice.Repairs.Count > 0) db.RepairOrders.RemoveRange(invoice.Repairs);
         db.SalesInvoices.Remove(invoice);
@@ -1081,21 +1532,69 @@ public sealed class SalesController(
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
         var paymentEffectiveAtUtc = (request.PaidAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
-        var writeDecision = legacyFinancialWriteGuard.Check(paymentEffectiveAtUtc, "thu thêm tiền hóa đơn");
-        if (!writeDecision.IsAllowed)
-            return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        FinancialDocumentPaymentState? coreState = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            coreState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+            if (GetFinancialIdempotencyKey() is null)
+            {
+                return BadRequest(new
+                {
+                    message = "Yêu cầu ghi nhận thanh toán cần Idempotency-Key. Hãy tải lại trang và thử lần nữa.",
+                    code = "idempotency_key_required"
+                });
+            }
+        }
+        else
+        {
+            var writeDecision = legacyFinancialWriteGuard.Check(paymentEffectiveAtUtc, "thu thêm tiền hóa đơn");
+            if (!writeDecision.IsAllowed)
+                return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
+        }
 
         if (invoice.IsInstallment)
             return BadRequest(new { message = "Nguồn tiền trả góp đã được hệ thống tự động phân bổ. Hãy sửa hóa đơn nếu cần đổi tiền trả trước, tài khoản hoặc ngày nhận tiền góp." });
-        if (request.Amount <= 0 || request.Amount > invoice.TotalAmount - invoice.PaidAmount)
+        var settledAmount = coreState?.SettledAmount ?? invoice.PaidAmount;
+        if (request.Amount <= 0 ||
+            (!financialPayments.IsFinancialCoreWriter && request.Amount > invoice.TotalAmount - settledAmount))
             return BadRequest(new { message = "Số tiền thu không hợp lệ hoặc vượt quá công nợ." });
 
         PaymentAccount? account = null;
         if (request.Method == PaymentMethod.BankTransfer)
         {
             if (!request.PaymentAccountId.HasValue) return BadRequest(new { message = "Hãy chọn tài khoản ngân hàng nhận tiền." });
-            account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == request.PaymentAccountId && x.IsActive, cancellationToken);
+            account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == request.PaymentAccountId && x.IsActive && x.AccountType != FinancialAccountType.Cash, cancellationToken);
             if (account is null) return BadRequest(new { message = "Tài khoản ngân hàng không hợp lệ." });
+        }
+
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var state = await financialPayments.PostSalesAsync(
+                new FinancialSalesPaymentRequest(
+                    invoice.Id,
+                    invoice.CustomerId,
+                    invoice.CustomerName,
+                    invoice.Number,
+                    invoice.Type == SalesInvoiceType.Repair
+                        ? FinancialBusinessSource.Repair
+                        : FinancialBusinessSource.Sale,
+                    FinancialPaymentPurpose.DebtCollection,
+                    [ToFinancialDraft(new CreateSalesPaymentRequest(
+                        request.Method,
+                        request.PaymentAccountId,
+                        request.Amount,
+                        paymentEffectiveAtUtc,
+                        request.Reference,
+                        request.Notes))],
+                    GetFinancialIdempotencyKey()!,
+                    HttpContext.TraceIdentifier),
+                cancellationToken);
+            invoice.PaidAmount = state.SettledAmount;
+            invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return Ok(await ToDetailsAsync(invoice, cancellationToken));
         }
 
         var payment = new SalesPayment
@@ -1121,7 +1620,7 @@ public sealed class SalesController(
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet("payment-accounts")]
     public async Task<ActionResult<IReadOnlyList<PaymentAccountItem>>> GetPaymentAccounts(CancellationToken cancellationToken) =>
-        Ok(await db.PaymentAccounts.AsNoTracking().OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name)
+        Ok(await db.PaymentAccounts.AsNoTracking().Where(x => x.AccountType != FinancialAccountType.Cash).OrderBy(x => x.DisplayOrder).ThenBy(x => x.Name)
             .Select(x => new PaymentAccountItem(x.Id, x.Name, x.BankName, x.AccountNumber, x.AccountHolder, x.IsActive, x.DisplayOrder))
             .ToListAsync(cancellationToken));
 
@@ -1154,6 +1653,8 @@ public sealed class SalesController(
             return BadRequest(new { message = "Tên tài khoản, ngân hàng và số tài khoản là bắt buộc." });
         var account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (account is null) return NotFound();
+        if (account.AccountType == FinancialAccountType.Cash)
+            return Conflict(new { message = "Quỹ tiền mặt do Financial Core quản lý và không thể sửa từ danh mục banking." });
         account.Name = request.Name.Trim();
         account.BankName = request.BankName.Trim();
         account.AccountNumber = request.AccountNumber.Trim();
@@ -1170,6 +1671,13 @@ public sealed class SalesController(
     {
         var account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (account is null) return NotFound();
+        if (account.AccountType == FinancialAccountType.Cash)
+            return Conflict(new { message = "Quỹ tiền mặt do Financial Core quản lý và không thể xóa từ danh mục banking." });
+        var isReferenced = await db.FinancialPayments.AnyAsync(payment => payment.FinancialAccountId == id, cancellationToken) ||
+            await db.PaymentSchedules.AnyAsync(schedule => schedule.ExpectedFinancialAccountId == id, cancellationToken) ||
+            await db.FinancialLedgerEntries.AnyAsync(entry => entry.FinancialAccountId == id, cancellationToken);
+        if (isReferenced)
+            return Conflict(new { message = "Tài khoản đã có giao dịch tài chính. Hãy ngừng hoạt động thay vì xóa để giữ lịch sử đối soát." });
         db.PaymentAccounts.Remove(account);
         await db.SaveChangesAsync(cancellationToken);
         return NoContent();
@@ -1766,6 +2274,71 @@ public sealed class SalesController(
         ? InvoiceStatus.Paid
         : paid > 0 ? InvoiceStatus.PartiallyPaid : InvoiceStatus.Confirmed;
 
+    private string? GetFinancialIdempotencyKey()
+    {
+        if (HttpContext?.Request.Headers.TryGetValue("Idempotency-Key", out var values) != true)
+            return null;
+        var value = values.FirstOrDefault()?.Trim();
+        return string.IsNullOrWhiteSpace(value) || value.Length > 150 ? null : value;
+    }
+
+    private static FinancialDocumentPaymentDraft ToFinancialDraft(CreateSalesPaymentRequest request) =>
+        new(
+            request.Method == PaymentMethod.Cash
+                ? FinancialPaymentMethod.Cash
+                : FinancialPaymentMethod.BankTransfer,
+            request.PaymentAccountId,
+            request.Amount,
+            (request.PaidAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime(),
+            Clean(request.Reference),
+            Clean(request.Notes));
+
+    private static IQueryable<PaymentSalesAllocation> ValidCoreSalesAllocations(AppDbContext db) =>
+        db.PaymentSalesAllocations.AsNoTracking().Where(allocation =>
+            allocation.Status == FinancialRecordStatus.Posted &&
+            allocation.ReversalOfAllocationId == null &&
+            allocation.Payment.Status != PaymentStatus.Reversed &&
+            allocation.Payment.Status != PaymentStatus.Failed &&
+            !db.PaymentSalesAllocations.Any(reversal =>
+                reversal.ReversalOfAllocationId == allocation.Id &&
+                reversal.Status == FinancialRecordStatus.Posted));
+
+    private async Task ReplaceCoreInstallmentScheduleAsync(
+        SalesInvoice invoice,
+        string? installmentProviderName,
+        decimal settledAmount,
+        CancellationToken cancellationToken)
+    {
+        FinancialSalesScheduleRequest? schedule = null;
+        var scheduledAmount = invoice.TotalAmount - settledAmount;
+        if (invoice.IsInstallment && scheduledAmount > 0m)
+        {
+            var providerId = string.IsNullOrWhiteSpace(installmentProviderName)
+                ? null
+                : await db.InstallmentProviders
+                    .Where(item => item.IsActive && item.Name == installmentProviderName)
+                    .Select(item => (Guid?)item.Id)
+                    .SingleOrDefaultAsync(cancellationToken);
+            schedule = new FinancialSalesScheduleRequest(
+                invoice.Id,
+                invoice.CustomerId,
+                providerId,
+                invoice.InstallmentPaymentAccountId
+                    ?? throw new InvalidOperationException("Installment financial account is required."),
+                scheduledAmount,
+                invoice.PaymentDueDateUtc
+                    ?? throw new InvalidOperationException("Installment due date is required."),
+                string.IsNullOrWhiteSpace(installmentProviderName)
+                    ? "Khoản tiền góp dự kiến"
+                    : $"Đơn vị trả góp: {installmentProviderName}");
+        }
+
+        await financialPayments.ReplacePendingSalesScheduleAsync(
+            schedule,
+            invoice.Id,
+            cancellationToken);
+    }
+
     private static decimal CalculateDiscount(DiscountType type, decimal value, decimal? maximum, decimal subtotal)
     {
         var discount = type == DiscountType.Percentage ? subtotal * value / 100m : value;
@@ -1779,13 +2352,7 @@ public sealed class SalesController(
     private static string NormalizePhone(string value) => new(value.Where(char.IsDigit).ToArray());
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string JoinDiscountNames(string? current, string next) => string.IsNullOrWhiteSpace(current) ? next : $"{current} + {next}";
-    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status switch
-    {
-        null => RepairStatus.Returned,
-        RepairStatus.Returned => RepairStatus.Returned,
-        RepairStatus.Cancelled => RepairStatus.Cancelled,
-        _ => RepairStatus.InProgress
-    };
+    private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status ?? RepairStatus.Returned;
     private static bool IsProcessed(SalesInvoice invoice) => invoice.RepairStatus == RepairStatus.Returned;
     private static TimeZoneInfo GetBusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
 
@@ -1888,6 +2455,28 @@ public sealed class SalesController(
                 .Select(x => new RepairServiceItem(x.ServiceType.Id, x.ServiceType.Name, x.ServiceType.Code, x.Amount, x.Notes, x.WarrantyPeriod)).ToList()
         }).ToList();
 
+        var corePaymentState = financialPayments.IsFinancialCoreWriter
+            ? await financialPayments.GetSalesAsync(invoice.Id, cancellationToken)
+            : null;
+        var selectedPaidAmount = corePaymentState?.SettledAmount ?? invoice.PaidAmount;
+        var paymentItems = corePaymentState is null
+            ? invoice.Payments.OrderBy(x => x.PaidAtUtc)
+                .Select(x => new SalesPaymentItem(x.Id, x.Method, x.PaymentAccountId, x.PaymentAccount?.Name, x.Amount, x.PaidAtUtc, x.IsScheduled, x.Reference, x.Notes))
+                .ToList()
+            : corePaymentState.Items
+                .OrderBy(item => item.EffectiveAtUtc)
+                .Select(item => new SalesPaymentItem(
+                    item.Id,
+                    item.Method == FinancialPaymentMethod.Cash ? PaymentMethod.Cash : PaymentMethod.BankTransfer,
+                    item.Method == FinancialPaymentMethod.Cash ? null : item.FinancialAccountId,
+                    item.Method == FinancialPaymentMethod.Cash ? null : item.FinancialAccountName,
+                    item.Amount,
+                    item.EffectiveAtUtc,
+                    item.IsScheduled,
+                    item.Reference,
+                    item.Notes))
+                .ToList();
+
         return new SalesInvoiceDetails(
             invoice.Id,
             invoice.Number,
@@ -1907,8 +2496,8 @@ public sealed class SalesController(
             invoice.VoucherCode,
             invoice.VoucherDiscountAmount,
             invoice.TotalAmount,
-            invoice.PaidAmount,
-            invoice.TotalAmount - invoice.PaidAmount,
+            selectedPaidAmount,
+            Math.Max(0m, invoice.TotalAmount - selectedPaidAmount),
             invoice.IsInstallment,
             invoice.InstallmentProvider,
             invoice.InstallmentReference,
@@ -1918,7 +2507,7 @@ public sealed class SalesController(
             issuer,
             discounts,
             invoice.Lines.OrderBy(x => x.CreatedAtUtc).Select(x => new SalesInvoiceLineItem(x.Id, x.ProductId, x.Sku, x.ProductName, x.Quantity, x.UnitName, x.UnitPrice, x.DiscountAmount, x.LineTotal, x.Notes) { WarrantyPeriod = x.WarrantyPeriod }).ToList(),
-            invoice.Payments.OrderBy(x => x.PaidAtUtc).Select(x => new SalesPaymentItem(x.Id, x.Method, x.PaymentAccountId, x.PaymentAccount?.Name, x.Amount, x.PaidAtUtc, x.IsScheduled, x.Reference, x.Notes)).ToList(),
+            paymentItems,
             repairItems.FirstOrDefault())
         {
             InstallmentPaymentAccountId = invoice.InstallmentPaymentAccountId,

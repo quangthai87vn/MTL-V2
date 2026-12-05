@@ -4,6 +4,7 @@ import { useDeferredValue, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { PurchaseInvoiceDialog } from '../components/PurchaseInvoiceDialog'
+import { PurchasePaymentDialog } from '../components/PurchasePaymentDialog'
 import { StatusBadge } from '../components/StatusBadge'
 import { api } from '../lib/api'
 import type { PagedResult, PurchaseInvoice, PurchaseStatus, PurchaseSummary } from '../types'
@@ -18,6 +19,7 @@ export function PurchasesPage() {
   const [paymentStatus, setPaymentStatus] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [editId, setEditId] = useState<string | null>(null)
+  const [payInvoice, setPayInvoice] = useState<PurchaseInvoice | null>(null)
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
   const summaryQuery = useQuery({ queryKey: ['purchases-summary'], queryFn: () => api.get<PurchaseSummary>('/api/purchases/summary') })
@@ -38,7 +40,7 @@ export function PurchasesPage() {
     void queryClient.invalidateQueries({ queryKey: ['purchases-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['products'] })
   }
-  function saved() { setShowCreate(false); setEditId(null); refresh() }
+  function saved() { setShowCreate(false); setEditId(null); setPayInvoice(null); refresh() }
   function remove(invoice: PurchaseInvoice) {
     if (!window.confirm(`Xóa phiếu nhập ${invoice.number}? Nếu phiếu đã cộng kho, hệ thống chỉ cho xóa khi hàng và serial chưa phát sinh bán ra.`)) return
     deleteMutation.mutate(invoice.id)
@@ -78,7 +80,7 @@ export function PurchasesPage() {
               <td className="money">{currency.format(invoice.totalAmount)}</td>
               <td className="collected-money">{currency.format(invoice.paidAmount)}</td>
               <td className={invoice.outstandingAmount > 0 ? 'outstanding-money' : 'muted-money'}>{currency.format(invoice.outstandingAmount)}</td>
-              <td><div className="invoice-row-actions">{hasPermission('purchases.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(invoice.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(invoice) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
+              <td><div className="invoice-row-actions">{hasPermission('purchases.manage') && invoice.outstandingAmount > 0 && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setPayInvoice(invoice) }} title="Chi thêm"><CircleDollarSign size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(invoice.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(invoice) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
             </tr>)}
             {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={10} className="empty-cell">Chưa có phiếu nhập phù hợp.</td></tr>}
           </tbody>
@@ -87,6 +89,7 @@ export function PurchasesPage() {
     </section>
     {showCreate && <PurchaseInvoiceDialog onClose={() => setShowCreate(false)} onSaved={saved} />}
     {editId && <PurchaseInvoiceDialog invoiceId={editId} onClose={() => setEditId(null)} onSaved={saved} />}
+    {payInvoice && <PurchasePaymentDialog invoice={payInvoice} onClose={() => setPayInvoice(null)} onSaved={saved} />}
   </>
 }
 
