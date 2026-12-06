@@ -13,6 +13,17 @@ jobs:
   mtl-v2:
     name: MTL.V2 build and tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: mtl_ci_test
+          POSTGRES_PASSWORD: isolated-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d mtl_ci_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     timeout-minutes: 20
     steps:
       - name: Checkout source
@@ -37,6 +48,8 @@ jobs:
         run: dotnet build MTL.V2/MTL.V2.slnx -c Release --no-restore
 
       - name: Test backend
+        env:
+          MTL_TEST_CONNECTION_STRING: "Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=mtl_ci_test;Username=postgres;Password=isolated-ci-only"
         run: dotnet test MTL.V2/MTL.V2.slnx -c Release --no-build
 
       - name: Install frontend dependencies
