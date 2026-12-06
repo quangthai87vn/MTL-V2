@@ -1,3 +1,4 @@
+using MTL.Domain.Finance;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -57,10 +58,10 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
     [Authorize(Policy = Permissions.CustomersRead)]
     [HttpGet("{id:guid}/history")]
-    public async Task<ActionResult<CustomerLookupResult>> GetHistory(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<CustomerLookupResult>> GetHistory(Guid id, CancellationToken cancellationToken, [FromQuery] int offset = 0)
     {
         var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-        return customer is null ? NotFound() : Ok(await BuildHistory(customer, cancellationToken));
+        return customer is null ? NotFound() : Ok(await BuildHistory(customer, cancellationToken, Math.Max(0, offset)));
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
@@ -220,11 +221,13 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         return NoContent();
     }
 
-    private async Task<CustomerLookupResult> BuildHistory(Customer customer, CancellationToken cancellationToken)
+    private async Task<CustomerLookupResult> BuildHistory(Customer customer, CancellationToken cancellationToken, int offset = 0)
     {
         var invoices = await db.SalesInvoices.AsNoTracking()
             .Where(x => x.CustomerId == customer.Id)
             .OrderByDescending(x => x.InvoiceDateUtc)
+            .ThenByDescending(x => x.Id)
+            .Skip(offset)
             .Take(30)
             .Select(x => new CustomerInvoiceHistoryItem(
                 x.Id,
@@ -232,9 +235,15 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 x.Type,
                 x.InvoiceDateUtc,
                 x.Status,
-                x.TotalAmount,
+                (x.RepairStatus == RepairStatus.Cancelled ? 0m :
+                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
+                ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                    .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m) : x.TotalAmount),
                 x.PaidAmount,
-                x.TotalAmount - x.PaidAmount))
+                (x.RepairStatus == RepairStatus.Cancelled ? 0m :
+                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
+                ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                    .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m) : x.TotalAmount) - x.PaidAmount))
             .ToListAsync(cancellationToken);
 
         return new CustomerLookupResult(

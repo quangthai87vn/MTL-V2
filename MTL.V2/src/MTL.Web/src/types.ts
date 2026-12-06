@@ -136,7 +136,7 @@ export type SalesSettlementMode = 'FullPayment' | 'Deposit' | 'PartialPayment' |
 export type PaymentMethod = 'Cash' | 'BankTransfer'
 export type DiscountType = 'FixedAmount' | 'Percentage'
 export type SalesDiscountSource = 'Promotion' | 'Voucher' | 'Manual'
-export type RepairStatus = 'Received' | 'Diagnosing' | 'Quoted' | 'AwaitingCustomerApproval' | 'Repairing' | 'AwaitingParts' | 'RepairCompleted' | 'AwaitingPickup' | 'Delivered' | 'InProgress' | 'ReadyForReturn' | 'Returned' | 'Cancelled'
+export type RepairStatus = 'Stopped' | 'Received' | 'Diagnosing' | 'Quoted' | 'AwaitingCustomerApproval' | 'Repairing' | 'AwaitingParts' | 'RepairCompleted' | 'AwaitingPickup' | 'Delivered' | 'InProgress' | 'ReadyForReturn' | 'Returned' | 'Cancelled'
 
 export type SalesSummary = {
   invoiceTotalToday: number

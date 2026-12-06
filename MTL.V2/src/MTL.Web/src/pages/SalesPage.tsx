@@ -10,13 +10,11 @@ import {
   Eye,
   FileText,
   PackageCheck,
-  Pencil,
+  Pencil, Printer, Trash2,
   Plus,
-  Printer,
   RotateCcw,
   Search,
   Settings2,
-  Trash2,
   Wrench,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -24,6 +22,7 @@ import { useDeferredValue, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
+import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { SalesInvoiceDialog } from '../components/SalesInvoiceDialog'
 import { SalesManagementDialog } from '../components/SalesManagementDialog'
 import { StatusBadge } from '../components/StatusBadge'
@@ -51,9 +50,11 @@ export function SalesPage() {
   const [pageSize, setPageSize] = useState(25)
   const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(null)
   const [showManagement, setShowManagement] = useState(false)
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
-  const [editInvoiceId, setEditInvoiceId] = useState<string | null>(null)
-  const [printRequest, setPrintRequest] = useState<{ id: string; mode: 'a4' | 'bill' } | null>(null)
+  const [activeInvoice, setDocument] = useState<{
+    id: string
+    view: 'edit' | 'progress'
+
+  } | null>(null)
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
 
@@ -83,9 +84,11 @@ export function SalesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api/sales/${id}`),
     onSuccess: () => {
+      setDocument(null)
       void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
       void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
-      void queryClient.invalidateQueries({ queryKey: ['customers'] })
+      void queryClient.invalidateQueries({ queryKey: ['customer-history'] })
+    void queryClient.invalidateQueries({ queryKey: ['customers'] })
     },
   })
 
@@ -117,23 +120,39 @@ export function SalesPage() {
     clearAdvancedFilters()
   }
 
-  function invoiceCreated(id: string, printMode?: 'a4' | 'bill') {
+  const [printing, setPrinting] = useState<{ id: string; mode?: 'bill' | 'a4' } | null>(null)
+
+  function invoiceCreated(id: string, printMode?: 'a4' | 'bill', kind?: 'Sale' | 'Repair') {
+    setActionId('')
     setCreateType(null)
-    setEditInvoiceId(null)
     setPage(1)
-    if (printMode) {
-      setSelectedInvoiceId(null)
-      setPrintRequest({ id, mode: printMode })
-    } else {
-      setSelectedInvoiceId(id)
+    if (kind !== 'Repair') queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
+    setDocument({ id, view: kind === 'Repair' ? 'edit' : 'progress' })
+    if (printMode) setPrinting({ id, mode: printMode })
+    refreshList()
+  }
+
+  const [actionId, setActionId] = useState('')
+  function openInvoice(id: string, removal = false) {
+    setActionId(removal ? id : '')
+    deleteMutation.reset()
+    const row = invoicesQuery.data?.items.find(item => item.id === id)
+    if (row?.type === 'Repair' && ['Stopped', 'Cancelled', 'Returned'].includes(row.repairStatus ?? '')) {
+      setDocument({ id, view: 'progress' })
+      return
     }
+    setDocument({ id, view: hasPermission('sales.manage') ? 'edit' : 'progress' })
+  }
+
+  function refreshList() {
     void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
     void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
+    void queryClient.invalidateQueries({ queryKey: ['customer-history'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
   }
 
-  function deleteInvoice(invoice: SalesInvoice) {
-    if (!window.confirm(`Xóa hóa đơn ${invoice.number}? Tồn kho, doanh số khách hàng và lượt dùng voucher sẽ được hoàn lại.`)) return
+  function deleteInvoice(invoice: Pick<SalesInvoice, 'id' | 'number'>) {
+    if (!window.confirm(`Xác nhận xóa chứng từ ${invoice.number} nhập nhầm?`)) return
     deleteMutation.mutate(invoice.id)
   }
 
@@ -141,7 +160,7 @@ export function SalesPage() {
     <PageHeader
       eyebrow="GIAO DỊCH"
       title="HÓA ĐƠN BÁN HÀNG"
-      description="Tạo hóa đơn, theo dõi nguồn tiền, công nợ trả góp và phiếu tiếp nhận sửa chữa."
+      description="Theo dõi bán hàng, sửa chữa và công nợ."
       actions={<>
         {hasPermission('sales.manage') && <button className="secondary-button" onClick={() => setShowManagement(true)}><Settings2 size={18} /> Danh mục bán hàng</button>}
         {hasPermission('sales.manage') && <>
@@ -155,7 +174,7 @@ export function SalesPage() {
 
     <section className="sales-metrics">
       <article><span className="sales-metric-icon red"><CircleDollarSign size={22} /></span><div><small>Giá trị đã xử lý hôm nay</small><strong>{currency.format(summary?.invoiceTotalToday ?? 0)}</strong><p>Giao dịch đã hoàn tất xử lý</p></div></article>
-      <article><span className="sales-metric-icon green"><Banknote size={22} /></span><div><small>Nguồn tiền đã ghi nhận</small><strong>{currency.format(summary?.collectedToday ?? 0)}</strong><p>Tiền mặt và banking của phiếu đã xử lý</p></div></article>
+      <article><span className="sales-metric-icon green"><Banknote size={22} /></span><div><small>Nguồn tiền đã ghi nhận</small><strong>{currency.format(summary?.collectedToday ?? 0)}</strong><p>Tiền mặt và chuyển khoản của phiếu đã xử lý</p></div></article>
       <article className={`sales-debt-metric ${outstandingOnly ? 'is-active' : ''}`} role="button" tabIndex={0} onClick={() => { setOutstandingOnly((value) => !value); setPaymentStatus(''); setDebtStatus(''); setPage(1) }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOutstandingOnly((value) => !value); setPaymentStatus(''); setDebtStatus(''); setPage(1) } }}><span className="sales-metric-icon amber"><Clock3 size={22} /></span><div><small>Công nợ cần thu</small><strong>{currency.format(summary?.outstanding ?? 0)}</strong><p>{outstandingOnly ? 'Đang lọc các phiếu còn phải thu' : 'Bấm để mở danh sách công nợ'}</p></div></article>
       <article><span className="sales-metric-icon blue"><Wrench size={22} /></span><div><small>Máy chưa xử lý xong</small><strong>{summary?.activeRepairs ?? 0}</strong><p>Thuộc các phiếu đang xử lý</p></div></article>
     </section>
@@ -175,7 +194,7 @@ export function SalesPage() {
         <div className="sales-filter-grid">
           <label className="sales-filter-field"><span>Nghiệp vụ</span><div className="sales-filter"><select value={type} onChange={(event) => { setType(event.target.value); setPage(1) }}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán hàng</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Loại dịch vụ</span><div className="sales-filter"><select value={serviceTypeId} onChange={(event) => { setServiceTypeId(event.target.value); setPage(1) }}><option value="">Tất cả loại dịch vụ</option>{serviceTypesQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Trạng thái xử lý</span><div className="sales-filter"><select value={repairProgress} onChange={(event) => { setRepairProgress(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái xử lý</option><option value="pending">Đang xử lý</option><option value="processed">Đã xử lý</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Trạng thái xử lý</span><div className="sales-filter"><select value={repairProgress} onChange={(event) => { setRepairProgress(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái xử lý</option><option value="pending">Đang xử lý</option><option value="stopped">Ngừng sửa · Chờ nhận</option><option value="processed">Đã xử lý</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Trạng thái giao hàng</span><div className="sales-filter"><select value={businessStatus} onChange={(event) => { setBusinessStatus(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái giao hàng</option><option value="Draft">Nháp</option><option value="Confirmed">Đã xác nhận</option><option value="AwaitingDelivery">Chờ giao hàng</option><option value="Delivered">Đã giao hàng</option><option value="Cancelled">Đã hủy</option><option value="Returned">Đã trả hàng</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Trạng thái thanh toán</span><div className="sales-filter"><select value={paymentStatus} onChange={(event) => { setPaymentStatus(event.target.value); setOutstandingOnly(false); setDebtStatus(''); setPage(1) }}><option value="">Tất cả trạng thái thanh toán</option><option value="Unpaid">Chưa thanh toán</option><option value="PartiallyPaid">Thanh toán một phần</option><option value="Paid">Đã thanh toán đủ</option><option value="Refunded">Đã hoàn tiền</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Tình trạng công nợ</span><div className="sales-filter"><select value={debtStatus} onChange={(event) => { const value = event.target.value; setDebtStatus(value); setOutstandingOnly(Boolean(value)); setPaymentStatus(''); setPage(1) }}><option value="">Tất cả công nợ</option><option value="overdue">Đã quá hạn</option><option value="upcoming">Sắp đến hạn</option><option value="no-due">Chưa có hạn thanh toán</option></select><ChevronDown size={15} /></div></label>
@@ -188,30 +207,53 @@ export function SalesPage() {
 
       <div className="data-table-wrap sales-table-wrap">
         <table className="data-table sales-table">
-          <thead><tr><th className="sales-actions-column">Thao tác</th><th>Ngày lập phiếu</th><th>Hóa đơn</th><th className="sales-customer-column">Khách hàng</th><th className="sales-purpose-column">Nội dung nội bộ & thẻ</th><th>Nghiệp vụ</th><th>Trạng thái nghiệp vụ</th><th className="sales-money-column">Tổng tiền</th><th className="sales-money-column">Đã ghi nhận</th><th className="sales-money-column">Còn lại</th><th className="sales-payment-column">Thanh toán</th><th>Người lập phiếu</th><th>Ngày trả máy</th><th>Ngày cập nhật lần cuối</th></tr></thead>
+          <thead><tr>
+            <th className="sales-actions-column">Thao tác</th>
+            <th>Hoá đơn / Ngày lập</th>
+            <th className="sales-customer-column">Khách hàng</th>
+            <th>Trạng thái</th>
+            <th className="sales-money-column">Tổng tiền</th>
+            <th className="sales-money-column">Đã ghi nhận</th>
+            <th className="sales-money-column">Còn lại</th>
+            <th className="sales-purpose-column">Nội dung nội bộ & thẻ</th>
+            <th>Nghiệp vụ</th>
+            <th className="sales-payment-column">Thanh toán</th>
+            <th>Người lập phiếu</th>
+            <th>Dự kiến trả máy</th>
+            <th>Cập nhật lần cuối</th>
+          </tr></thead>
           <tbody>
-            {invoicesQuery.isLoading && <tr><td colSpan={14} className="empty-cell">Đang tải hóa đơn…</td></tr>}
+            {invoicesQuery.isLoading && <tr><td colSpan={13} className="empty-cell">Đang tải hóa đơn…</td></tr>}
             {invoicesQuery.data?.items.map((invoice) => {
               const banking = bankingSummaries(invoice.paymentSources)
-              return <tr key={invoice.id} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)}`} onClick={() => setEditInvoiceId(invoice.id)}>
-              <td className="sales-actions-column"><div className="invoice-row-actions"><button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setSelectedInvoiceId(invoice.id) }} aria-label={`Xem nghiệp vụ và thanh toán ${invoice.number}`} title={invoice.outstandingAmount > 0 ? 'Thu tiền / xem công nợ' : 'Xem nghiệp vụ / thanh toán'}>{invoice.outstandingAmount > 0 ? <CircleDollarSign size={16} /> : <Eye size={16} />}</button>{hasPermission('sales.manage') && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditInvoiceId(invoice.id) }} aria-label={`Sửa ${invoice.number}`} title="Sửa hóa đơn"><Pencil size={16} /></button>}<button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setPrintRequest({ id: invoice.id, mode: 'a4' }) }} aria-label={`In ${invoice.number}`} title="In hóa đơn"><Printer size={16} /></button>{hasPermission('sales.manage') && <button type="button" className="icon-button danger" onClick={(event) => { event.stopPropagation(); deleteInvoice(invoice) }} aria-label={`Xóa ${invoice.number}`} title="Xóa hóa đơn" disabled={deleteMutation.isPending}><Trash2 size={16} /></button>}</div></td>
-              <td><span className="date-cell created-date">{formatDateTime(invoice.invoiceDateUtc)}</span></td>
-              <td><button type="button" className="invoice-number" onClick={(event) => { event.stopPropagation(); setEditInvoiceId(invoice.id) }}><FileText size={16} /><span><strong>{invoice.number}</strong><small>{invoice.type === 'Repair' && invoice.repairDeviceModel ? `${invoice.repairDeviceModel}${invoice.repairDeviceCount > 1 ? ` + ${invoice.repairDeviceCount - 1} máy` : ''}` : invoice.isInstallment && invoice.installmentProvider ? invoice.installmentProvider : 'Bán sản phẩm'}</small>{invoice.isInstallment && <span className="invoice-sale-mode installment">Trả góp</span>}</span></button></td>
+              return <tr key={invoice.id} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)}`} onClick={() => openInvoice(invoice.id)}>
+              <td className="sales-actions-column">
+                <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); openInvoice(invoice.id) }}
+                  aria-label={`${hasPermission('sales.manage') ? 'Sửa' : 'Xem'} ${invoice.number}`}>
+                  {hasPermission('sales.manage') ? <Pencil size={16} /> : <Eye size={16} />}
+                </button>
+                <button type="button" className="icon-button" title="In phiếu" aria-label={`In ${invoice.number}`}
+                  onClick={event => { event.stopPropagation(); setPrinting({ id: invoice.id }) }}><Printer size={16} /></button>
+                {hasPermission('sales.manage') && !(invoice.type === 'Repair' && ['Delivered', 'Returned', 'Cancelled', 'Stopped'].includes(invoice.repairStatus ?? '')) && <button type="button" className="icon-button danger" title={invoice.type === 'Repair' ? 'Ngừng sửa, hủy hoặc xóa phiếu' : 'Xóa phiếu'}
+                  aria-label={`${invoice.type === 'Repair' ? 'Ngừng sửa hoặc hủy' : 'Xóa'} ${invoice.number}`} disabled={deleteMutation.isPending}
+                  onClick={event => { event.stopPropagation(); openInvoice(invoice.id, true) }}><Trash2 size={16} /></button>}
+              </td>
+              <td><button type="button" className="invoice-number" onClick={(event) => { event.stopPropagation(); openInvoice(invoice.id) }}><FileText size={16} /><span><strong>{invoice.number}</strong><small>{formatDateTime(invoice.invoiceDateUtc)}</small><small>{invoice.type === 'Repair' && invoice.repairDeviceModel ? `${invoice.repairDeviceModel}${invoice.repairDeviceCount > 1 ? ` + ${invoice.repairDeviceCount - 1} máy` : ''}` : invoice.isInstallment && invoice.installmentProvider ? invoice.installmentProvider : 'Bán sản phẩm'}</small>{invoice.isInstallment && <span className="invoice-sale-mode installment">Trả góp</span>}</span></button></td>
               <td className="sales-customer-column"><div className="sales-customer-cell"><strong>{invoice.customerName}</strong><span>{invoice.customerPhone || 'Chưa có số điện thoại'}</span><small>{invoice.customerInvoiceCount || 0} đơn · Tổng mua {currency.format(invoice.customerTotalSpent || 0)}</small></div></td>
-              <td className="invoice-purpose-cell sales-purpose-column"><strong>{invoice.notes || (invoice.type === 'Repair' ? `Sửa chữa ${invoice.repairDeviceModel || 'máy khách'}` : 'Bán sản phẩm')}</strong><div className="invoice-service-tags">{invoice.serviceTypes?.map((item, index) => <span className={serviceTagTone(item.code, index)} key={item.id}>{item.name}</span>)}{invoice.serviceTypes?.length === 0 && <span className="tag-neutral">Chưa gắn thẻ</span>}</div></td>
-              <td><div className="invoice-service-cell">{invoice.type === 'Sale' ? <span className="invoice-type sale"><PackageCheck size={14} /> Bán sản phẩm</span> : <span className="invoice-type repair"><Wrench size={14} /> Sửa chữa</span>}</div></td>
               <td><div className="repair-progress-cell">{invoice.type === 'Sale'
                 ? <><StatusBadge tone={salesOrderTone(invoice.salesOrderStatus)}>{salesOrderLabel(invoice.salesOrderStatus)}</StatusBadge><small>{paymentStatusLabel(invoice.paymentStatus)}</small></>
                 : <><StatusBadge tone={processingTone(invoice.repairStatus)}>{processingLabel(invoice.repairStatus)}</StatusBadge><small>{invoice.repairDeviceCount} máy trong phiếu</small></>}</div></td>
               <td className="money sales-money-column">{currency.format(invoice.totalAmount)}</td>
               <td className="collected-money sales-money-column">{invoice.isInstallment ? <span className="installment-money-breakdown"><strong>{currency.format(invoice.paidAmount)}</strong><small>{currency.format(invoice.receivedAmount)} tiền mặt + {currency.format(invoice.scheduledAmount)} banking</small></span> : currency.format(invoice.paidAmount)}</td>
               <td className={`${invoice.outstandingAmount > 0 ? 'outstanding-money' : 'muted-money'} sales-money-column`}>{currency.format(invoice.outstandingAmount)}</td>
+              <td className="invoice-purpose-cell sales-purpose-column"><strong>{invoice.notes || (invoice.type === 'Repair' ? `Sửa chữa ${invoice.repairDeviceModel || 'máy khách'}` : 'Bán sản phẩm')}</strong><div className="invoice-service-tags">{invoice.serviceTypes?.map((item, index) => <span className={serviceTagTone(item.code, index)} key={item.id}>{item.name}</span>)}{invoice.serviceTypes?.length === 0 && <span className="tag-neutral">Chưa gắn thẻ</span>}</div></td>
+              <td><div className="invoice-service-cell">{invoice.type === 'Sale' ? <span className="invoice-type sale"><PackageCheck size={14} /> Bán sản phẩm</span> : <span className="invoice-type repair"><Wrench size={14} /> Sửa chữa</span>}</div></td>
               <td className="sales-payment-column"><div className="sales-payment-cell"><div className="payment-method-cell"><span className={`payment-method-badge ${paymentMethodTone(invoice.paymentSources)}`}>{paymentMethodLabel(invoice.paymentSources)}</span>{invoice.paymentDueDateUtc ? <small className="due-date"><CalendarClock size={12} /> {invoice.isInstallment ? 'Dự kiến' : 'Đến hạn'} {new Date(invoice.paymentDueDateUtc).toLocaleDateString('vi-VN')}</small> : null}</div><div className="banking-account-cell">{banking.map((account) => <span key={account.key}><strong>{account.name}</strong><small>{account.bankName}{account.accountNumber ? ` · ${maskAccountNumber(account.accountNumber)}` : ''}</small><b>{currency.format(account.amount)}</b></span>)}{banking.length === 0 && <span className="banking-empty">Không có chuyển khoản</span>}</div></div></td>
               <td><span className="invoice-creator">{invoice.createdByName || 'Dữ liệu cũ'}</span></td>
               <td><span className={`date-cell return-date ${invoice.expectedReturnAtUtc ? '' : 'is-empty'}`}>{invoice.expectedReturnAtUtc ? formatDateTime(invoice.expectedReturnAtUtc) : '—'}</span></td>
               <td><span className="date-cell updated-date">{formatDateTime(invoice.updatedAtUtc)}</span></td>
             </tr>})}
-            {!invoicesQuery.isLoading && invoicesQuery.data?.items.length === 0 && <tr><td colSpan={14} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
+            {!invoicesQuery.isLoading && invoicesQuery.data?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -228,15 +270,20 @@ export function SalesPage() {
       </div>
     </section>
 
+    {printing && <InvoicePrintDialog invoiceId={printing.id} autoPrintMode={printing.mode} onClose={() => setPrinting(null)} />}
     {createType && <SalesInvoiceDialog initialType={createType} onClose={() => setCreateType(null)} onCreated={invoiceCreated} />}
-    {editInvoiceId && <SalesInvoiceDialog invoiceId={editInvoiceId} onOverview={() => { setSelectedInvoiceId(editInvoiceId); setEditInvoiceId(null) }} onClose={() => setEditInvoiceId(null)} onCreated={invoiceCreated} />}
     {showManagement && <SalesManagementDialog onClose={() => setShowManagement(false)} />}
-    {selectedInvoiceId && <SalesInvoiceDetailsDialog invoiceId={selectedInvoiceId} onEdit={hasPermission('sales.manage') ? () => { setEditInvoiceId(selectedInvoiceId); setSelectedInvoiceId(null) } : undefined} onClose={() => setSelectedInvoiceId(null)} onChanged={() => {
-      void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
-      void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
-      void queryClient.invalidateQueries({ queryKey: ['customers'] })
-    }} />}
-    {printRequest && <SalesInvoiceDetailsDialog invoiceId={printRequest.id} autoPrintMode={printRequest.mode} onClose={() => setPrintRequest(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] }) }} />}
+    {activeInvoice?.view === 'edit' && <SalesInvoiceDialog invoiceId={activeInvoice.id}
+      showActions={actionId === activeInvoice.id} deleteError={deleteMutation.error?.message}
+      deleting={deleteMutation.isPending} onDelete={hasPermission('sales.manage') ? deleteInvoice : undefined} onPrint={() => setPrinting({ id: activeInvoice.id })}
+      onOverview={() => setDocument({ id: activeInvoice.id, view: 'progress' })}
+      onClose={() => setDocument(null)} onCreated={invoiceCreated} />}
+    {activeInvoice?.view === 'progress' && <SalesInvoiceDetailsDialog invoiceId={activeInvoice.id}
+
+      onEdit={hasPermission('sales.manage') ? () => setDocument({ id: activeInvoice.id, view: 'edit' }) : undefined}
+      deleteError={deleteMutation.error?.message}
+      onDelete={hasPermission('sales.manage') && !deleteMutation.isPending ? deleteInvoice : undefined}
+      onClose={() => { setActionId(''); setDocument(null) }} onChanged={refreshList} />}
   </>
 }
 
@@ -277,6 +324,7 @@ function paymentStatusLabel(status: DocumentPaymentStatus) {
 }
 
 function processingLabel(status: RepairStatus | undefined) {
+  if (status === 'Stopped') return 'Ngừng sửa · Chờ nhận'
   if (status === 'Received') return 'Đã tiếp nhận'
   if (status === 'Diagnosing') return 'Đang chẩn đoán'
   if (status === 'Quoted' || status === 'AwaitingCustomerApproval') return 'Chờ duyệt báo giá'

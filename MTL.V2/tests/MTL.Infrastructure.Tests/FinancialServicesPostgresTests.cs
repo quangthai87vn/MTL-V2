@@ -212,6 +212,64 @@ public sealed class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public async Task Sale_PersistsZeroValueGiftAlongsideMonetaryPromotion()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var discount = new Promotion { CompanyId = seed.CompanyId, Name = "Giảm giá", Value = 200_000m, IsActive = true };
+        var gift = new Promotion { CompanyId = seed.CompanyId, Name = "Tặng kèm chuột", Value = 0m, IsActive = true };
+        db.Promotions.AddRange(discount, gift);
+        await db.SaveChangesAsync();
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new TestLegacyFinancialWriteGuard(), CreateCoreGateway(db, seed, services.Payment), services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "sale-with-gift";
+        controller.HttpContext.TraceIdentifier = "sale-with-gift-correlation";
+        var request = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Sale,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [new CreateSalesInvoiceLineRequest(null, "Dịch vụ Financial Core", 1, "Dịch vụ", 3_990_000m, 0m, null)],
+            null,
+            null,
+            0m,
+            null,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 3_790_000m, EffectiveAtUtc, null, null)],
+            false,
+            null,
+            null,
+            null,
+            null,
+            null)
+        {
+            CustomerId = seed.CustomerId,
+            Discounts =
+            [
+                new CreateSalesDiscountRequest(SalesDiscountSource.Promotion, discount.Id, null, null, 0m, null),
+                new CreateSalesDiscountRequest(SalesDiscountSource.Promotion, gift.Id, null, null, 0m, null)
+            ]
+        };
+
+        var result = await controller.Create(request, CancellationToken.None);
+        var invoice = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(result.Result).Value);
+        db.ChangeTracker.Clear();
+        var reloaded = await controller.GetById(invoice.Id, CancellationToken.None);
+        var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(reloaded.Result).Value);
+        Assert.Equal(2, saved.Discounts.Count);
+        Assert.Contains(saved.Discounts, d => d.PromotionId == gift.Id && d.Amount == 0m);
+        Assert.Equal(200_000m, saved.DiscountAmount);
+        Assert.Equal(3_790_000m, saved.TotalAmount);
+        Assert.Equal(saved.TotalAmount, saved.PaidAmount);
+    }
+
+    [PostgresFact]
     public async Task SalesApi_CreateWithCoreWriter_CommitsInvoicePaymentAllocationAndLedgerTogether()
     {
         var seed = await ResetDatabaseAsync();
@@ -824,6 +882,125 @@ public sealed class FinancialServicesPostgresTests
     [PostgresFact]
     public async Task RepairWorkflow_DepositThenCollectBalanceAtDelivery()
         => await VerifyRepairSettlementAsync(200_000m);
+
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(0, 0, true)]
+    [InlineData(200000, 0, true)]
+    [InlineData(200000, 100000, false)]
+    [InlineData(0, 100000, false)]
+    public async Task RepairStop_RefundAndHandover(decimal deposit, decimal fee, bool cancel)
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var serviceType = new ServiceType
+        {
+            CompanyId = seed.CompanyId,
+            Name = "Sửa nguồn P1",
+            Code = "P1-REPAIR-POWER",
+            IsActive = true
+        };
+        db.ServiceTypes.Add(serviceType);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            CreateCoreGateway(db, seed, services.Payment),
+            services.Revenue, services.Adjustment)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.HttpContext.TraceIdentifier = "p12-repair-workflow";
+        controller.Request.Headers["Idempotency-Key"] = "p12-repair-intake";
+        var createRequest = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair,
+            "Financial Test Customer",
+            "0900000000",
+            null,
+            null,
+            null,
+            EffectiveAtUtc,
+            [],
+            null,
+            null,
+            0m,
+            null,
+            [],
+            false,
+            null,
+            null,
+            null,
+            null,
+            "Tiếp nhận sửa chữa")
+        {
+            CustomerId = seed.CustomerId,
+            SettlementMode = deposit > 0 ? SalesSettlementMode.Deposit : SalesSettlementMode.PayLater,
+            Payments = deposit > 0 ? [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, deposit, EffectiveAtUtc, null, "Cọc khi nhận máy")] : [],
+            Repairs =
+            [
+                new CreateRepairOrderRequest(
+                    "Laptop P1 repair",
+                    "SERIAL-P1",
+                    "Sạc",
+                    "Không lên nguồn",
+                    "Kiểm tra và báo giá",
+                    null,
+                    500_000m,
+                    EffectiveAtUtc.AddDays(3),
+                    null)
+                {
+                    Services = [new CreateRepairServiceRequest(serviceType.Id, 500_000m, "Sửa nguồn", "3 tháng")]
+                }
+            ]
+        };
+
+        var baseline = Assert.IsType<SalesSummary>(Assert.IsType<OkObjectResult>((await controller.GetSummary(CancellationToken.None)).Result).Value);
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
+        Assert.Equal(RepairStatus.Received, created.RepairStatus);
+        Assert.Equal(deposit, created.PaidAmount);
+        Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+
+
+        controller.Request.Headers["Idempotency-Key"] = "stop-01";
+        var stop = new StopRepairRequest(fee, deposit, "Khách từ chối", PaymentMethod.Cash, null, null, created.ConcurrencyToken, cancel);
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var response = await controller.StopRepair(created.Id, stop, CancellationToken.None);
+            var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(response.Result).Value);
+            Assert.Equal(cancel ? RepairStatus.Cancelled : RepairStatus.Stopped, saved.RepairStatus);
+            Assert.Equal(fee, saved.TotalAmount);
+            Assert.Equal(Math.Max(0, deposit - fee), saved.RefundedAmount);
+            Assert.Equal(Math.Max(0, fee - deposit), saved.OutstandingAmount);
+            Assert.Equal(cancel, saved.DeliveredAtUtc.HasValue);
+        }
+        Assert.Empty(await db.RevenueEvents.ToListAsync());
+        var page = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(
+            (await controller.GetAll(null,null,null,null,null,null,null,null,null)).Result).Value);
+        Assert.Equal(fee, Assert.Single(page.Items, row => row.Id == created.Id).TotalAmount);
+        var debt = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(
+            (await controller.GetAll(null,null,null,null,null,null,null,null,null, outstandingOnly: true)).Result).Value);
+        Assert.Equal(fee > deposit, debt.Items.Any(row => row.Id == created.Id));
+        var summary = Assert.IsType<SalesSummary>(Assert.IsType<OkObjectResult>((await controller.GetSummary(CancellationToken.None)).Result).Value);
+        Assert.Equal(baseline.Outstanding + Math.Max(0, fee - deposit), summary.Outstanding);
+        if (cancel) return;
+        controller.Request.Headers["Idempotency-Key"] = "stop-deliver";
+        var result = await controller.DeliverRepair(created.Id, new DeliverRepairRequest(null,
+            fee > deposit ? [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, fee - deposit, null, null, null)] : [],
+            null, null, "Trả máy"), CancellationToken.None);
+        var returned = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal(RepairStatus.Returned, returned.RepairStatus);
+        Assert.Equal(0, returned.OutstandingAmount);
+        Assert.Equal(fee, returned.PaidAmount);
+        var after = Assert.IsType<SalesSummary>(Assert.IsType<OkObjectResult>((await controller.GetSummary(CancellationToken.None)).Result).Value);
+        Assert.Equal(baseline.InvoiceTotalToday + fee, after.InvoiceTotalToday);
+        Assert.Equal(baseline.Outstanding, after.Outstanding);
+        Assert.Equal(fee, await db.RevenueEvents.SumAsync(e => e.Amount));
+    }
 
     private async Task VerifyRepairSettlementAsync(decimal deposit)
     {

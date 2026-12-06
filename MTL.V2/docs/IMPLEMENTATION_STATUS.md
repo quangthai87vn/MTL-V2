@@ -2,6 +2,14 @@
 
 ## Current phase
 
+### 06/12/2026 – Sales and repair release scope
+
+- The shared desktop editor uses a 20/80 layout. Customer lookup accepts digits. Purchase history opens within the editor. Repair notes group services by device, for example “Dịch vụ vệ sinh + thay phím cho Dell 5620”.
+- Direct sales and repairs use three collection choices. A partial receipt on delivery is a partial payment. Before delivery the intermediate option records a deposit. For installment sales select the provider, receiving bank account and due date. Expected proceeds remain separate from cash received.
+- Print the whole ticket from the list or editor header on A4 or 80 mm paper. Use the repair timeline for progress notes and handover.
+- For a declined repair, use the stop workflow, review any fee and refund, then record handover. Preserve financial history. A zero-value gift can coexist with a monetary promotion.
+- No new schema migration. Deploy matching API and Web images by commit after backup. Verify health and both editors. For rollback, pin both images to the previous compatible SHA and review any intervening transactions.
+
 P1 core workflow rollout – Sales, repair, payment collection and receivable UI are deployed on production on top of the Financial Core contract. Both additive P1 migrations, immutable application images and post-deployment UI/API checks completed successfully on 05/12/2026.
 
 ## Authorization

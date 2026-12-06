@@ -724,21 +724,14 @@ a { color: inherit; text-decoration: none; }
 
 /* Sales, payments and repair intake */
 .sales-metrics { margin-bottom: 18px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.sales-metrics article { min-width: 0; min-height: 132px; padding: 19px; display: flex; gap: 14px; background: white; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 9px 28px #161a2210; }
-.sales-debt-metric { cursor: pointer; transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
-.sales-debt-metric:hover, .sales-debt-metric:focus-visible { border-color: #e1b862; box-shadow: 0 12px 32px #b47b181a; outline: 0; transform: translateY(-1px); }
-.sales-debt-metric.is-active { background: #fff9eb; border-color: #dda83f; box-shadow: 0 0 0 3px #e6b44b1f; }
+.sales-metrics article { min-width: 0; padding: 16px; display: flex; gap: 12px; background: white; border: 1px solid var(--line); border-radius: 12px; }
 .sales-metrics article > div { min-width: 0; }
 .sales-metrics small, .sales-metrics strong, .sales-metrics p { display: block; }
-.sales-metrics small { color: #7b818c; font-size: 11px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
-.sales-metrics strong { margin-top: 8px; overflow: hidden; color: #1e222a; font-size: 21px; letter-spacing: -.035em; text-overflow: ellipsis; white-space: nowrap; }
-.sales-metrics article:nth-child(-n+3) strong { color: var(--red-dark); font-weight: 900; }
-.sales-metrics p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
-.sales-metric-icon { width: 42px; height: 42px; flex: 0 0 42px; display: grid; place-items: center; border-radius: 12px; }
-.sales-metric-icon.red { color: #d51e26; background: #fff0f0; }
-.sales-metric-icon.green { color: #15805e; background: #eaf8f3; }
-.sales-metric-icon.amber { color: #a86b08; background: #fff6df; }
-.sales-metric-icon.blue { color: #2864b4; background: #edf4ff; }
+.sales-metrics small { color: #495464; font-size: 13px; font-weight: 600; }
+.sales-metrics strong { margin-top: 4px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sales-metrics p { margin: 4px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.sales-metric-icon { flex: 0 0 24px; color: #647184; }
+
 .sales-browser { overflow: hidden; }
 .sales-toolbar { min-height: 70px; padding: 13px 16px; display: grid; grid-template-columns: minmax(280px, 640px) auto auto minmax(90px, 1fr); align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
 .sales-search { width: 100%; }
@@ -801,12 +794,12 @@ a { color: inherit; text-decoration: none; }
 .outstanding-money { color: #cb2028; font-weight: 800; text-align: right; }
 .muted-money { color: var(--red-dark); font-weight: 800; text-align: right; }
 .due-date { margin-top: 5px; display: flex; align-items: center; gap: 4px; color: #9a6510; font-size: 10px; }
-.sales-table { min-width: 2440px; table-layout: fixed; }
+.sales-table { min-width: 2020px; table-layout: fixed; }
 .sales-table th { position: sticky; top: 0; z-index: 1; }
 .sales-table .sales-customer-column { width: 168px; }
-.sales-table .sales-purpose-column { width: 460px; }
-.sales-table .sales-money-column { width: 150px; color: var(--red-dark); text-align: right; font-variant-numeric: tabular-nums; font-weight: 800; white-space: nowrap; }
-.sales-table .sales-payment-column { width: 230px; }
+.sales-table .sales-purpose-column { width: 280px; }
+.sales-table .sales-money-column { width: 132px; color: #272e39; text-align: right; font-variant-numeric: tabular-nums; font-weight: 800; white-space: nowrap; }
+.sales-table .sales-payment-column { width: 200px; }
 .sales-payment-cell { min-width: 0; display: grid; align-content: start; gap: 8px; }
 .payment-method-cell { min-width: 0; display: grid; justify-items: start; gap: 5px; }
 .payment-method-badge { padding: 5px 8px; border-radius: 7px; font-size: 10px; font-weight: 850; }
@@ -1313,10 +1306,9 @@ a { color: inherit; text-decoration: none; }
 .row-actions, .invoice-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .invoice-row-actions .icon-button { width: 33px; height: 33px; }
 .icon-button.danger, .text-button.danger { color: #c91d24; }
-.sales-table .sales-actions-column { position: sticky; left: 0; min-width: 128px; width: 128px; text-align: left; }
+.sales-table .sales-actions-column { position: sticky; left: 0; min-width: 132px; width: 132px; white-space: nowrap; text-align: center; }
 .sales-table thead .sales-actions-column { z-index: 3; background: #fafafb; box-shadow: 1px 0 #e2e5e9; }
 .sales-table tbody .sales-actions-column { z-index: 2; background: #fff; box-shadow: 1px 0 #e2e5e9; }
-.sales-table .sales-actions-column .invoice-row-actions { justify-content: flex-start; }
 .sales-table tbody tr:hover .sales-actions-column { background: #fcfcfd; }
 .sales-table .repair-is-pending .sales-actions-column { background: #fffaf0; box-shadow: inset 4px 0 #d99115, 1px 0 #e2e5e9; }
 .sales-table .repair-is-pending:hover .sales-actions-column { background: #fff4dc; }
@@ -2245,4 +2237,207 @@ a { color: inherit; text-decoration: none; }
 @media screen {
   .modal-backdrop.sales-details-backdrop { padding: 0; }
   .modal-card.sales-details-dialog { width: 100%; max-width: none; height: 100dvh; max-height: 100dvh; border-radius: 0; overflow-y: auto; }
+}
+
+@media screen {
+  .page-header:has(+ .sales-metrics) { align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
+  .page-header:has(+ .sales-metrics) h1 { font-size: 28px; margin: 0; }
+  .page-header:has(+ .sales-metrics) .eyebrow { display: none; }
+  .page-header:has(+ .sales-metrics) .page-actions { flex-wrap: wrap; gap: 8px; }
+  .page-header:has(+ .sales-metrics) button { white-space: nowrap; box-shadow: none; }
+  .sales-table :is(th, td) { padding: 12px; }
+  .sales-table th { font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 12px; color: #505b6c; }
+  .sales-table .invoice-number { align-items: flex-start; }
+  .sales-table .invoice-number small { font-size: 11px; color: #596675; }
+  .sales-table .outstanding-money { color: var(--red-dark); }
+  .sales-table .muted-money { color: var(--muted); }
+  .sales-table .invoice-row-actions { gap: 0; }
+  .sales-table button:focus-visible, .repair-journey summary:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  .sales-details-head, .sales-details-actions, .sales-workflow-actions { flex-wrap: wrap; }
+  .sales-details-head, .sales-editor-head { background: white; padding: 16px 24px; min-height: 80px; }
+  .sales-details-head p, .sales-details-overview span { font-size: 12px; }
+  .sales-details-overview small { font-size: 12px; color: #505b6c; font-weight: 600; text-transform: none; }
+  .sales-details-overview strong, .sales-summary-card dd { font-variant-numeric: tabular-nums; }
+  .sales-details-dialog > details > summary { cursor: pointer; padding: 16px 24px; font-weight: 600; }
+  .sales-details-dialog > details > summary:hover { background: #f6f8fa; }
+  .sales-details-dialog .repair-workflow-panel, .sales-details-dialog .debt-collection-panel { background: #fafbfc; border-color: var(--line); }
+  .sales-editor .sales-section, .sales-editor .sales-summary-card { box-shadow: none; }
+  .journey-panel { margin: 20px 24px; }
+  .journey-panel article { padding: 16px; border: 1px solid var(--line); border-radius: 12px; }
+  .journey-panel article + article { margin-top: 16px; }
+  .journey-panel h4 { margin: 0; font-size: 16px; }
+  .journey-panel .repair-dates { color: #505b6c; margin: 8px 0 16px; font-size: 13px; }
+  .repair-journey { grid-template-columns: repeat(4,minmax(0,1fr)); margin: 0; gap: 0; }
+  .repair-journey li { position: relative; border: 0; padding: 12px 8px 12px 44px; gap: 4px; color: #647184; overflow-wrap: anywhere; }
+  .repair-journey li[aria-current="step"] { border-radius: 8px; color: var(--red-dark); }
+  .repair-journey li.is-complete { color: #222933; }
+  .journey-marker { position: absolute; top: 10px; left: 12px; display: grid; place-items: center; border-radius: 50%; height: 24px; width: 24px; background: #edf0f4; font-size: 13px; font-weight: 600; }
+  .is-complete .journey-marker { color: #10694f; background: #def5ec; }
+  [aria-current="step"] .journey-marker { color: white; background: var(--red-dark); }
+  .repair-journey details p { margin: 8px 0; border-left: 2px solid var(--line); padding-left: 8px; font-size: 13px; }
+  .repair-journey details[open] ~ small { display: none; }
+}
+@media screen and (max-width: 760px) {
+  .repair-journey { grid-template-columns: 1fr; }
+  .sales-details-dialog .sales-details-section { margin: 12px; }
+  .sales-details-head, .sales-editor-head, .sales-details-dialog > details > summary { padding: 12px; }
+  .sales-details-actions { width: 100%; align-items: center; }
+  .sales-details-actions .icon-button { margin-left: auto; }
+  .sales-details-overview { padding: 12px; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sales-details-overview article { padding: 8px; overflow-wrap: anywhere; }
+  .sales-table .sales-actions-column { position: static; }
+  .sales-metrics { gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sales-metrics article { padding: 12px; }
+  .sales-metrics strong { font-size: 16px; }
+  .sales-metric-icon { display: none; }
+}
+
+@media screen {
+  .invoice-tabs, .machine-switch { display: flex; flex-wrap: wrap; gap: 8px; background: white; }
+  .invoice-tabs { padding: 0 24px; border-bottom: 1px solid var(--line); }
+  .invoice-tabs button, .machine-switch button, .summary-invoice-meta .status-link {
+    padding: 12px; font: inherit; font-size: 14px; font-weight: 600; color: #465264;
+    border: 0; border-bottom: 2px solid transparent; background: transparent;
+  }
+  .invoice-tabs button[aria-pressed="true"] { color: var(--red-dark); border-color: currentColor; }
+  .invoice-tabs button:hover, .machine-switch button:hover { background: #f5f6f8; }
+  .machine-switch { margin-bottom: 12px; }
+  .machine-switch button { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .machine-switch button[aria-pressed="true"], .summary-invoice-meta .status-link {
+    background: #fff5f5; color: var(--red-dark); border: 1px solid #edbfc3; border-radius: 8px;
+  }
+  .invoice-date-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(124px,1fr)); gap: 8px; }
+  .invoice-date-pair .vietnamese-datetime-input { grid-template-columns: minmax(0,1fr) 32px; }
+  .invoice-date-pair .invoice-meta-field input[type="text"] { padding: 0 6px; }
+  .settlement-control .settlement-mode-options { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .print-device { display: grid; gap: 8px; margin-top: 16px; }
+  .print-device select { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .invoice-delete { margin: 16px 24px; color: var(--red-dark); }
+  .sales-details-dialog .sales-details-head { position: sticky; top: 0; z-index: 8; }
+  .sales-details-dialog .sales-details-head h2 { font-size: 28px; }
+  .sales-details-dialog summary { cursor: pointer; }
+  .repair-workflow-panel details { margin-top: 12px; }
+  .repair-workflow-panel .danger-button { width: auto; }
+  .sales-details-dialog .sales-details-overview { margin-top: 16px; }
+}
+@media screen and (max-width: 760px) {
+  .invoice-tabs { padding: 0 8px; gap: 0; }
+  .invoice-tabs button { padding: 12px 8px; font-size: 13px; }
+  .sales-details-dialog .sales-details-head { position: static; }
+}
+
+@media print {
+  body > .invoice-print-template .print-repair-info > div { display: block; break-inside: avoid; }
+  body > .invoice-print-template .print-repair-info p { display: block; margin: .6mm 0; }
+  body > .invoice-print-template.print-bill .print-company-block img { display: block; width: 14mm; height: auto; margin: 0 auto; }
+  body > .invoice-print-template.print-bill .print-company-block p { display: block; font-size: 8pt; line-height: 1.3; overflow-wrap: anywhere; }
+  body > .invoice-print-template.print-bill .print-lines-table :is(td,th):is(:nth-child(3),:nth-child(4)) { display: none; }
+  body > .invoice-print-template.print-bill .print-lines-table :is(td,th):last-child { width: 23mm; text-align: right; }
+  body > .invoice-print-template.print-bill .print-lines-table :is(td,th) { padding: 1.2mm .4mm; font-size: 8pt; overflow-wrap: anywhere; }
+  body > .invoice-print-template.print-bill .print-lines-table td small { display: block; font-size: 7pt; }
+}
+
+.sales-editor .customer-found { flex-wrap: wrap; }
+.sales-editor .customer-found .customer-detail-button { margin-left: 0; }
+.purchase-log { max-height: 340px; overflow: auto; margin-bottom: 16px; border: 1px solid #dde3ea; border-radius: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.purchase-log > div > button, .purchase-lines p { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.purchase-log > div > button { width: 100%; padding: 12px; text-align: left; background: white; border: 0; border-bottom: 1px solid #eef1f4; color: inherit; }
+.purchase-log > div > button:hover, .purchase-log > div > button[aria-expanded=true] { background: #f1f5f9; }
+.purchase-log b { margin-left: auto; }
+.purchase-lines, .purchase-log > p { padding: 8px 16px; }
+.purchase-lines p { margin: 6px 0; }
+@media (max-width: 640px) { .sales-editor .customer-found > div { flex-basis: 80%; } }
+
+.repair-stop { margin-top: 12px; border-top: 1px solid #dde3ea; padding: 14px 0 0; }
+.repair-stop summary { cursor: pointer; font-weight: 600; }
+.repair-stop p { margin: 12px 0; font-size: 14px; }
+.repair-stop fieldset { display: flex; flex-wrap: wrap; gap: 10px; border: 0; padding: 0; min-width: 0; }
+
+@media screen {
+  .invoice-workspace { grid-template-columns: minmax(0,1fr) minmax(0,4fr); gap: 16px; padding: 16px 20px 40px; }
+  .invoice-workspace .sales-editor-summary, .invoice-workspace .sales-editor-main { min-width: 0; grid-template-columns: minmax(0,1fr); }
+  .invoice-workspace .sales-editor-summary { top: 96px; max-height: calc(100dvh - 112px); overflow-y: auto; padding: 0; }
+  .invoice-workspace .sales-summary-card { padding: 16px; min-width: 0; }
+  .invoice-workspace .customer-found { gap: 8px; padding: 10px; }
+  .invoice-workspace .customer-found > div { flex-basis: 80%; }
+  .invoice-workspace .customer-detail-button { flex: 1 1 auto; padding: 6px 9px; min-height: 36px; font-size: 13px; }
+  .invoice-workspace .customer-lookup-row button.secondary-button { padding-inline: 10px; }
+  .invoice-workspace .customer-phone-field input { min-width: 0; }
+  .invoice-workspace .summary-invoice-code { margin-top: 12px; }
+  .invoice-workspace .status-link { margin-top: 14px; width: 100%; }
+  .invoice-workspace .invoice-notes-compact { margin-top: 16px; box-shadow: none; }
+  .invoice-notes-compact .invoice-notes-grid { grid-template-columns: 1fr; }
+  .invoice-notes-compact textarea { min-height: 58px; padding: 8px 10px; background: white; border-color: #d8dce2; font-size: 13px; }
+  .invoice-workspace .sales-summary-card > h3 { font-size: 15px; margin-bottom: 12px; }
+  .inline-repair-progress { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .inline-repair-progress .journey-panel, .inline-repair-progress .journey-panel article { margin: 0; padding: 0; border: 0; }
+  .inline-repair-progress .journey-panel h3 { margin: 0 0 10px; font-size: 15px; }
+  .inline-repair-progress .journey-panel h4, .inline-repair-progress .repair-dates { display: none; }
+  .inline-repair-progress .repair-journey { font-size: 14px; }
+  .repair-progress-fields { display: flex; flex-wrap: wrap; align-items: end; min-width: 0; padding: 0; margin: 10px 0 0; gap: 12px; border: none; }
+  .repair-progress-fields label { flex: 1 1 220px; margin: 0; }
+  .repair-progress-fields label > span { font-size: 12px; color: #414957; }
+  .repair-progress-fields label textarea { font-size: 14px; height: 62px; min-height: 48px; }
+  .repair-progress-fields .sales-workflow-actions { margin: 0; padding: 0; }
+  :is(.invoice-workspace,.sales-details-dialog) .vnd-field { display: block; min-width: 0; position: relative; }
+  :is(.invoice-workspace,.sales-details-dialog) .vnd-field > span { position: absolute; top: 50%; right: 9px; transform: translateY(-50%); pointer-events: none; font-weight: 700; font-size: 14px; }
+  :is(.invoice-workspace,.sales-details-dialog) .vnd-field input.money-input { padding-right: 26px; width: 100%; min-width: 0; }
+  .invoice-workspace :is(.vnd-value,.money-input,.vnd-field > span,.sales-summary-card dd,.sales-line-total,.repair-service-total strong,.sales-discount-lines b,.purchase-log b,.payment-auto-row small:not(.payment-hint),.payment-history-card b,.payment-readonly strong,.sales-product-results b,.installment-flow-explainer b) { font-size: 15px !important; color: #c91620 !important; font-variant-numeric: tabular-nums; }
+  .invoice-workspace .sales-editor-main > *, .invoice-workspace .repair-device-card { min-width: 0; }
+}
+@media screen and (max-width: 1640px) {
+  .invoice-workspace .sales-cart article { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .invoice-workspace .sales-cart-name { grid-column: 1/-1; }
+  .invoice-workspace .sales-discount-grid { grid-template-columns: minmax(0,1fr); }
+  .invoice-workspace :is(.repair-service-prices-head,.repair-service-price-row) { grid-template-columns: minmax(95px,1fr) minmax(120px,1.4fr) 110px 148px; }
+}
+@media screen and (max-width: 1120px) {
+  .invoice-workspace { grid-template-columns: minmax(0,1fr); padding: 12px; }
+  .invoice-workspace .sales-editor-summary { max-height: none; position: static; overflow: visible; }
+  .invoice-workspace .invoice-notes-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media screen and (max-width: 760px) {
+  .invoice-workspace :is(.repair-service-price-row,.invoice-notes-grid,.repair-journey,.discount-add-control) { grid-template-columns: minmax(0,1fr); }
+  .invoice-workspace .repair-service-prices-head { display: none; }
+  .invoice-workspace .sales-cart article { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .invoice-workspace .sales-section { padding: 12px; }
+}
+
+.sales-details-dialog .vnd-field input.money-input, .sales-details-dialog .vnd-field > span,
+.sales-details-dialog .repair-stop p b, .sales-details-overview article:nth-child(n+3) :is(strong,span) {
+  color: #c91620; font-variant-numeric: tabular-nums; font-weight: 700; text-align: right;
+}
+
+.invoice-workspace .repair-stop { margin: 10px 0 0; padding: 0; border: 1px solid #e1e5ea; border-radius: 9px; }
+.invoice-workspace .sales-editor-main > .repair-stop { margin: 0; background: white; }
+.invoice-action-toggle { width: 100%; padding: 12px; display: flex; align-items: center; gap: 8px; border: 0; border-radius: 9px; background: transparent; text-align: left; font-weight: 650; color: #485363; }
+.invoice-action-toggle::after { content: '+'; margin-left: auto; font-size: 17px; }
+.invoice-action-toggle[aria-expanded=true]::after { content: '−'; }
+.invoice-action-toggle[aria-expanded=true], .invoice-action-toggle:hover { color: #b71d24; background: #fff6f6; }
+.invoice-action-body { padding: 0 14px 14px; }
+.invoice-action-body b { color: #c91620; font-variant-numeric: tabular-nums; }
+.invoice-action-body .debt-collection-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); }
+.invoice-action-body fieldset { min-inline-size: 0; }
+.invoice-workspace .invoice-action-body .secondary-button.danger { color: #b71d24; }
+
+@media screen and (min-width:1121px) {
+  .invoice-workspace .sales-editor-summary { container-type: inline-size; }
+  .invoice-workspace .sales-editor-summary > * { min-width: 0; }
+  .invoice-workspace .installment-fields { grid-template-columns: minmax(0,1fr); }
+  .invoice-workspace .installment-fields select { text-overflow: ellipsis; }
+}
+@container (max-width: 340px) {
+  .invoice-workspace :is(.sales-summary-card,.summary-payment-card) { padding: 12px; }
+  .invoice-workspace :is(.customer-lookup-row,.payment-simple-grid,.invoice-notes-grid) { grid-template-columns: minmax(0,1fr); }
+  .invoice-workspace :is(.sale-mode-options,.payment-mode-options,.settlement-mode-options) button { padding: 6px 3px; min-width: 0; white-space: normal; }
+  .invoice-workspace :is(.sale-mode-options,.payment-mode-options) svg { display: none; }
+  .invoice-workspace .installment-flow-explainer { flex-wrap: wrap; }
+}
+
+@media screen {
+  .sales-editor h2.invoice-page-title { color: #c91620; font-size: clamp(22px, 2vw, 30px); line-height: 1.2; margin: 0; }
+  .invoice-workspace :is(.sales-section-title, .summary-payment-title) { align-items: center; }
+  .invoice-workspace :is(.sales-section-title, .summary-payment-title) h3 {
+    color: #c91620; font-size: 19px; line-height: 1.25; margin: 0; text-transform: none;
+  }
 }

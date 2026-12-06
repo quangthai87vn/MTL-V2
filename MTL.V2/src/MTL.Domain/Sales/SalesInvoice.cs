@@ -69,7 +69,8 @@ public enum RepairStatus
     InProgress,
     ReadyForReturn,
     Returned,
-    Cancelled
+    Cancelled,
+    Stopped
 }
 
 public sealed class SalesInvoice : CompanyOwnedEntity

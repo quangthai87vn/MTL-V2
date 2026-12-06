@@ -111,7 +111,10 @@ public sealed class ReportsController(
                 invoice.Type,
                 invoice.CustomerName,
                 invoice.InvoiceDateUtc,
-                invoice.TotalAmount,
+                (invoice.RepairStatus == RepairStatus.Returned
+                    ? invoice.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == invoice.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
+                    : invoice.TotalAmount),
                 invoice.DiscountAmount,
                 invoice.CreatedByUserId,
                 !useFinancialCore
@@ -149,7 +152,10 @@ public sealed class ReportsController(
 
         var previousInvoiceRevenue = await invoiceBase
             .Where(invoice => invoice.InvoiceDateUtc >= previousFromUtc && invoice.InvoiceDateUtc < previousToUtcExclusive)
-            .SumAsync(invoice => (decimal?)invoice.TotalAmount, cancellationToken) ?? 0;
+            .SumAsync(invoice => (decimal?)(invoice.RepairStatus == RepairStatus.Returned
+                    ? invoice.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == invoice.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
+                    : invoice.TotalAmount), cancellationToken) ?? 0;
 
         List<ReportPaymentRow> currentPayments;
         List<ReportPaymentRow> scheduledPayments;
