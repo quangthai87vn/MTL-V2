@@ -26,6 +26,43 @@ public sealed class FinancialServicesPostgresTests
     private static readonly DateTimeOffset EffectiveAtUtc = new(2026, 12, 2, 2, 0, 0, TimeSpan.Zero);
 
     [PostgresFact]
+    public async Task InvoiceQuickFiltersAndAppointment_RespectDatesAndVersion()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new TestLegacyFinancialWriteGuard(), CreateCoreGateway(db, seed, services.Payment), services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+        var invoice = await db.SalesInvoices.SingleAsync();
+        invoice.Type = SalesInvoiceType.Repair;
+        invoice.SalesOrderStatus = null;
+        invoice.RepairStatus = RepairStatus.Received;
+        invoice.DeliveredAtUtc = null;
+        invoice.InvoiceDateUtc = DateTimeOffset.Parse("2026-12-06T17:01:00Z");
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        invoice = await db.SalesInvoices.SingleAsync();
+        var counts = Assert.IsType<Dictionary<string,int>>(Assert.IsType<OkObjectResult>(await controller.QuickCounts(default)).Value);
+        Assert.Equal(1, counts["received"]);
+        foreach (var key in new[] { "received", "working", "pickup", "paid", "busy", "done", "closed" })
+        {
+            var result = await controller.GetAll(null,null,null,null,null,null,null,null,null,
+                quick:key, from:new DateOnly(2026,12,7), to:new DateOnly(2026,12,7), customerId:seed.CustomerId);
+            var data = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+            Assert.Equal(key == "received" ? 1 : 0, data.Total);
+        }
+        var request = new SalesController.Appointment(invoice.InvoiceDateUtc.AddDays(3), invoice.UpdatedAtUtc);
+        Assert.IsType<OkObjectResult>(await controller.SetAppointment(invoice.Id,request,default));
+        Assert.IsType<ConflictObjectResult>(await controller.SetAppointment(invoice.Id,request,default));
+        Assert.Equal(request.Due, (await db.SalesInvoices.AsNoTracking().SingleAsync()).ExpectedReturnAtUtc);
+        Assert.True(await db.AuditLogs.AnyAsync(x => x.Action == "Appointment"));
+        Assert.IsType<OkObjectResult>(await controller.Activity(invoice.Id, default));
+    }
+
+    [PostgresFact]
     public async Task PaymentPost_IsAtomicAndIdempotent_AndRejectsFingerprintReuse()
     {
         var seed = await ResetDatabaseAsync();
@@ -1014,7 +1051,10 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(fee, await db.RevenueEvents.SumAsync(e => e.Amount));
     }
 
-    private async Task VerifyRepairSettlementAsync(decimal deposit)
+    [PostgresFact]
+    public Task RepairQuickNotes_PreserveStatusAndPayment() => VerifyRepairSettlementAsync(100_000m, true);
+
+    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false)
     {
         var seed = await ResetDatabaseAsync();
         await using var db = CreateContext(seed);
@@ -1089,12 +1129,28 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(deposit, created.PaidAmount);
         Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
 
-        controller.Request.Headers["Idempotency-Key"] = "p12-repair-diagnose";
-        await controller.DiagnoseRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(1), "Hỏng khối nguồn", "Đã kiểm tra"), CancellationToken.None);
-        controller.Request.Headers["Idempotency-Key"] = "p12-repair-quote";
-        await controller.QuoteRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(2), "Sửa khối nguồn", "Đã gửi báo giá"), CancellationToken.None);
-        controller.Request.Headers["Idempotency-Key"] = "p12-repair-approve";
-        await controller.ApproveRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(3), null, "Khách đồng ý"), CancellationToken.None);
+        if (quick)
+        {
+            controller.Request.Headers["Idempotency-Key"] = "quick-start";
+            await controller.StartRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(1), null, null), default);
+            controller.Request.Headers["Idempotency-Key"] = "quick-note";
+            var note = new RepairWorkflowRequest(null, null, null, "Đang thử máy");
+            await controller.AddRepairNote(created.Id, note, default);
+            var replay = await controller.AddRepairNote(created.Id, note, default);
+            var current = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replay.Result).Value);
+            Assert.Equal(RepairStatus.Repairing, current.RepairStatus);
+            Assert.Null(current.Repairs.Single().CustomerApprovedAtUtc);
+            Assert.Single(current.Repairs.Single().StatusHistory, x => x.Reason == "Đang thử máy");
+        }
+        else
+        {
+            controller.Request.Headers["Idempotency-Key"] = "p12-repair-diagnose";
+            await controller.DiagnoseRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(1), "Hỏng khối nguồn", "Đã kiểm tra"), CancellationToken.None);
+            controller.Request.Headers["Idempotency-Key"] = "p12-repair-quote";
+            await controller.QuoteRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(2), "Sửa khối nguồn", "Đã gửi báo giá"), CancellationToken.None);
+            controller.Request.Headers["Idempotency-Key"] = "p12-repair-approve";
+            await controller.ApproveRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddHours(3), null, "Khách đồng ý"), CancellationToken.None);
+        }
         controller.Request.Headers["Idempotency-Key"] = "p12-repair-complete";
         var completedAction = await controller.CompleteRepair(created.Id, new RepairWorkflowRequest(null, EffectiveAtUtc.AddDays(1), null, "Sửa xong"), CancellationToken.None);
         var completed = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(completedAction.Result).Value);
@@ -1126,6 +1182,32 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(500_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id && item.EventType == RevenueEventType.Recognition));
         Assert.Equal(500_000m, await db.RevenueEvents.Where(item => item.SalesInvoiceId == created.Id).SumAsync(item => item.Amount));
+        if (quick)
+        {
+            var cash = await db.FinancialPayments.SingleAsync(x => x.Amount == 500_000m - deposit);
+            var change = new SalesController.SourceChange(cash.Id, seed.BankAccountId, "Chọn nhầm tiền mặt", Guid.NewGuid());
+            for (var n = 0; n < 2; n++)
+            {
+                db.ChangeTracker.Clear();
+                Assert.IsType<OkObjectResult>(await controller.ChangeSource(created.Id, change, services.Adjustment, services.Payment, default));
+            }
+            Assert.Equal(deposit, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.CashAccountId).SumAsync(x => x.SignedAmount));
+            Assert.Equal(500_000m - deposit, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.BankAccountId).SumAsync(x => x.SignedAmount));
+            Assert.Single(await db.AuditLogs.Where(x => x.Action == "PaymentSource").ToListAsync());
+            var detail = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await controller.GetById(created.Id, default)).Result).Value);
+            Assert.Equal(500_000m, detail.PaidAmount);
+            Assert.Equal(RepairStatus.Delivered, detail.RepairStatus);
+            db.ChangeTracker.Clear();
+            Assert.IsType<ConflictObjectResult>(await controller.ChangeSource(created.Id, change with { Key = Guid.NewGuid() },
+                services.Adjustment, services.Payment, default));
+            db.ChangeTracker.Clear();
+            var bank = await db.FinancialPayments.SingleAsync(x => x.FinancialAccountId == seed.BankAccountId);
+            var back = new SalesController.SourceChange(bank.Id, seed.CashAccountId, "Kiểm tra đổi về tiền mặt", Guid.NewGuid());
+            Assert.IsType<OkObjectResult>(await controller.ChangeSource(created.Id, back, services.Adjustment, services.Payment, default));
+            Assert.Equal(500_000m, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.CashAccountId).SumAsync(x => x.SignedAmount));
+            Assert.Equal(0m, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.BankAccountId).SumAsync(x => x.SignedAmount));
+            Assert.Equal(500_000m, await db.RevenueEvents.Where(x => x.SalesInvoiceId == created.Id).SumAsync(x => x.Amount));
+        }
     }
 
     [PostgresFact]

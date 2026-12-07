@@ -201,6 +201,9 @@ public interface IPaymentAllocationService
 
 public interface IPaymentAdjustmentService
 {
+    Task<Guid> CorrectSalesSourceAsync(FinancialCommandContext context, Guid invoiceId, Guid paymentId,
+        Guid targetId, string reason, IPaymentService payments, CancellationToken ct);
+
     Task<FinancialCommandExecution<PaymentPositionResult>> RefundAsync(
         FinancialCommandContext context,
         RefundPaymentCommand command,

@@ -17,7 +17,7 @@ export function RepairDates({ machine }: { machine: RepairOrder }) {
 
 const eventLabels: Record<string, string> = {
   Stopped: 'Ngừng sửa', Cancelled: 'Hủy phiếu', Received: 'Nhận máy', Diagnosing: 'Kiểm tra máy', Quoted: 'Báo giá', AwaitingCustomerApproval: 'Chờ khách duyệt',
-  Repairing: 'Đang sửa', InProgress: 'Đang xử lý', AwaitingParts: 'Chờ linh kiện', RepairCompleted: 'Hoàn tất sửa',
+  Repairing: 'Đang sửa', InProgress: 'Đang sửa', AwaitingParts: 'Chờ linh kiện', RepairCompleted: 'Hoàn tất sửa',
   AwaitingPickup: 'Chờ khách nhận', ReadyForReturn: 'Sẵn sàng trả máy', Delivered: 'Bàn giao', Returned: 'Đã trả máy',
 }
 
@@ -45,7 +45,7 @@ export function RepairJourney({ machines, machine, onSelect }: {
         return <li key={label} className={index < current && stamp ? 'is-complete' : undefined} aria-current={index === current ? 'step' : undefined}>
           <span className="journey-marker" aria-hidden="true">{index < current && stamp ? <Check size={14} /> : index + 1}</span>
           {stamp || events.length || index === current ? <details><summary>{label}</summary>
-            {events.length ? events.map((event, i) => <p key={i}><b>{eventLabels[event.toStatus]}</b><small>{time(event.changedAtUtc)}</small><small>{event.actorName || 'Chưa ghi nhận nhân viên'}</small>{event.reason && <small>{event.reason}</small>}</p>)
+            {events.length ? events.map((event, i) => <p key={i}><b>{event.fromStatus===event.toStatus ? "Ghi chú" : eventLabels[event.toStatus]}</b><small>{time(event.changedAtUtc)}</small><small>{event.actorName || 'Chưa ghi nhận nhân viên'}</small>{event.reason && <small>{event.reason}</small>}</p>)
               : <p>{stamp ? time(stamp) : 'Chưa ghi nhận thời điểm'} · Chưa có nhật ký chi tiết</p>}
           </details> : <strong>{label}</strong>}
           <small>{stamp ? time(stamp) : index > current && current >= 0 ? 'Chưa đến bước này' : 'Chưa ghi nhận'}</small>{actor && <small>{actor}</small>}

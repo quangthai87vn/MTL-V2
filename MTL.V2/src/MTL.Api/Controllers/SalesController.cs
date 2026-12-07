@@ -19,7 +19,7 @@ namespace MTL.Api.Controllers;
 
 [ApiController]
 [Route("api/sales")]
-public sealed class SalesController(
+public sealed partial class SalesController(
     AppDbContext db,
     ICurrentUser currentUser,
     ILegacyFinancialWriteGuard legacyFinancialWriteGuard,
@@ -27,6 +27,99 @@ public sealed class SalesController(
     IRevenueRecognitionService? revenueRecognition = null,
     IPaymentAdjustmentService? paymentAdjustment = null) : ControllerBase
 {
+    private IQueryable<SalesInvoice> FilterQuick(IQueryable<SalesInvoice> q, string? key)
+    {
+        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, GetBusinessTimeZone());
+        var start = new DateTimeOffset(local.Date, local.Offset).ToUniversalTime();
+        var end = start.AddDays(1);
+        var repair = q.Where(x => x.Type == SalesInvoiceType.Repair);
+        return key switch
+        {
+            "sale" => q.Where(x => x.Type == SalesInvoiceType.Sale),
+            "repair" => repair,
+            "received" => repair.Where(x => x.RepairStatus == RepairStatus.Received),
+            "working" => repair.Where(x => x.RepairStatus == RepairStatus.Diagnosing || x.RepairStatus == RepairStatus.Quoted ||
+                x.RepairStatus == RepairStatus.AwaitingCustomerApproval || x.RepairStatus == RepairStatus.Repairing ||
+                x.RepairStatus == RepairStatus.InProgress || x.RepairStatus == RepairStatus.AwaitingParts),
+            "pickup" => repair.Where(x => x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.RepairCompleted ||
+                x.RepairStatus == RepairStatus.AwaitingPickup || x.RepairStatus == RepairStatus.ReadyForReturn),
+            "busy" => repair.Where(x => x.Repairs.Any() && x.RepairStatus != RepairStatus.Stopped && x.RepairStatus != RepairStatus.Delivered &&
+                x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled),
+            "done" => q.Where(x => x.DeliveredAtUtc >= start && x.DeliveredAtUtc < end &&
+                ((x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
+                (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned)))),
+            "paid" => financialPayments.IsFinancialCoreWriter
+                ? q.Where(x => db.FinancialPayments.Any(p => p.Direction == PaymentDirection.Inbound &&
+                    p.Status != PaymentStatus.Reversed && p.Status != PaymentStatus.Failed && p.PaidAtUtc >= start && p.PaidAtUtc < end &&
+                    p.SalesAllocations.Any(a => a.Status == FinancialRecordStatus.Posted && a.SalesInvoiceId == x.Id)))
+                : q.Where(x => db.SalesPayments.Any(p => p.SalesInvoiceId == x.Id && p.PaidAtUtc >= start && p.PaidAtUtc < end)),
+            "closed" => q.Where(x => x.RepairStatus == RepairStatus.Cancelled || x.SalesOrderStatus == SalesOrderStatus.Cancelled ||
+                x.SalesOrderStatus == SalesOrderStatus.Returned),
+            _ => q
+        };
+    }
+
+    [Authorize(Policy = Permissions.SalesRead)]
+    [HttpGet("quick-counts")]
+    public async Task<IActionResult> QuickCounts(CancellationToken ct)
+    {
+        var ids = ArchivedInvoiceIds();
+        var all = db.SalesInvoices.AsNoTracking();
+        var active = all.Where(x => !ids.Contains(x.Id.ToString()));
+        var counts = new Dictionary<string, int>();
+        foreach (var key in new[] { "all", "sale", "repair", "received", "working", "pickup", "closed" })
+            counts[key] = await FilterQuick(active, key).CountAsync(ct);
+        counts["archived"] = await all.CountAsync(x => ids.Contains(x.Id.ToString()), ct);
+        counts["debt"] = financialPayments.IsFinancialCoreWriter
+            ? await CoreBalances().CountAsync(p => p.Settled < p.TotalAmount && !ids.Contains(p.Id.ToString()), ct)
+            : await active.CountAsync(x => x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned &&
+                x.RepairStatus != RepairStatus.Cancelled && x.PaidAmount < x.TotalAmount, ct);
+        return Ok(counts);
+    }
+
+    [Authorize(Policy = Permissions.SalesRead)]
+    [HttpGet("{id:guid}/activity")]
+    public async Task<IActionResult> Activity(Guid id, CancellationToken ct)
+    {
+        var invoice = db.SalesInvoices.AsNoTracking().Where(x => x.Id == id && x.CompanyId == currentUser.CompanyId);
+        if (!await invoice.AnyAsync(ct)) return NotFound();
+        var changes = await invoice.SelectMany(x => x.StatusHistory)
+            .Select(x => new { x.ChangedAtUtc, x.ToStatus, x.Reason }).ToListAsync(ct);
+        var events = await db.AuditLogs.AsNoTracking()
+            .Where(log => log.CompanyId == currentUser.CompanyId && log.EntityType == nameof(SalesInvoice)
+                && log.EntityId == id.ToString() && (log.Action == "Appointment" || log.Action == "Archive" || log.Action == "PaymentSource"))
+            .Select(log => new { log.OccurredAtUtc, log.Action, log.ChangesJson }).ToListAsync(ct);
+        return Ok(new { changes, events });
+    }
+
+    public sealed record Appointment(DateTimeOffset Due, DateTimeOffset Updated);
+
+    [Authorize(Policy = Permissions.SalesManage)]
+    [HttpPut("{id:guid}/appointment")]
+    public async Task<IActionResult> SetAppointment(Guid id, Appointment request, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
+        var invoice = await db.SalesInvoices.Include(x => x.Repairs).SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (invoice == null) return NotFound();
+        if (invoice.Type != SalesInvoiceType.Repair || invoice.RepairStatus is RepairStatus.Cancelled or RepairStatus.Delivered or RepairStatus.Returned or RepairStatus.Stopped ||
+            invoice.UpdatedAtUtc != request.Updated || await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct))
+            return Conflict(new { message = "Phiếu đã thay đổi hoặc đã đóng. Vui lòng tải lại." });
+        var due = request.Due.ToUniversalTime();
+        if (due < invoice.InvoiceDateUtc) return BadRequest(new { message = "Ngày hẹn phải từ ngày tiếp nhận." });
+        db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog
+        {
+            CompanyId = invoice.CompanyId, UserId = currentUser.UserId, Action = "Appointment",
+            EntityType = nameof(SalesInvoice), EntityId = id.ToString(),
+            ChangesJson = System.Text.Json.JsonSerializer.Serialize(new { previous = invoice.ExpectedReturnAtUtc, due })
+        });
+        invoice.ExpectedReturnAtUtc = due;
+        foreach (var repair in invoice.Repairs) repair.ExpectedReturnAtUtc = due;
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Ok(new { due });
+    }
+
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet]
     public async Task<ActionResult<PagedResult<SalesInvoiceListItem>>> GetAll(
@@ -46,12 +139,26 @@ public sealed class SalesController(
         [FromQuery] DocumentPaymentStatus? paymentStatus = null,
         [FromQuery] bool outstandingOnly = false,
         [FromQuery] string? debtStatus = null,
-        [FromQuery] string? recordView = null)
+        [FromQuery] string? recordView = null,
+        [FromQuery] string? quick = null, [FromQuery] DateOnly? from = null,
+        [FromQuery] DateOnly? to = null, [FromQuery] Guid? customerId = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var query = db.SalesInvoices.AsNoTracking();
+        if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId);
+        if (from.HasValue)
+        {
+            var start = TimeZoneInfo.ConvertTimeToUtc(from.Value.ToDateTime(TimeOnly.MinValue), GetBusinessTimeZone());
+            query = query.Where(x => x.InvoiceDateUtc >= start);
+        }
+        if (to.HasValue)
+        {
+            var end = TimeZoneInfo.ConvertTimeToUtc(to.Value.ToDateTime(TimeOnly.MaxValue), GetBusinessTimeZone());
+            query = query.Where(x => x.InvoiceDateUtc <= end);
+        }
+        query = FilterQuick(query, quick);
         var archived = ArchivedInvoiceIds();
         query = recordView switch
         {
@@ -1976,10 +2083,20 @@ public sealed class SalesController(
         CancellationToken cancellationToken) =>
         TransitionRepairAsync(id, request, RepairStatus.AwaitingPickup, Permissions.RepairComplete, cancellationToken);
 
+    [Authorize]
+    [HttpPost("{id:guid}/repairs/start")]
+    public Task<ActionResult<SalesInvoiceDetails>> StartRepair(Guid id, RepairWorkflowRequest request, CancellationToken ct) =>
+        TransitionRepairAsync(id, request, RepairStatus.InProgress, Permissions.RepairDiagnose, ct);
+
+    [Authorize(Policy = Permissions.SalesManage)]
+    [HttpPost("{id:guid}/repairs/note")]
+    public Task<ActionResult<SalesInvoiceDetails>> AddRepairNote(Guid id, RepairWorkflowRequest request, CancellationToken ct) =>
+        TransitionRepairAsync(id, request, null, Permissions.SalesManage, ct);
+
     private async Task<ActionResult<SalesInvoiceDetails>> TransitionRepairAsync(
         Guid id,
         RepairWorkflowRequest request,
-        RepairStatus target,
+        RepairStatus? target,
         string permission,
         CancellationToken cancellationToken)
     {
@@ -1990,7 +2107,9 @@ public sealed class SalesController(
         if (key is null) return BadRequest(new { message = "Yêu cầu cần Idempotency-Key.", code = "idempotency_key_required" });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var claim = await financialPayments.BeginDocumentRequestAsync($"repair-{target}:{id:N}", key, request, cancellationToken);
+        if (request.Reason?.Trim().Length > 1000 || (target is null && string.IsNullOrWhiteSpace(request.Reason)))
+            return BadRequest(new { message = "Ghi chú cần có nội dung và tối đa 1.000 ký tự." });
+        var claim = await financialPayments.BeginDocumentRequestAsync($"repair-{target?.ToString() ?? "note"}:{id:N}", key, request, cancellationToken);
         if (claim.IsReplay)
         {
             await transaction.CommitAsync(cancellationToken);
@@ -1999,8 +2118,9 @@ public sealed class SalesController(
         }
 
         var invoice = await db.SalesInvoices
+            .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
             .Include(item => item.Repairs).ThenInclude(item => item.StatusHistory)
-            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+            .SingleOrDefaultAsync(cancellationToken);
         if (invoice is null) return NotFound();
         if (invoice.Type != SalesInvoiceType.Repair)
             return BadRequest(new { message = "Chứng từ không phải phiếu sửa chữa." });
@@ -2015,14 +2135,27 @@ public sealed class SalesController(
         var effectiveAtUtc = (request.EffectiveAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         foreach (var repair in repairs)
         {
-            if (!CanTransitionRepair(repair.Status, target))
+            if (target is null)
+            {
+                if (repair.Status is not (RepairStatus.Diagnosing or RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval
+                    or RepairStatus.InProgress or RepairStatus.Repairing or RepairStatus.AwaitingParts or RepairStatus.RepairCompleted))
+                    return Conflict(new { message = "Máy không còn ở giai đoạn đang sửa. Hãy tải lại phiếu." });
+                db.RepairStatusHistories.Add(new RepairStatusHistory
+                {
+                    CompanyId = repair.CompanyId, RepairOrderId = repair.Id,
+                    FromStatus = repair.Status, ToStatus = repair.Status,
+                    ChangedAtUtc = DateTimeOffset.UtcNow, TechnicianUserId = currentUser.UserId, Reason = request.Reason!.Trim()
+                });
+                continue;
+            }
+            if (!CanTransitionRepair(repair.Status, target.Value))
                 return Conflict(new { message = $"Máy {repair.DeviceModel} không thể chuyển từ {repair.Status} sang {target}.", code = "invalid_repair_transition" });
             if (!string.IsNullOrWhiteSpace(request.TechnicianAssessment))
                 repair.TechnicianAssessment = request.TechnicianAssessment.Trim();
-            TransitionRepairStatus(repair, target, effectiveAtUtc, request.Reason, currentUser.UserId);
+            TransitionRepairStatus(repair, target.Value, effectiveAtUtc, request.Reason, currentUser.UserId);
         }
 
-        invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
+        if (target.HasValue) invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
         invoice.ConcurrencyToken = Guid.NewGuid();
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
@@ -3553,6 +3686,7 @@ public sealed class SalesController(
 
     private static bool CanTransitionRepair(RepairStatus current, RepairStatus target) => target switch
     {
+        RepairStatus.InProgress => current is RepairStatus.Received or RepairStatus.Diagnosing,
         RepairStatus.Diagnosing => current is RepairStatus.Received or RepairStatus.Diagnosing,
         RepairStatus.AwaitingCustomerApproval => current is RepairStatus.Diagnosing or RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval,
         RepairStatus.Repairing => current is RepairStatus.Quoted or RepairStatus.AwaitingCustomerApproval or RepairStatus.Repairing or RepairStatus.InProgress or RepairStatus.AwaitingParts,
@@ -3574,6 +3708,7 @@ public sealed class SalesController(
         repair.TechnicianUserId = technicianUserId ?? repair.TechnicianUserId;
         repair.ConcurrencyToken = Guid.NewGuid();
         repair.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        if (target == RepairStatus.InProgress) repair.RepairStartedAtUtc ??= changedAtUtc;
         if (target == RepairStatus.Diagnosing) repair.DiagnosedAtUtc = changedAtUtc;
         if (target == RepairStatus.AwaitingCustomerApproval) repair.QuotedAtUtc = changedAtUtc;
         if (target == RepairStatus.Repairing)

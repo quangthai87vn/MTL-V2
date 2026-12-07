@@ -61,6 +61,44 @@ internal sealed class PaymentAdjustmentService(
             cancellationToken);
     }
 
+    public async Task<Guid> CorrectSalesSourceAsync(FinancialCommandContext context, Guid invoiceId,
+        Guid paymentId, Guid targetId, string reason, IPaymentService payments, CancellationToken ct)
+    {
+        if (db.Database.CurrentTransaction == null) throw new InvalidOperationException("Transaction required");
+        await authorization.EnsureAllowedAsync(Permissions.SalesManage, ct);
+        await authorization.EnsureAllowedAsync(Permissions.PaymentsPost, ct);
+        FinancialServiceSupport.EnsureRequired(reason, "Reason", 500);
+        var source = await db.FinancialPayments.AsNoTracking()
+            .Include(x => x.SalesAllocations).ThenInclude(x => x.RepairDetails)
+            .SingleAsync(x => x.Id == paymentId && x.CompanyId == context.CompanyId, ct);
+        var allocation = source.SalesAllocations.Single();
+        var target = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == targetId &&
+            x.CompanyId == context.CompanyId && x.IsActive && x.Currency == "VND" &&
+            (x.AccountType == FinancialAccountType.Bank || x.AccountType == FinancialAccountType.Cash), ct);
+        if (target == null || source.FinancialAccountId == targetId || source.Currency != "VND" ||
+            source.Kind != PaymentKind.Receipt || source.Direction != PaymentDirection.Inbound ||
+            allocation.SalesInvoiceId != invoiceId || allocation.Amount != source.Amount ||
+            allocation.Status != FinancialRecordStatus.Posted || allocation.ReversalOfAllocationId != null)
+            throw new FinancialServiceException(FinancialErrorCodes.ValidationFailed, "Nguồn tiền hoặc khoản thu không hợp lệ.");
+
+        FinancialServiceSupport.EnsureContextDate(context, source.PaidAtUtc);
+        var date = FinancialBusinessTime.ToBusinessDate(source.PaidAtUtc);
+        if (source.ConfirmedByUserId != context.ActorUserId || date != FinancialBusinessTime.ToBusinessDate(clock.UtcNow))
+            await authorization.EnsureAllowedAsync(Permissions.PaymentsReverse, ct);
+        await periodGuard.EnsureOpenAndLockAsync(context.CompanyId, date, [source.FinancialAccountId, targetId], ct);
+        var reverse = new ReversePaymentCommand(source.Id, $"DC-R-{source.Id:N}", source.PaidAtUtc, reason);
+        await commandExecutor.ExecuteAsync(context, token => ReverseCoreAsync(context, reverse, token), ct);
+        var replacement = new PostPaymentCommand($"DC-P-{source.Id:N}", source.Kind, source.Direction,
+            source.BusinessSource, source.Purpose, target.AccountType == FinancialAccountType.Cash
+                ? FinancialPaymentMethod.Cash : FinancialPaymentMethod.BankTransfer,
+            new(source.PartyKind, source.CustomerId, source.SupplierId, source.FinanceProviderId, source.CounterpartyName),
+            targetId, source.Amount, source.Currency, source.PaidAtUtc, Notes: reason,
+            SalesAllocations: [new(invoiceId, allocation.Amount, allocation.Purpose,
+                allocation.RepairDetails.Select(x => new RepairAllocationRequest(x.RepairOrderId, x.Amount)).ToArray())]);
+        var result = await payments.PostAsync(context with { Scope = "sales-source-post" }, replacement, ct);
+        return result.Value.PaymentId;
+    }
+
     private async Task<PaymentPositionResult> RefundCoreAsync(
         FinancialCommandContext context,
         RefundPaymentCommand command,

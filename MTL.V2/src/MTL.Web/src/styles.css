@@ -2510,3 +2510,111 @@ a { color: inherit; text-decoration: none; }
  .catalog-shortcuts nav { flex-wrap:nowrap; overflow:auto; width:100%; }
  .catalog-shortcuts button { white-space:nowrap; }
 }
+
+/* Invoice list and quick actions */
+.invoice-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:14px }
+.invoice-metrics button { display:flex; align-items:center; gap:14px; padding:14px 18px; background:white; border:1px solid var(--line); border-radius:12px; color:#205fc6; text-align:left }
+.invoice-metrics button:nth-child(2) { color:#00845d }
+.invoice-metrics button:nth-child(3), .late, .ic-popup button.late { color:#c91827 }
+.invoice-metrics button:nth-child(4) { color:#aa6007 }
+.invoice-metrics span { color:#525f72; font-size:13px; font-weight:600 }
+.invoice-metrics strong { display:block; color:#182030; margin-top:4px; font-size:20px; font-variant-numeric:tabular-nums }
+.invoice-metrics button:is(:hover,[aria-pressed=true]) { border-color:currentColor }
+.invoice-tabs-quick,.invoice-columns,.invoice-index .sales-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px }
+.invoice-tabs-quick { border-bottom:1px solid var(--line); padding-block:8px; gap:4px }
+.invoice-tabs-quick button,.invoice-columns button,.ic-link,.ic-date,.ic-popup button:not(.primary-button) { border:0; background:transparent; font:inherit; text-align:left; padding:0 }
+.invoice-tabs-quick button,.invoice-columns button { padding:9px 11px; font-size:13px; font-weight:650; border-radius:7px; color:#49556a }
+.invoice-tabs-quick button:is(:hover,[aria-pressed=true]),.invoice-columns button { background:#fff0f1; color:#bf1724 }
+.invoice-tabs-quick small { margin-left:4px; font:inherit; opacity:.8 }
+.invoice-index .sales-search { flex:1 1 290px; min-width:0 }
+.invoice-index .sales-toolbar { min-height:0 }
+.invoice-index .sales-toolbar :is(select,input[type=date]),.ic-popup input { border:1px solid #d9dfe6; background:white; border-radius:8px; height:42px; padding:0 10px; font-size:13px }
+.invoice-columns { gap:18px; font-size:13px }
+.invoice-index .sales-table { table-layout:auto; min-width:100%; width:100% }
+.invoice-index .sales-table :is(th,td) { padding:10px 9px; font-size:13px; white-space:normal; vertical-align:middle }
+.invoice-index .sales-table .sales-actions-column { width:112px; min-width:112px; white-space:nowrap; padding-inline:4px }
+.invoice-index .sales-actions-column .icon-button { width:32px; height:34px; margin:0 }
+.invoice-index .sales-table tbody .sales-invoice-row { box-shadow:none; cursor:default }
+.invoice-index .sales-table tbody .sales-invoice-row > td { background:white }
+.invoice-index .sales-table tbody .sales-invoice-row:hover > td { background:#f7f9fc }
+.invoice-index .sales-table :is(.ic-total,.ic-paid,.ic-debt) { white-space:nowrap; font-weight:700; text-align:right; font-variant-numeric:tabular-nums }
+.ic-link { font-weight:650; color:#182536; min-height:30px }
+.ic-link svg { vertical-align:middle; color:#cd2232 }
+.invoice-index td:nth-child(2) .ic-link { white-space:nowrap }
+.ic-link:hover,.ic-date:hover { color:#b91620; text-decoration:underline }
+.ic-link small,.ic-total small { display:block; margin-top:4px; font-weight:450; color:#606c80; font-size:12px }
+.ic-purpose { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; min-width:145px; max-width:400px; line-height:1.45 }
+.ic-date { display:flex; gap:4px; align-items:center; font-size:12px; color:#5b687b }
+.ic-link.late,.ic-date.late { color:#c31625 }
+.ic-state:is(.RepairCompleted,.AwaitingPickup,.ReadyForReturn) > span { color:#6b31ad; background:#f3edff }
+.ic-state:is(.Repairing,.InProgress,.Diagnosing) > span { color:#1857bb; background:#edf5ff }
+.ic-state.Cancelled > span { color:#505966; background:#edf0f4 }
+.ic-popup { border:0; border-radius:15px; width:min(480px,95vw); padding:18px; color:#1b2737 }
+.ic-popup::backdrop { background:#10182966 }
+.ic-popup header,.ic-summary div { display:flex; justify-content:space-between; align-items:center; gap:12px }
+.ic-popup header { border-bottom:1px solid var(--line); padding-bottom:9px }
+.ic-popup button:not(.primary-button) { padding:12px; border-radius:7px; font-size:14px }
+.ic-popup > button { display:block; width:100% }
+.ic-popup button:not(.primary-button):hover { background:#f5f6fa }
+.ic-popup form,.ic-popup label { display:grid; gap:12px; margin-top:12px }
+@media screen {
+  .modal-backdrop.ic-drawer { display:flex; justify-content:flex-end; align-items:stretch; padding:0 }
+  .ic-drawer .modal-card.sales-details-dialog { width:min(100%,max(575px,40vw)); height:100dvh; max-height:100dvh; border-radius:0; padding:0; overflow:auto; overscroll-behavior:contain }
+  .ic-drawer .sales-details-head { position:sticky; top:0; background:white; z-index:4; flex-wrap:wrap; padding:16px }
+  .ic-drawer .sales-details-head h2 { font-size:19px }
+  .ic-drawer .sales-details-actions { flex-wrap:wrap }
+  .ic-drawer .sales-details-dialog :is(.details-line,.repair-detail-list dl,.sales-workflow-grid,.debt-collection-grid,.repair-journey) { grid-template-columns:repeat(2,minmax(0,1fr)); overflow-wrap:anywhere }
+  .ic-drawer .sales-details-dialog :is(.details-lines,.details-line) { min-width:0 }
+  .ic-drawer .sales-details-dialog > :is(details,fieldset),.ic-summary { padding:16px; min-width:0 }
+  .ic-summary { background:#f7f9fc; font-size:14px }
+  .ic-summary div { margin-top:10px; overflow-wrap:anywhere }
+  .ic-summary b { white-space:nowrap }
+}
+@media(max-width:900px) {
+  .invoice-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+  .invoice-metrics button { padding:10px; gap:6px }
+  .invoice-metrics strong { font-size:16px }
+  .invoice-metrics svg { display:none }
+  .invoice-tabs-quick { flex-wrap:nowrap; overflow:auto; white-space:nowrap }
+}
+
+.invoice-index .sales-actions-column .pickup-link,.ic-popup button.pickup-link:not(.primary-button) {
+  display:block; margin:3px auto 0; padding:6px 10px; width:100%; background:#c71d2a; color:white;
+  border:0; border-radius:7px; font-weight:700; font-size:13px; text-align:center;
+}
+.pickup-note { margin:10px 0; font-size:13px }
+.pickup-note summary { cursor:pointer }
+.pickup-note textarea { width:100%; margin-top:6px; border:1px solid #cbd5e1; border-radius:8px; padding:8px }
+.pickup-more { border:0; background:none; color:#b21826; font-weight:650; padding:5px 0; display:block; font-size:13px }
+.pickup-link:hover,.pickup-more:hover { text-decoration:underline }
+.pickup-receipt { background:#e5f8f0; color:#116044; padding:12px 16px; margin-bottom:12px; border-radius:10px }
+.pickup-box { width:min(440px,94vw); border:0; border-radius:16px; padding:22px; color:#1e293b; overflow-wrap:anywhere }
+.pickup-box::backdrop { background:#10182877 }
+.pickup-box header,.pickup-balance span { display:flex; justify-content:space-between; align-items:center; gap:8px }
+.pickup-box h2 { font-size:21px; margin:0 }
+.pickup-box small,.pickup-box p { color:#55647a; display:block; margin:6px 0; font-size:14px }
+.pickup-box [role=alert] { color:#bc1825 }
+.pickup-balance { background:#f6f8fa; padding:14px; border-radius:10px; display:grid; gap:8px; margin:16px 0; font-size:14px }
+.pickup-balance span:last-child { border-top:1px solid #dfe4ea; padding-top:10px; font-weight:650 }
+.pickup-balance span:last-child b { color:#c61d28; font-size:20px }
+.pickup-box fieldset { border:0; padding:0; margin:0 0 16px; min-width:0 }
+.pickup-box legend { font-size:14px; font-weight:650; padding:0 0 8px }
+.pickup-box fieldset div { display:flex; gap:8px }
+.pickup-box fieldset button { display:flex; flex:1; align-items:center; justify-content:center; gap:6px; color:#344056; font-size:14px; font-weight:650; background:white; border:1px solid #cbd5e1; border-radius:9px; min-height:54px }
+.pickup-box fieldset button[aria-pressed=true] { color:#bf1724; background:#fff4f4; border-color:#da1727 }
+.pickup-box label { display:grid; gap:6px; margin-top:12px; font-size:13px }
+.pickup-box select { width:100%; min-width:0; padding:10px; border:1px solid #cbd5e1; border-radius:8px }
+.pickup-box .primary-button { width:100% }
+.pickup-more { margin:9px auto 0; color:#475569 }
+
+.repair-note-box { width:min(500px,94vw) }
+.repair-note-box .repair-progress-fields { display:grid; gap:14px; padding:0; border:0; margin:16px 0 0; min-width:0 }
+.repair-note-box .sales-workflow-actions { display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap }
+.repair-note-box .repair-reason-field textarea { min-height:82px; font-size:15px }
+.repair-progress-fields .repair-reason-field textarea:focus { outline:2px solid #da223244; border-color:#ce2634 }
+.repair-progress-fields .repair-reason-field small { color:#52635d; overflow-wrap:anywhere; font-size:13px }
+
+.ic-popup form, .ic-popup form label { min-width:0; grid-template-columns:minmax(0,1fr) }
+.ic-popup form :is(input,select) { width:100%; min-width:0; height:42px; border:1px solid var(--line); border-radius:8px; padding:0 10px; background:white }
+.ic-popup form label { gap:6px; font-size:14px; margin-top:0 }
+.ic-popup form [role=alert] { color:#bd1223; overflow-wrap:anywhere }
