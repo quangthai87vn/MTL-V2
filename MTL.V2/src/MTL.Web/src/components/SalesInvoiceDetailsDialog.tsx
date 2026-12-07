@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
 import type { PaymentAccount, PaymentMethod, RepairStatus, SalesInvoiceDetails, SalesOrderStatus } from '../types'
-import { repairStatusLabel, stoppedRepair } from './repairLabels'
+import { awaitsPickup } from './RepairPickupDialog'
+import { repairStatusLabel } from './repairLabels'
 import { InvoiceTabs } from './InvoiceTabs'
 import { StatusBadge } from './StatusBadge'
 import { RepairJourney } from './RepairJourney'
@@ -45,17 +46,23 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
   const scheduledAmount = scheduledPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const nextScheduledPayment = scheduledPayments.find((payment) => new Date(payment.paidAtUtc).getTime() > referenceNow) ?? scheduledPayments[0]
   const collectionRemaining = Math.max(0, outstanding - collectionAmount)
-  const isRepairDelivered = invoiceRepairStatus === 'Delivered' || invoiceRepairStatus === 'Returned'
+  const handedOver = machines.filter(machine => ['Delivered','Returned'].includes(machine.status))
+  const remaining = machines.filter(machine => !['Delivered','Returned','Cancelled'].includes(machine.status))
+  const ready = remaining.filter(machine => awaitsPickup(machine.status))
+  const isRepairDelivered = machines.length > 0 && handedOver.length === machines.length
   const [fee, setFee] = useState(0)
   const [stopReason, setStopReason] = useState('Khách không đồng ý báo giá')
   const [note, setNote] = useState('')
   const stopped = invoiceRepairStatus === 'Stopped'
-  const locked = invoice?.type === 'Repair' && (stopped || invoiceRepairStatus === 'Cancelled' || (invoiceRepairStatus === 'Returned' && machines.some(stoppedRepair)))
+  const locked = invoice?.type === 'Repair' && (invoiceRepairStatus === 'Cancelled' || isRepairDelivered)
   const refund = Math.max(0, (invoice?.paidAmount ?? 0) - fee)
-  const isRepairAwaitingPickup = stopped || invoiceRepairStatus === 'AwaitingPickup' || invoiceRepairStatus === 'ReadyForReturn'
-  const quickPickup = !!drawer && drawer!=='partial' && invoice?.type==='Repair' && isRepairAwaitingPickup
+  const isRepairAwaitingPickup = ready.length > 0 && ready.length === remaining.length
+  const quickPickup = drawer!=='partial' && invoice?.type==='Repair' && ready.length > 0
   const repairDocumentTitle = stopped ? 'NGỪNG SỬA · CHỜ NHẬN' : invoiceRepairStatus === 'Cancelled' ? 'PHIẾU ĐÃ HỦY' : isRepairDelivered ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'
   const isAdministrator = user?.roles.includes('Administrator') ?? false
+  const canEdit = invoice && (isAdministrator || hasPermission('sales.manage')) && (invoice.type === 'Repair'
+    ? !stopped && invoiceRepairStatus !== 'Cancelled'
+    : !['Cancelled', 'Returned'].includes(invoice.salesOrderStatus ?? ''))
   const canReturnSale = isAdministrator || (hasPermission('finance.payments.refund') && hasPermission('finance.adjustments.approve') && (hasPermission('inventory.manage') || hasPermission('sales.manage')))
   const canAdjust = isAdministrator || hasPermission('finance.adjustments.approve')
   const canRefund = isAdministrator || hasPermission('finance.payments.refund')
@@ -83,9 +90,10 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
         concurrencyToken: invoice?.concurrencyToken,
       }, options)
       if (action === 'startRepair' || action === 'saveNote' || action === 'approveRepair' || action === 'completeRepair') {
+        if (!selectedMachine?.id) throw new Error('Chọn máy cần cập nhật.')
         const route = action === 'startRepair' ? 'start' : action === 'saveNote' ? 'note' : action === 'approveRepair' ? 'approve' : 'complete'
         return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/${route}`, {
-          repairOrderIds: null,
+          repairOrderIds: [selectedMachine.id],
           effectiveAtUtc: new Date().toISOString(),
           technicianAssessment: null,
           reason: repairReason.trim() || null,
@@ -100,7 +108,9 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
         notes: null,
       } : null
       if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
+      if (action === 'deliverRepair' && !isRepairAwaitingPickup) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
       if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
+        repairOrderIds: ready.map(machine=>machine.id), concurrencyToken: invoice?.concurrencyToken,
         deliveredAtUtc: new Date().toISOString(),
         payments: payment ? [payment] : [],
         paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
@@ -124,7 +134,7 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
       setRepairReason('')
       await invoiceQuery.refetch()
       onChanged()
-      if ((drawer && action !== 'saveNote' && action !== 'startRepair' && action !== 'approveRepair') || compact || (inline && (action === 'stop' || action === 'refundCancel'))) onClose()
+      if ((drawer && action !== 'saveNote' && action !== 'startRepair' && action !== 'approveRepair' && !(action === 'completeRepair' && machines.length > 1)) || compact || (inline && (action === 'stop' || action === 'refundCancel'))) onClose()
     },
   })
   useEffect(() => {
@@ -152,7 +162,7 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
           <label className="repair-reason-field"><span>Lý do hủy đơn</span><input value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="Bắt buộc; đơn đã thu tiền hoặc giao hàng không thể hủy tại đây" /></label>
           <div className="sales-workflow-actions"><button type="button" className="danger-button" disabled={workflowMutation.isPending || !cancelReason.trim()} onClick={() => window.confirm(`Hủy đơn ${invoice.number}? Hàng đang giữ sẽ được giải phóng.`) && workflowMutation.mutate('cancel')}><CircleX size={16} /> Hủy đơn chưa giao</button></div>
   </>
-  const repairActions = invoice && invoice.repairWorkflowEnabled && !locked && !isRepairDelivered && <section className="repair-stop">
+  const repairActions = invoice && invoice.repairWorkflowEnabled && !locked && !stopped && !handedOver.length && <section className="repair-stop">
       {!compact && <button type="button" className="invoice-action-toggle" aria-expanded={(compact || inline?.actionsOpen)}
         disabled={deleting || inline?.deleting || workflowMutation.isPending} onClick={inline?.toggle}>
         <CircleX size={16} /> Ngừng sửa, hủy hoặc xóa phiếu
@@ -181,7 +191,7 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
                 if (!window.confirm(`Xác nhận đã trả toàn bộ máy, hoàn ${currency.format(refund)} và hủy phiếu ${invoice.number}?`)) return
                 workflowMutation.mutate('refundCancel')
               }}>{refund > 0 ? 'Hoàn tiền và hủy phiếu' : 'Hủy phiếu'}</button>}
-              {onDelete && invoiceRepairStatus === 'Received' && !invoice.payments.length && !invoice.paidAmount &&
+              {onDelete && invoiceRepairStatus === 'Received' && machines.every(machine=>machine.status==='Received') && !invoice.payments.length && !invoice.paidAmount &&
                 <button type="button" className="secondary-button danger" onClick={() => onDelete(invoice)}>Xóa phiếu nhập nhầm</button>}
             </fieldset>
       </div>}
@@ -214,18 +224,26 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
       </>}
     </dialog>
   }
-  const canAct = !drawer || hasPermission('sales.manage')
+  const canAct = hasPermission('sales.manage') || (!drawer && invoice?.type !== 'Repair')
   const confirmAction = (action: Parameters<typeof workflowMutation.mutate>[0], description:string) => {
     if (!drawer || (drawer==='status' && action==='startRepair') || window.confirm(invoice?.number+' · '+description+'?')) workflowMutation.mutate(action)
   }
-  const received = invoiceRepairStatus === 'Received' || invoiceRepairStatus === 'Diagnosing'
-  const awaitingApproval = invoiceRepairStatus === 'Quoted' || invoiceRepairStatus === 'AwaitingCustomerApproval'
+  function selectMachine(id: string) {
+    if (workflowMutation.isPending || id === selectedMachine?.id) return
+    if (repairReason.trim() && !window.confirm('Bỏ ghi chú chưa lưu để chuyển máy?')) return
+    setRepairReason('')
+    setSelectedId(id)
+    workflowMutation.reset()
+  }
+  const machineStatus = selectedMachine?.status
+  const received = machineStatus === 'Received' || machineStatus === 'Diagnosing'
+  const awaitingApproval = machineStatus === 'Quoted' || machineStatus === 'AwaitingCustomerApproval'
   const latest = selectedMachine?.statusHistory?.filter(item=>item.reason && item.fromStatus===item.toStatus)
     .sort((a,b)=>Date.parse(b.changedAtUtc)-Date.parse(a.changedAtUtc))[0]
-  const scope = machines.length>1 ? ' · cả '+machines.length+' máy' : ''
-  const progressFields = invoice && !inline?.actionsOpen && invoice.repairWorkflowEnabled && !locked && !isRepairDelivered && !isRepairAwaitingPickup &&
+  const scope = selectedMachine && machines.length>1 ? ' · Máy '+(machines.indexOf(selectedMachine)+1)+' · '+selectedMachine.deviceModel : ''
+  const progressFields = invoice && !inline?.actionsOpen && invoice.repairWorkflowEnabled && !locked && selectedMachine && remaining.includes(selectedMachine) && !awaitsPickup(machineStatus) &&
     <fieldset disabled={workflowMutation.isPending} className="repair-progress-fields">
-      {invoiceRepairStatus !== 'Received' && <label className="repair-reason-field">
+      {machineStatus !== 'Received' && <label className="repair-reason-field">
         <span>Ghi chú sửa chữa{scope}</span>
         <textarea rows={2} maxLength={1000} value={repairReason} onChange={event=>setRepairReason(event.target.value)}
           placeholder="Ví dụ: Đã thay phím, đang kiểm tra lại máy…"
@@ -238,7 +256,7 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
         {latest && <small role="status">{dateTime.format(new Date(latest.changedAtUtc))} · {latest.actorName} · {latest.reason}</small>}
       </label>}
       <div className="sales-workflow-actions">
-        {invoiceRepairStatus !== 'Received' && <button type="button" className="secondary-button" disabled={!repairReason.trim()}
+        {machineStatus !== 'Received' && <button type="button" className="secondary-button" disabled={!repairReason.trim()}
           title="Ctrl + Enter" onClick={()=>workflowMutation.mutate('saveNote')}>Lưu ghi chú</button>}
         {received ? <button type="button" className="primary-button" onClick={()=>confirmAction('startRepair','Bắt đầu sửa'+scope)}>Bắt đầu sửa</button>
           : awaitingApproval ? <button type="button" className="primary-button" onClick={()=>confirmAction('approveRepair','Khách đồng ý sửa'+scope)}>Khách đồng ý sửa</button>
@@ -248,20 +266,25 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
   if (drawer==='status' && !invoice) return <dialog className="pickup-box" ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={onClose}>
     <p>{invoiceQuery.error?.message ?? 'Đang tải phiếu…'}</p><button className="secondary-button" onClick={onClose}>Đóng</button>
   </dialog>
-  if (drawer==='status' && invoice?.type==='Repair' && canAct && (progressFields || workflowMutation.isPending)) {
+  if (drawer==='status' && invoice?.type==='Repair' && canAct && invoice.repairWorkflowEnabled && !locked && (machines.length > 1 || progressFields || workflowMutation.isPending)) {
     return <dialog className="pickup-box repair-note-box" aria-label="Tiến độ sửa chữa"
       ref={node=>{if(node&&!node.open) node.showModal()}}
       onCancel={e=>{e.preventDefault();if(!workflowMutation.isPending)onClose()}}>
-      <header><h2>{received?'Tiếp nhận':awaitingApproval?'Chờ khách duyệt':'Đang sửa'}</h2>
+      <header><h2>{repairStatusLabel(machineStatus)}</h2>
         <button className="secondary-button" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button></header>
       <small>{invoice.number} · {invoice.customerName}</small>
-      <strong>{machines.map(m=>m.deviceModel).join(' · ')}</strong>
+      {selectedMachine && machines.length > 1 ? <label>Chọn máy cập nhật
+        <select disabled={workflowMutation.isPending} value={selectedMachine.id} onChange={e=>selectMachine(e.target.value)}>
+          {machines.map((m,i)=><option key={m.id} value={m.id}>{i+1}. {m.deviceModel} {m.serialNumber} · {repairStatusLabel(m.status)}</option>)}
+        </select>
+      </label> : <strong>{selectedMachine?.deviceModel}</strong>}
+      {quickPickup && onPickup && <button className="pickup-link" disabled={workflowMutation.isPending} onClick={()=>onPickup(invoice)}>Chọn máy bàn giao ({ready.length})</button>}
       {progressFields}
       {workflowMutation.error && <p role="alert">{workflowMutation.error.message}</p>}
     </dialog>
   }
   if (inline) return invoice && <div className="inline-repair-progress">
-    <RepairJourney machines={machines} machine={selectedMachine} onSelect={setSelectedId} />
+    <RepairJourney machines={machines} machine={selectedMachine} onSelect={selectMachine} />
     {workflowMutation.isError && <div role="alert" className="form-alert">{workflowMutation.error.message}</div>}
     {progressFields}
     {inline.actionsOpen && repairActions}
@@ -272,14 +295,14 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
       <div className="invoice-print-brand">{invoice?.company.logoDataUrl && <img src={invoice.company.logoDataUrl} alt="Logo công ty" />}<div><strong>{invoice?.company.name ?? 'MỸ THO LAPTOP'}</strong>{invoice?.company.address && <span>{invoice.company.address}</span>}<span>{[invoice?.company.phone, invoice?.company.email].filter(Boolean).join(' · ')}</span>{invoice?.company.taxCode && <span>MST: {invoice.company.taxCode}</span>}<span>{invoice?.company.website}</span></div><small>{invoice?.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN BÁN HÀNG'}</small></div>
       <div className="sales-details-head">
         <div><span className="eyebrow accent">{invoice?.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN BÁN HÀNG'}</span><h2>{invoice?.number ?? 'Đang tải…'}</h2>{invoice && <p>{dateTime.format(new Date(invoice.invoiceDateUtc))} · {invoice.customerName}</p>}</div>
-        {(!onEdit || locked) && <div className="sales-details-actions">
+        {(!onEdit || !canEdit) && <div className="sales-details-actions">
           {quickPickup && onPickup && invoice && <button className="primary-button" disabled={workflowMutation.isPending} onClick={()=>onPickup(invoice)}>Trả máy</button>}
           {drawer && <button className="secondary-button" autoFocus disabled={workflowMutation.isPending} onClick={onPrintQuick}>In phiếu</button>}
-          {onEditQuick && !locked && <button className="secondary-button" disabled={workflowMutation.isPending} onClick={onEditQuick}>Sửa</button>}
+          {onEditQuick && canEdit && <button className="secondary-button" disabled={workflowMutation.isPending} onClick={onEditQuick}>Sửa</button>}
           <button type="button" className="secondary-button no-print" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button>
         </div>}
       </div>
-      {invoice && !locked && onEdit && <InvoiceTabs editing={false} repair={invoice.type === 'Repair'} busy={workflowMutation.isPending} switchView={() => {
+      {invoice && canEdit && onEdit && <InvoiceTabs editing={false} repair={invoice.type === 'Repair'} busy={workflowMutation.isPending} switchView={() => {
         if (!(repairReason.trim() || cancelReason.trim() || returnReason.trim()) ||
           window.confirm('Bỏ nội dung chưa lưu và mở thông tin phiếu?')) onEdit()
       }} />}
@@ -292,9 +315,9 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
           <div>Tổng cộng <b>{currency.format(invoice.totalAmount)}</b></div>
           <div>Đã ghi nhận <b>{currency.format(invoice.paidAmount)}</b></div>
           <div>Còn nợ <b className="late">{currency.format(outstanding)}</b></div></div>}
-        {invoice.type === 'Repair' && (!onEdit || locked) && <RepairJourney machines={machines} machine={selectedMachine} onSelect={setSelectedId} />}
+        {invoice.type === 'Repair' && (!onEdit || locked) && <RepairJourney machines={machines} machine={selectedMachine} onSelect={selectMachine} />}
         {invoice.type === 'Repair' && !invoice.repairWorkflowEnabled && <p className="sales-details-section">Phiếu đang dùng sổ thanh toán cũ. Chuyển bước cần Financial Core đã đối soát tiền cọc.</p>}
-        {drawer && canAct && invoice.type==='Repair' && drawer!=='collect' && progressFields}
+        {drawer && canAct && invoice.type==='Repair' && drawer!=='collect' && drawer!=='partial' && progressFields}
         {workflowMutation.isError && <div className="form-alert no-print">{workflowMutation.error.message}</div>}
         {canAct && invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' && invoice.salesOrderStatus !== 'Cancelled' && invoice.salesOrderStatus !== 'Returned' && <section className="sales-details-section sales-workflow-panel no-print">
           <h3><PackageCheck size={18} /> Xử lý đơn bán hàng</h3>
@@ -307,11 +330,14 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
         </section>}
         {!drawer && saleReturn}
         {invoice.type === 'Sale' && invoice.salesOrderStatus === 'Returned' && <section className="sales-details-section sales-returned-panel no-print"><CheckCircle2 size={20} /><div><h3>Đã trả hàng và đối soát</h3><p>{invoice.returnedAtUtc ? dateTime.format(new Date(invoice.returnedAtUtc)) : 'Đã hoàn tất'} · Đã hoàn {currency.format(invoice.refundedAmount)}</p></div></section>}
+        {drawer==='partial' && <p role="status">{isRepairAwaitingPickup
+          ? 'Bàn giao toàn bộ máy còn lại: '+ready.map(m=>m.deviceModel).join(' · ')
+          : 'Danh sách máy đã thay đổi. Đóng phiếu và chọn lại máy bàn giao.'}</p>}
         {!quickPickup && invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup && !isRepairDelivered && !locked && <section className="sales-details-section repair-workflow-panel no-print">
           {isRepairAwaitingPickup && <label className="repair-reason-field">Ghi chú bàn giao<textarea rows={2} value={repairReason} onChange={e => setRepairReason(e.target.value)} /></label>}
 
         </section>}
-        {!quickPickup && canAct && ((outstanding > 0 && (invoice.type === 'Sale' || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && invoiceRepairStatus !== 'Cancelled'))) || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup)) && <section className="sales-details-section debt-collection-panel no-print">
+        {!quickPickup && canAct && (drawer!=='partial' || isRepairAwaitingPickup) && ((outstanding > 0 && (invoice.type === 'Sale' || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && invoiceRepairStatus !== 'Cancelled'))) || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup)) && <section className="sales-details-section debt-collection-panel no-print">
           <h3><Banknote size={18} /> {stopped ? (outstanding > 0 ? "Thu phí kiểm tra và trả máy" : "Trả máy không sửa") : invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' ? 'Bàn giao và thu tiền' : invoice.type === 'Repair' && isRepairAwaitingPickup ? 'Thu tiền và trả máy' : isRepairDelivered ? 'Thu công nợ sửa chữa' : 'Nhận cọc / thu tiền sửa chữa'}</h3>
           <details open={drawer==='collect' || invoice.type === 'Sale' || isRepairAwaitingPickup || isRepairDelivered}><summary>Thông tin thu tiền</summary>
           <div className="debt-collection-grid">

@@ -47,6 +47,13 @@ public sealed class FinancialServicesPostgresTests
         invoice = await db.SalesInvoices.SingleAsync();
         var counts = Assert.IsType<Dictionary<string,int>>(Assert.IsType<OkObjectResult>(await controller.QuickCounts(default)).Value);
         Assert.Equal(1, counts["received"]);
+        Assert.IsType<OkObjectResult>(await controller.CustomerBalance(seed.CustomerId, default));
+        foreach (var sort in new[] { "debt", "total", "date", "updated" })
+        {
+            var sorted = await controller.GetAll(null,null,null,null,null,null,null,null,null,
+                customerId: seed.CustomerId, sort: sort, asc: true);
+            Assert.IsType<OkObjectResult>(sorted.Result);
+        }
         foreach (var key in new[] { "received", "working", "pickup", "paid", "busy", "done", "closed" })
         {
             var result = await controller.GetAll(null,null,null,null,null,null,null,null,null,
@@ -1054,7 +1061,11 @@ public sealed class FinancialServicesPostgresTests
     [PostgresFact]
     public Task RepairQuickNotes_PreserveStatusAndPayment() => VerifyRepairSettlementAsync(100_000m, true);
 
-    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false)
+    [PostgresFact]
+    public Task AdjustPosted_HandedOverRepair_StaffNotesAndAdminPriceIncrease() =>
+        VerifyRepairSettlementAsync(0m, adjustPosted: true);
+
+    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false, bool adjustPosted = false)
     {
         var seed = await ResetDatabaseAsync();
         await using var db = CreateContext(seed);
@@ -1161,6 +1172,43 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(deposit, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
 
+        var extra = new ServiceType { CompanyId = seed.CompanyId, Name = "Test Windows", Code = "WIN-TEST", IsActive = true };
+        db.ServiceTypes.Add(extra);
+        await db.SaveChangesAsync();
+        var machineId = completed.Repairs.Single().Id;
+        var oldHistory = await db.RepairStatusHistories.CountAsync();
+        controller.Request.Headers["Idempotency-Key"] = "stale-repair-quote";
+        Assert.IsType<ConflictObjectResult>((await controller.Update(created.Id, createRequest with
+        {
+            RepairEditToken = Guid.NewGuid(), RepairStatus = RepairStatus.AwaitingPickup
+        }, default)).Result);
+        async Task<ActionResult<SalesInvoiceDetails>> Edit(decimal amount, bool software)
+        {
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+            var services = new List<CreateRepairServiceRequest> { new(serviceType.Id, amount, "Vệ sinh", "Không BH") };
+            if (software) services.Add(new(extra.Id, 150_000m, "Windows 10 22H2", "Không BH"));
+            var expected = services.Sum(x => x.Amount);
+            return await controller.Update(created.Id, createRequest with
+            {
+                RepairStatus = RepairStatus.AwaitingPickup, Notes = "Nội dung mới", ExpectedRepairTotal = expected,
+                Repairs = [createRequest.Repairs!.Single() with { Id = machineId, Services = services, EstimatedCost = expected }]
+            }, default);
+        }
+        if (deposit > 0) Assert.IsType<ConflictObjectResult>((await Edit(50_000m, false)).Result);
+        var edited = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await Edit(300_000m, true)).Result).Value);
+        Assert.Equal(450_000m, edited.TotalAmount);
+        Assert.Equal(450_000m - deposit, edited.OutstandingAmount);
+        Assert.Equal("Nội dung mới", edited.Notes);
+        Assert.Equal(RepairStatus.AwaitingPickup, edited.RepairStatus);
+        Assert.Equal(machineId, edited.Repairs.Single().Id);
+        Assert.Equal(2, await db.RepairOrderServiceTypes.CountAsync(x => x.RepairOrderId == machineId));
+        Assert.True(await db.RepairOrderServiceTypes.AnyAsync(x => x.RepairOrderId == machineId && x.Notes == "Windows 10 22H2"));
+        Assert.IsType<OkObjectResult>((await Edit(500_000m, false)).Result);
+        Assert.Single(await db.RepairOrderServiceTypes.Where(x => x.RepairOrderId == machineId).ToListAsync());
+        Assert.Equal(oldHistory, await db.RepairStatusHistories.CountAsync());
+        Assert.Equal(deposit > 0 ? 1 : 0, await db.FinancialPayments.CountAsync());
+        db.ChangeTracker.Clear();
         controller.Request.Headers["Idempotency-Key"] = "p12-repair-deliver";
         var deliveryRequest = new DeliverRepairRequest(
             EffectiveAtUtc.AddDays(2),
@@ -1176,12 +1224,37 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(delivered.Id, replayed.Id);
         Assert.Equal(RepairStatus.Delivered, delivered.RepairStatus);
         Assert.Equal(DocumentPaymentStatus.Paid, delivered.PaymentStatus);
+        var listResult = await controller.GetAll(null,null,null,null,null,null,null,null,null, customerId:seed.CustomerId);
+        var listed = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(listResult.Result).Value)
+            .Items.Single(x => x.Id == created.Id);
+        Assert.Equal("Laptop P1 repair", listed.Machines.Single().Model);
+        Assert.NotNull(listed.Machines.Single().CompletedAtUtc);
+        Assert.NotNull(listed.Machines.Single().DeliveredAtUtc);
+        Assert.True(listed.CustomerInvoiceCount >= 1);
+        var timeline = Assert.IsType<OkObjectResult>(await controller.Activity(created.Id, default));
+        var json = System.Text.Json.JsonSerializer.Serialize(timeline.Value);
+        Assert.Contains("Windows 10 22H2", json);
+        Assert.Contains("actor", json);
         Assert.Equal(500_000m, delivered.PaidAmount);
         Assert.NotNull(delivered.Repairs.Single().DeliveredAtUtc);
         Assert.Equal(deposit > 0 ? 2 : 1, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
         Assert.Equal(500_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id && item.EventType == RevenueEventType.Recognition));
         Assert.Equal(500_000m, await db.RevenueEvents.Where(item => item.SalesInvoiceId == created.Id).SumAsync(item => item.Amount));
+        if (adjustPosted)
+        {
+            var machine = delivered.Repairs.Single();
+            await VerifyPostedAdjustmentAsync(db, controller, delivered, total => createRequest with
+            {
+                RepairStatus = machine.Status,
+                ExpectedReturnAtUtc = delivered.ExpectedReturnAtUtc,
+                Repairs = [createRequest.Repairs!.Single() with
+                {
+                    Id = machine.Id, EstimatedCost = total, TechnicianAssessment = machine.TechnicianAssessment,
+                    Services = [new CreateRepairServiceRequest(serviceType.Id, total, "Vệ sinh", "Không BH")]
+                }]
+            });
+        }
         if (quick)
         {
             var cash = await db.FinancialPayments.SingleAsync(x => x.Amount == 500_000m - deposit);
@@ -1208,6 +1281,281 @@ public sealed class FinancialServicesPostgresTests
             Assert.Equal(0m, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.BankAccountId).SumAsync(x => x.SignedAmount));
             Assert.Equal(500_000m, await db.RevenueEvents.Where(x => x.SalesInvoiceId == created.Id).SumAsync(x => x.Amount));
         }
+    }
+
+    [PostgresFact]
+    public async Task AdjustPosted_DeliveredSale_StaffNotesAndAdminPriceIncrease()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId, Sku = "ADJUST-1", Name = "Laptop",
+            StockQuantity = 5m, TrackInventory = true, SalePrice = 1_000_000m, CostPrice = 700_000m,
+            Availability = ProductAvailability.InStock, Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new TestLegacyFinancialWriteGuard(), CreateCoreGateway(db, seed, services.Payment), services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "adjust-create-sale";
+        var request = NewSaleRequest(seed, product.Id, SalesOrderStatus.Delivered, SalesSettlementMode.FullPayment,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, product.SalePrice, EffectiveAtUtc, null, null)]);
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(request, default)).Result).Value);
+        Assert.Equal(SalesOrderStatus.Delivered, delivered.SalesOrderStatus);
+        var line = Assert.Single(delivered.Lines);
+        await VerifyPostedAdjustmentAsync(db, controller, delivered, total => request with
+        {
+            Lines = [request.Lines.Single() with { LineId = line.Id, UnitPrice = total }]
+        });
+        Assert.Equal(4m, (await db.Products.AsNoTracking().SingleAsync(x => x.Id == product.Id)).StockQuantity);
+
+        foreach (var quantity in new[] { 2, 1 })
+        {
+            db.ChangeTracker.Clear();
+            var current = await db.SalesInvoices.AsNoTracking().SingleAsync(x => x.Id == delivered.Id);
+            controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+            var edit = request with
+            {
+                RepairEditToken = current.ConcurrencyToken, AdjustmentReason = "Correct quantity",
+                Payments = [], ExpectedRepairTotal = product.SalePrice * quantity,
+                Lines = [request.Lines.Single() with { LineId = line.Id, Quantity = quantity, WarrantyPeriod = "6 tháng" }]
+            };
+            for (var retry = 0; retry < 2; retry++)
+            {
+                var result = await controller.AdjustPosted(delivered.Id, edit, default);
+                var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(result.Result).Value);
+                Assert.Equal("6 tháng", saved.Lines.Single().WarrantyPeriod);
+                Assert.Equal(5m - quantity, (await db.Products.AsNoTracking().SingleAsync(x => x.Id == product.Id)).StockQuantity);
+            }
+        }
+    }
+
+    private static async Task VerifyPostedAdjustmentAsync(AppDbContext db, SalesController controller,
+        SalesInvoiceDetails original, Func<decimal, CreateSalesInvoiceRequest> priceRequest)
+    {
+        var id = original.Id;
+        var paid = original.TotalAmount;
+        const decimal increase = 100_000m;
+        const string reason = "Correct agreed price";
+        var paymentId = await db.FinancialPayments.Select(x => x.Id).SingleAsync();
+        var movements = db.StockMovements.Where(x => x.ReferenceId == id).Select(x => x.Id);
+        var stockIds = await movements.ToArrayAsync();
+        Assert.Equal(original.Type == SalesInvoiceType.Sale ? 1 : 0, stockIds.Length);
+        var revenue = db.RevenueEvents.Where(x => x.SalesInvoiceId == id);
+        var audit = db.AuditLogs.Where(x => x.EntityType == nameof(SalesInvoice) && x.EntityId == id.ToString());
+        var before = await audit.CountAsync();
+
+        async Task<ActionResult<SalesInvoiceDetails>> Adjust(SalesInvoiceDetails current, decimal total)
+        {
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+            return await controller.AdjustPosted(id, priceRequest(total) with
+            {
+                Payments = [], Notes = "Customer collected in person",
+                AdjustmentReason = total == paid ? "Update collection note" : reason,
+                ExpectedRepairTotal = total, RepairEditToken = current.ConcurrencyToken
+            }, default);
+        }
+
+        async Task<SalesInvoiceDetails> Read(decimal delta)
+        {
+            db.ChangeTracker.Clear();
+            var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+                (await controller.GetById(id, default)).Result).Value);
+            Assert.Equal(original.Number, saved.Number);
+            Assert.Equal(original.SalesOrderStatus, saved.SalesOrderStatus);
+            Assert.Equal(original.RepairStatus, saved.RepairStatus);
+            Assert.Equal("Customer collected in person", saved.Notes);
+            Assert.Equal(paid + delta, saved.TotalAmount);
+            Assert.Equal(paid, saved.PaidAmount);
+            Assert.Equal(delta, saved.OutstandingAmount);
+            Assert.Equal(paymentId, await db.FinancialPayments.Select(x => x.Id).SingleAsync());
+            Assert.Equal(paid, await db.FinancialLedgerEntries.SumAsync(x => x.SignedAmount));
+            Assert.Equal(stockIds, await movements.ToArrayAsync());
+            Assert.Equal(paid + delta, await revenue.SumAsync(x => x.Amount));
+            return saved;
+        }
+
+        controller.HttpContext.User = PermissionPrincipal(Permissions.SalesManage);
+        Assert.IsType<OkObjectResult>((await Adjust(original, paid)).Result);
+        var noted = await Read(0m);
+        Assert.True(await audit.CountAsync() > before);
+        Assert.IsType<ForbidResult>((await Adjust(noted, paid + increase)).Result);
+        var unchanged = await Read(0m);
+        Assert.Equal(1, await revenue.CountAsync());
+
+        controller.HttpContext.User = AdministratorPrincipal();
+        Assert.IsType<OkObjectResult>((await Adjust(unchanged, paid + increase)).Result);
+        var adjusted = await Read(increase);
+        var adjustment = await revenue.SingleAsync(x => x.EventType == RevenueEventType.Adjustment);
+        Assert.Equal(increase, adjustment.Amount);
+        Assert.Equal(original.Repairs.SingleOrDefault()?.Id, adjustment.RepairOrderId);
+        Assert.Equal(DocumentPaymentStatus.PartiallyPaid, adjusted.PaymentStatus);
+        if (original.Type == SalesInvoiceType.Sale)
+        {
+            var line = Assert.Single(adjusted.Lines);
+            Assert.Equal(original.Lines.Single().Id, line.Id);
+            Assert.Equal(paid + increase, line.UnitPrice);
+        }
+        else
+        {
+            var machine = Assert.Single(adjusted.Repairs);
+            Assert.Equal(original.Repairs.Single().Id, machine.Id);
+            Assert.Equal(RepairStatus.Delivered, machine.Status);
+            Assert.Equal(paid + increase, Assert.Single(machine.Services).Amount);
+        }
+        Assert.Contains(await audit.Select(x => x.ChangesJson).ToListAsync(), json => json?.Contains(reason) == true);
+        Assert.IsType<ConflictObjectResult>((await Adjust(adjusted, paid - 1m)).Result);
+        Assert.IsType<ConflictObjectResult>((await Adjust(original, paid)).Result);
+        var corrected = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await Adjust(adjusted, paid)).Result).Value);
+        Assert.Equal(0m, corrected.OutstandingAmount);
+        Assert.Equal(paid, await revenue.Where(x => x.Status == FinancialRecordStatus.Posted &&
+            x.EventType != RevenueEventType.Reversal).SumAsync(x => x.Amount));
+        Assert.Equal(paymentId, await db.FinancialPayments.Select(x => x.Id).SingleAsync());
+    }
+
+    [PostgresFact]
+    public async Task SalesApi_PostedRepair_AppendsProductAndSecondMachine_WithoutDuplicatingOnResave()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var serviceType = new ServiceType
+        {
+            CompanyId = seed.CompanyId,
+            Name = "Sửa nguồn test",
+            Code = "TEST-PAID-REPAIR",
+            IsActive = true
+        };
+        db.ServiceTypes.Add(serviceType);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId, Sku = "REPAIR-SSD", Name = "SSD",
+            SalePrice = 300_000m, CostPrice = 200_000m, StockQuantity = 5m,
+            TrackInventory = true, Availability = ProductAvailability.InStock, Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway, services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "paid-repair-create";
+        controller.HttpContext.TraceIdentifier = "paid-repair-correlation";
+        var repair = new CreateRepairOrderRequest("Laptop paid test", null, null, "Mất nguồn", null, null, 500_000m, null, null)
+        {
+            Services = [new CreateRepairServiceRequest(serviceType.Id, 500_000m, null, "3 tháng")]
+        };
+        var createRequest = new CreateSalesInvoiceRequest(
+            SalesInvoiceType.Repair, "Financial Test Customer", "0900000000", null, null, null, EffectiveAtUtc,
+            [], null, null, 0m, null,
+            [new CreateSalesPaymentRequest(PaymentMethod.BankTransfer, seed.BankAccountId, 100_000m, EffectiveAtUtc, null, "Đặt cọc sửa chữa")],
+            false, null, null, null, null, "Đang sửa")
+        {
+            CustomerId = seed.CustomerId,
+            RepairStatus = RepairStatus.InProgress,
+            Repairs = [repair]
+        };
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(createRequest, CancellationToken.None)).Result).Value);
+
+        var first = Assert.Single(created.Repairs);
+        var payment = await db.FinancialPayments.AsNoTracking().SingleAsync();
+        var history = await db.RepairStatusHistories.AsNoTracking().Select(x => x.Id).ToListAsync();
+        Assert.NotEmpty(history);
+        var part = new CreateSalesInvoiceLineRequest(product.Id, null, 1m, "Cái", product.SalePrice, 0m, null);
+        var existing = repair with { Id = first.Id, Status = first.Status };
+        var second = repair with { DeviceModel = "Laptop 2", Status = RepairStatus.Received };
+
+        async Task<SalesInvoiceDetails> Save(CreateSalesInvoiceRequest request, decimal total)
+        {
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+            var action = await controller.Update(created.Id, request with { ExpectedRepairTotal = total }, default);
+            var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(action.Result).Value);
+            Assert.Equal(created.Id, saved.Id);
+            Assert.Equal(created.Number, saved.Number);
+            Assert.Equal(total, saved.TotalAmount);
+            Assert.Equal(100_000m, saved.PaidAmount);
+            Assert.Equal(total - saved.PaidAmount, saved.OutstandingAmount);
+            var original = Assert.Single(saved.Repairs, x => x.Id == first.Id);
+            Assert.Equal(first.Status, original.Status);
+            Assert.Equal(first.ReceivedAtUtc, original.ReceivedAtUtc);
+            Assert.Equal(payment.Id, await db.FinancialPayments.Select(x => x.Id).SingleAsync());
+            Assert.Equal(1, await db.PaymentSalesAllocations.CountAsync());
+            Assert.Equal(1, await db.FinancialLedgerEntries.CountAsync());
+            Assert.Equal(5m, await db.Products.Where(x => x.Id == product.Id).Select(x => x.StockQuantity).SingleAsync());
+            Assert.False(await db.StockMovements.AnyAsync(x => x.ReferenceId == created.Id));
+            Assert.Single(saved.Lines, x => x.ProductId == product.Id);
+            return saved;
+        }
+
+        var withPart = await Save(createRequest with { Repairs = [existing], Lines = [part] }, 800_000m);
+        Assert.Single(withPart.Repairs);
+        var lineId = withPart.Lines.Single(x => x.ProductId == product.Id).Id;
+        var append = createRequest with
+        {
+            Lines = [part with { LineId = lineId }],
+            Repairs = [existing, second]
+        };
+        var both = await Save(append, 1_300_000m);
+        Assert.Equal(2, both.Repairs.Count);
+        var added = Assert.Single(both.Repairs, x => x.DeviceModel == second.DeviceModel);
+        Assert.NotEqual(first.Id, added.Id);
+        Assert.Equal(RepairStatus.Received, added.Status);
+        Assert.Equal(lineId, both.Lines.Single(x => x.ProductId == product.Id).Id);
+        var afterAppend = await db.RepairStatusHistories.Select(x => x.Id).OrderBy(x => x).ToListAsync();
+        Assert.All(history, id => Assert.Contains(id, afterAppend));
+        var repeat = append with { Repairs = [existing, second with { Id = added.Id }] };
+        for (var i = 0; i < 2; i++)
+        {
+            var saved = await Save(repeat, 1_300_000m);
+            Assert.Equal(2, saved.Repairs.Count);
+            Assert.Single(saved.Repairs, x => x.Id == added.Id);
+            Assert.Equal(both.Lines.Select(x => x.Id).Order(), saved.Lines.Select(x => x.Id).Order());
+            Assert.Equal(afterAppend, await db.RepairStatusHistories.Select(x => x.Id).OrderBy(x => x).ToListAsync());
+        }
+
+        void Next()
+        {
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+        }
+        Next();
+        Assert.IsType<OkObjectResult>((await controller.CompleteRepair(created.Id,
+            new RepairWorkflowRequest([first.Id], null, null, null), default)).Result);
+        Next();
+        var partialResult = await controller.DeliverRepair(created.Id,
+            new DeliverRepairRequest(null, [], null, null, null, [first.Id]), default);
+        var partialInvoice = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(partialResult.Result).Value);
+        Assert.Equal(100_000m, partialInvoice.PaidAmount);
+        Assert.Equal(RepairStatus.Received, partialInvoice.RepairStatus);
+        Assert.False(await db.StockMovements.AnyAsync(x => x.ReferenceId == created.Id));
+        Next();
+        var workflow = new RepairWorkflowRequest([added.Id], null, null, null);
+        Assert.IsType<OkObjectResult>((await controller.StartRepair(created.Id, workflow, default)).Result);
+        Next();
+        Assert.IsType<OkObjectResult>((await controller.CompleteRepair(created.Id, workflow, default)).Result);
+        Next();
+        var delivery = new DeliverRepairRequest(null,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 1_200_000m, null, null, null)], null, null, null, [added.Id]);
+        var final = await controller.DeliverRepair(created.Id, delivery, default);
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(final.Result).Value);
+        Assert.Equal(0m, delivered.OutstandingAmount);
+        Assert.All(delivered.Repairs, item => Assert.Equal(RepairStatus.Delivered, item.Status));
+        Assert.IsType<OkObjectResult>((await controller.DeliverRepair(created.Id, delivery, default)).Result);
+        Assert.Equal(4m, await db.Products.Where(x => x.Id == product.Id).Select(x => x.StockQuantity).SingleAsync());
+        Assert.Equal(1, await db.StockMovements.CountAsync(x => x.ReferenceId == created.Id));
+        Assert.Equal(2, await db.FinancialPayments.CountAsync());
     }
 
     [PostgresFact]

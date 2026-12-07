@@ -39,6 +39,7 @@ public sealed partial class SalesController
     [HttpGet("{id:guid}/sources")]
     public async Task<IActionResult> Sources(Guid id, CancellationToken ct)
     {
+        if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
         var receipts = await Receipts(id).OrderByDescending(x => x.PaidAtUtc)
             .Select(x => new { x.Id, x.Amount, x.PaidAtUtc, x.FinancialAccountId, x.FinancialAccount.Name }).ToListAsync(ct);
         var accounts = await db.PaymentAccounts.Where(x => x.CompanyId == currentUser.CompanyId && x.IsActive &&
@@ -53,6 +54,7 @@ public sealed partial class SalesController
     public async Task<IActionResult> ChangeSource(Guid id, SourceChange request,
         [FromServices] IPaymentAdjustmentService adjustments, [FromServices] IPaymentService payments, CancellationToken ct)
     {
+        if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
         if (currentUser.UserId is not Guid actor || currentUser.CompanyId is not Guid company) return Forbid();
         if (request.Key == Guid.Empty || string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 500)
             return BadRequest("Vui lòng nhập lý do điều chỉnh.");

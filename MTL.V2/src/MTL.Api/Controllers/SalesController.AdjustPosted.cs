@@ -1,0 +1,128 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MTL.Application.Financial;
+using MTL.Domain.Catalog;
+using MTL.Domain.Crm;
+using MTL.Domain.Finance;
+using MTL.Domain.Identity;
+using MTL.Domain.Inventory;
+using MTL.Domain.Sales;
+using MTL.Infrastructure.Identity;
+using MTL.Infrastructure.Persistence;
+
+namespace MTL.Api.Controllers;
+
+public sealed partial class SalesController
+{
+    [Authorize(Policy = Permissions.SalesManage)]
+    [HttpPut("{id:guid}/adjust")]
+    public async Task<ActionResult<SalesInvoiceDetails>> AdjustPosted(
+        Guid id, CreateSalesInvoiceRequest request, CancellationToken ct)
+    {
+        var admin = User.IsInRole(SystemRoles.Administrator);
+        var key = GetFinancialIdempotencyKey();
+        if (key == null || request.RepairEditToken == null || request.ExpectedRepairTotal == null)
+            return BadRequest(new { message = "Hãy tải lại hóa đơn để kiểm tra phiên bản và tổng tiền." });
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Cần bật sổ tài chính để điều chỉnh." });
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var claim = await financialPayments.BeginDocumentRequestAsync($"posted-adjust:{id:N}:{currentUser.UserId:N}", key, request, ct);
+        if (claim.IsReplay)
+        {
+            await tx.CommitAsync(ct);
+            db.ChangeTracker.Clear();
+            return await GetById(id, ct);
+        }
+        var invoice = await db.SalesInvoices
+            .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
+            .Include(x => x.Lines).Include(x => x.Discounts).Include(x => x.ServiceTypes)
+            .Include(x => x.Repairs).ThenInclude(x => x.ServiceTypes)
+            .AsSplitQuery().SingleOrDefaultAsync(ct);
+        if (invoice == null) return NotFound();
+        if (invoice.ConcurrencyToken != request.RepairEditToken)
+            return Conflict(new { message = "Phiếu vừa thay đổi. Hãy mở lại trước khi điều chỉnh." });
+        if (invoice.Type != request.Type || !IsRevenueEligible(invoice) || invoice.CancelledAtUtc.HasValue ||
+            await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct) ||
+            await db.RepairStatusHistories.AnyAsync(x => x.RepairOrder.SalesInvoiceId == id && x.ToStatus == RepairStatus.Stopped, ct))
+            return Conflict(new { message = "Chỉ điều chỉnh hóa đơn đã giao hoặc phiếu đã trả máy còn hiệu lực." });
+        var previous = invoice.TotalAmount;
+        var reason = Clean(request.AdjustmentReason);
+        var fields = new List<string>();
+        if (invoice.Notes != Clean(request.Notes)) fields.Add("Ghi chú nội bộ");
+        if (invoice.PrintNotes != Clean(request.PrintNotes)) fields.Add("Ghi chú in");
+        if (!admin)
+        {
+            if (request.ExpectedRepairTotal != previous || request.Lines.Any(x =>
+                !invoice.Lines.Any(y => y.Id == x.LineId && y.ProductId == x.ProductId &&
+                    y.Quantity == x.Quantity && y.UnitPrice == x.UnitPrice && y.DiscountAmount == x.DiscountAmount)))
+                return Forbid();
+            // Staff can update only the two note fields. Never map the rest of their payload.
+        }
+        else
+        {
+            var state = await financialPayments.GetSalesAsync(id, ct);
+            if (invoice.IsInstallment != request.IsInstallment || state.Items.Any(x => x.IsRefund || x.IsScheduled) ||
+                await NetTotalAsync(invoice, ct) != previous)
+                return Conflict(new { message = "Cần đối chiếu khoản trả góp, hoàn tiền hoặc trả hàng trước khi điều chỉnh." });
+            if (invoice.Type == SalesInvoiceType.Repair)
+            {
+                var inputs = GetRepairRequests(request);
+                if (inputs.Count != invoice.Repairs.Count || inputs.Any(x => x.Id == null && inputs.Count > 1))
+                    return Conflict(new { message = "Không thể thay đổi số máy đã bàn giao." });
+                var error = await UpdateRepairQuoteAsync(invoice, request, state, ct, true);
+                if (error != null) return Conflict(new { message = error });
+            }
+            var lineError = await AdjustPostedLinesAsync(invoice, request, ct);
+            if (lineError != null) return Conflict(new { message = lineError });
+            var metadataError = await AdjustPostedMetadataAsync(invoice, request, previous, ct);
+            if (metadataError != null) return Conflict(new { message = metadataError });
+            if (invoice.TotalAmount != request.ExpectedRepairTotal)
+                return Conflict(new { message = "Tổng tiền sau điều chỉnh chưa khớp. Kiểm tra đơn giá và giảm giá." });
+            if (invoice.TotalAmount < state.SettledAmount)
+                return Conflict(new { message = $"Tổng mới thấp hơn tiền đã thu. Cần xử lý hoàn {state.SettledAmount-invoice.TotalAmount:N0} đ trước." });
+            var moneyChanged = previous != invoice.TotalAmount || db.ChangeTracker.Entries<SalesInvoiceLine>().Any(e =>
+                e.State is EntityState.Added or EntityState.Deleted || e.Property(x => x.Quantity).IsModified ||
+                e.Property(x => x.UnitPrice).IsModified || e.Property(x => x.DiscountAmount).IsModified);
+            if (moneyChanged && reason == null)
+                return BadRequest(new { message = "Hãy nhập lý do điều chỉnh số tiền." });
+            if (previous != invoice.TotalAmount)
+            {
+                invoice.PaidAmount = state.SettledAmount;
+                invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+                fields.Add("Tổng tiền");
+            }
+            if (db.ChangeTracker.Entries<SalesDiscountLine>().Any(x => x.State != EntityState.Unchanged))
+                fields.Add("Khuyến mãi và giảm giá");
+            if (db.Entry(invoice).Property(x => x.InvoiceDateUtc).IsModified) fields.Add("Ngày lập");
+            if (db.Entry(invoice).Property(x => x.CustomerName).IsModified ||
+                db.Entry(invoice).Property(x => x.CustomerId).IsModified) fields.Add("Khách hàng");
+            if (db.ChangeTracker.Entries<SalesInvoiceLine>().Any(x => x.State != EntityState.Unchanged))
+                fields.Add("Sản phẩm và dịch vụ");
+        }
+        invoice.Notes = Clean(request.Notes);
+        invoice.PrintNotes = Clean(request.PrintNotes);
+        invoice.ConcurrencyToken = Guid.NewGuid();
+        invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog
+        {
+            CompanyId = invoice.CompanyId, EntityType = nameof(SalesInvoice), EntityId = id.ToString(),
+            UserId = currentUser.UserId, Action = "PostedAdjustment",
+            ChangesJson = JsonSerializer.Serialize(new { previous, total = invoice.TotalAmount, reason, fields })
+        });
+        await db.SaveChangesAsync(ct);
+        if (previous != invoice.TotalAmount)
+        {
+            var error = await AdjustPostedRevenueAsync(invoice, previous, reason!, key, ct);
+            if (error != null) return Conflict(new { message = error });
+        }
+        await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, ct);
+        await tx.CommitAsync(ct);
+        db.ChangeTracker.Clear();
+        return await GetById(id, ct);
+    }
+}

@@ -169,6 +169,7 @@ export type SalesInvoice = {
   repairDeviceModel?: string
   expectedReturnAtUtc?: string
   repairStatus?: RepairStatus
+  machines?: {model:string;completedAtUtc?:string;deliveredAtUtc?:string}[]
   repairDeviceCount: number
   repairPendingCount: number
   repairReadyCount: number
@@ -315,6 +316,7 @@ export type SalesDiscountLine = {
 }
 
 export type SalesInvoiceLine = {
+  serialNumbers?: string[]
   id: string
   productId?: string
   sku: string

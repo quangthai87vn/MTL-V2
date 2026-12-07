@@ -2534,7 +2534,7 @@ a { color: inherit; text-decoration: none; }
 .invoice-index .sales-table :is(th,td) { padding:10px 9px; font-size:13px; white-space:normal; vertical-align:middle }
 .invoice-index .sales-table .sales-actions-column { width:112px; min-width:112px; white-space:nowrap; padding-inline:4px }
 .invoice-index .sales-actions-column .icon-button { width:32px; height:34px; margin:0 }
-.invoice-index .sales-table tbody .sales-invoice-row { box-shadow:none; cursor:default }
+.invoice-index .sales-table tbody .sales-invoice-row { box-shadow:none; cursor:pointer }
 .invoice-index .sales-table tbody .sales-invoice-row > td { background:white }
 .invoice-index .sales-table tbody .sales-invoice-row:hover > td { background:#f7f9fc }
 .invoice-index .sales-table :is(.ic-total,.ic-paid,.ic-debt) { white-space:nowrap; font-weight:700; text-align:right; font-variant-numeric:tabular-nums }
@@ -2543,7 +2543,7 @@ a { color: inherit; text-decoration: none; }
 .invoice-index td:nth-child(2) .ic-link { white-space:nowrap }
 .ic-link:hover,.ic-date:hover { color:#b91620; text-decoration:underline }
 .ic-link small,.ic-total small { display:block; margin-top:4px; font-weight:450; color:#606c80; font-size:12px }
-.ic-purpose { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; min-width:145px; max-width:400px; line-height:1.45 }
+div.ic-purpose { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; min-width:0; line-height:1.45 }
 .ic-date { display:flex; gap:4px; align-items:center; font-size:12px; color:#5b687b }
 .ic-link.late,.ic-date.late { color:#c31625 }
 .ic-state:is(.RepairCompleted,.AwaitingPickup,.ReadyForReturn) > span { color:#6b31ad; background:#f3edff }
@@ -2618,3 +2618,112 @@ a { color: inherit; text-decoration: none; }
 .ic-popup form :is(input,select) { width:100%; min-width:0; height:42px; border:1px solid var(--line); border-radius:8px; padding:0 10px; background:white }
 .ic-popup form label { gap:6px; font-size:14px; margin-top:0 }
 .ic-popup form [role=alert] { color:#bd1223; overflow-wrap:anywhere }
+
+/* Invoice list */
+.page-header:has(+ .invoice-metrics), .page-header:has(~ .invoice-index) { margin-bottom:14px; align-items:center }
+.page-header:has(~ .invoice-index) h1 { font-size:28px; margin:0 }
+.invoice-metrics button { padding:8px 14px; gap:10px }
+.invoice-metrics strong { margin-top:2px; font-size:18px }
+.invoice-index .sales-search input { font-size:16px; min-width:0 }
+.invoice-index .sales-search svg { flex:none }
+.invoice-index .sales-toolbar > :is(.sales-search,button,select,input[type=date]) { height:46px; white-space:nowrap }
+.repair-summary { display:flex; flex-wrap:wrap; align-items:center; gap:3px 6px; margin-bottom:3px }
+.repair-summary .repair-models { min-width:0; margin:0 }
+.planned-service { background:#eff6ff; color:#174886; border:1px solid #cbdff9; border-radius:5px; font-size:11px; font-weight:600; padding:1px 5px; overflow-wrap:anywhere }
+@media (max-width:1050px) {
+  .invoice-index .sales-search { flex-basis:100% }
+  .invoice-index .sales-toolbar > :is(button,select,input[type=date]) { flex:1 0 auto; padding-inline:8px }
+}
+.invoice-index .sales-toolbar,.invoice-index .invoice-tabs-quick { padding:7px 12px; gap:6px }
+.invoice-index .sales-table-wrap { max-height:72vh; overflow:auto; scroll-padding-top:42px }
+.invoice-index .sales-table { table-layout:fixed; border-spacing:0; border-collapse:separate }
+.invoice-index .sales-table th { position:sticky; top:0; background:#f6f8fb; z-index:3; height:40px }
+.invoice-index .sales-table td { overflow-wrap:anywhere }
+.invoice-index.compact .sales-table td { padding-block:7px; height:56px }
+.invoice-index .sales-table .sales-actions-column { position:sticky; left:0; z-index:2 }
+.invoice-index .sales-table th.sales-actions-column { z-index:4 }
+.invoice-index tr { --row:#fff; --edge:transparent }
+.invoice-index .received-row { --row:#fffbeb; --edge:#da9704 }
+.invoice-index .repair-is-pending { --row:#eff6ff; --edge:#4184dc }
+.invoice-index .repair-is-ready { --row:#f5f3ff; --edge:#8053cd }
+.invoice-index .repair-is-returned { --row:#f0fdf4; --edge:#269967 }
+.invoice-index .repair-is-cancelled { --row:#f3f4f6; --edge:#8994a5 }
+.invoice-index .sale-returned { --row:#fff7ed; --edge:#ec8624 }
+.invoice-index .is-late { --row:#fef2f2; --edge:#d51e37 }
+.invoice-index .sales-table tbody tr.sales-invoice-row > td { background:var(--row) }
+.invoice-index .sales-table tbody tr.sales-invoice-row:is(:hover,:focus-within)>td { background:color-mix(in srgb,var(--row),#3c5999 8%) }
+.invoice-index .sales-table tbody tr.sales-invoice-row td:first-child { box-shadow:inset 4px 0 var(--edge) }
+.sort-invoice,.phone-history { background:none; border:0; padding:0; font:inherit; color:inherit }
+.sort-invoice span { color:#74849d }
+.invoice-index .phone-history { display:block; font-size:12px; margin-top:3px; color:#175599; text-decoration:underline; text-underline-offset:3px }
+.row-state,.client-tools { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+.row-state .ic-state { min-width:0; flex:1 }
+.row-next { background:#fff; color:#175599; border:1px solid #b7cee6; border-radius:6px; padding:5px 7px; font-weight:600; font-size:12px }
+.row-next.take { background:#c51928; color:#fff; border-color:#c51928 }
+.row-next:hover { filter:brightness(.92) }
+.payment-method-badge.unpaid { background:#ffe4e6; color:#ad1724 }
+.payment-method-badge.deposit { background:#ffedd5; color:#92400e }
+dialog.client-history { margin:0 0 0 auto; width:min(100vw,max(530px,40vw)); max-width:100%; height:100dvh; max-height:100dvh; border-radius:0; overflow:auto; overscroll-behavior:contain }
+.client-history header { position:sticky; top:-18px; background:white; z-index:1 }
+.client-history .client-tools { justify-content:space-between; margin-block:8px; color:#175599 }
+.client-history .client-totals { display:flex; justify-content:space-between; flex-wrap:wrap; padding:16px; gap:10px; background:#f3f6fa; border-radius:10px; font-size:13px }
+.client-totals b { display:block; margin-top:5px; font-size:16px }
+.client-history button.client-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; border-top:1px solid var(--line); border-radius:0; overflow-wrap:anywhere }
+.client-entry span { grid-column:1/-1 }
+.client-entry small { color:#52627b }
+.client-entry b { text-align:right }
+@media(max-width:700px){
+  .invoice-metrics button { padding:8px }
+  .invoice-metrics strong { font-size:15px }
+  .invoice-index .sales-table td.sales-actions-column,.invoice-index .sales-table th.sales-actions-column { left:auto }
+}
+
+@media(min-width:1181px) {
+  .app-shell:has(.invoice-wide[aria-pressed=true]) > .sidebar { display:none }
+  .app-shell:has(.invoice-wide[aria-pressed=true]) .app-main { margin-left:0; width:100% }
+}
+@media(max-width:1180px) { .secondary-button.invoice-wide { display:none } }
+
+.invoice-index .sales-table td:nth-child(2) .ic-link { white-space:normal }
+.invoice-index .ic-number, .invoice-index .ic-total, .invoice-index .ic-debt { white-space:nowrap }
+.invoice-index .row-state .ic-state span { white-space:normal; line-height:1.25 }
+.invoice-index .sales-table .ic-link:has(+.phone-history) { min-height:0 }
+@media(max-width:1679px){
+  .invoice-index .sales-table :is(th,td):not(.sales-actions-column) { padding-inline:5px; font-size:12px }
+  .invoice-index .sales-table .ic-link small { font-size:11px }
+  .invoice-index .row-state { gap:3px }
+  .invoice-index .row-next { padding-inline:4px; font-size:11px }
+  .invoice-index .sales-table :is(.ic-total,.ic-paid,.ic-debt) { white-space:normal; overflow-wrap:anywhere }
+}
+
+.invoice-index .client-cell button:is(:hover,:focus),.invoice-index .client-cell .phone-history { text-decoration:none }
+.invoice-index .client-cell .phone-history { font-size:15px; font-weight:650; letter-spacing:.015em; font-variant-numeric:tabular-nums }
+.client-count { margin-left:6px; border:0; background:transparent; color:#50617a; font-size:12px; padding:0 }
+.client-count:hover,.invoice-index .client-cell button:hover { color:#b51325 }
+.repair-models { font-weight:600; margin-bottom:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.repair-models b { color:#37465d; background:#e3e9f2; border-radius:5px; padding:1px 5px; font-size:11px }
+.ic-popup.invoice-history { width:min(650px,96vw); max-height:85dvh; overflow:auto }
+.invoice-history header { position:sticky; top:-18px; background:white; z-index:1 }
+.invoice-history ol { list-style:none; padding:0; font-size:14px }
+.invoice-history li { padding:12px 14px; border-left:3px solid #ccd8e9; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.invoice-history time { display:block; font-size:12px; color:#586981; margin-bottom:4px }
+.invoice-history p { white-space:pre-line; line-height:1.55; margin:6px 0 0 }
+
+.sales-editor .invoice-adjustment {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid #bdd6e7;
+  border-radius: 8px;
+  background: #f2f8fc;
+  color: #174563;
+}
+.sales-editor .invoice-adjustment textarea,
+.sales-editor .sales-cart-name input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin-top: 4px;
+}
