@@ -14,9 +14,9 @@ export function PageHeader({
   return (
     <div className="page-header">
       <div>
-        <span className="eyebrow accent">{eyebrow}</span>
+        {eyebrow && <span className="eyebrow accent">{eyebrow}</span>}
         <h1>{title}</h1>
-        <p>{description}</p>
+        {description && <p>{description}</p>}
       </div>
       {actions && <div className="page-actions">{actions}</div>}
     </div>

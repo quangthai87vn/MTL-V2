@@ -207,7 +207,6 @@ a { color: inherit; text-decoration: none; }
 .product-row { transition: background .15s ease; }
 .product-row.is-out-of-stock { background: #fff9f9; }
 .product-row.is-out-of-stock td:first-child { box-shadow: inset 3px 0 #e3242b; }
-.product-row.is-out-of-stock .product-thumb img { filter: grayscale(.75); opacity: .62; }
 .product-row.is-backorder { background: #fffcf7; }
 .product-row.is-backorder td:first-child { box-shadow: inset 3px 0 #c57a13; }
 .select-column { width: 42px; padding-right: 4px !important; text-align: center !important; }
@@ -239,6 +238,7 @@ a { color: inherit; text-decoration: none; }
 .product-card.is-selected { border-color: var(--red); box-shadow: 0 0 0 2px #e3242b1f, 0 10px 28px #17191f15; }
 .product-card-media { position: relative; width: 100%; aspect-ratio: 1 / 1; display: grid; place-items: center; color: inherit; background: linear-gradient(145deg, #fafbfc, #f0f2f4); overflow: hidden; }
 .product-card-media > img { width: 100%; height: 100%; object-fit: contain; mix-blend-mode: multiply; }
+.product-row.is-out-of-stock .product-thumb img,
 .product-card.is-out-of-stock .product-card-media > img { filter: grayscale(.85); opacity: .52; }
 .card-selector { position: absolute; top: 10px; left: 10px; z-index: 3; width: 32px; height: 32px; display: grid; place-items: center; background: #ffffffee; border: 1px solid #dfe2e6; border-radius: 9px; box-shadow: 0 3px 10px #17191f18; cursor: pointer; }
 .card-selector input { position: absolute; opacity: 0; pointer-events: none; }
@@ -2379,9 +2379,9 @@ a { color: inherit; text-decoration: none; }
   .repair-progress-fields label > span { font-size: 12px; color: #414957; }
   .repair-progress-fields label textarea { font-size: 14px; height: 62px; min-height: 48px; }
   .repair-progress-fields .sales-workflow-actions { margin: 0; padding: 0; }
-  :is(.invoice-workspace,.sales-details-dialog) .vnd-field { display: block; min-width: 0; position: relative; }
-  :is(.invoice-workspace,.sales-details-dialog) .vnd-field > span { position: absolute; top: 50%; right: 9px; transform: translateY(-50%); pointer-events: none; font-weight: 700; font-size: 14px; }
-  :is(.invoice-workspace,.sales-details-dialog) .vnd-field input.money-input { padding-right: 26px; width: 100%; min-width: 0; }
+  :is(.invoice-workspace,.sales-details-dialog,.invoice-decision) .vnd-field { display: block; min-width: 0; position: relative; }
+  :is(.invoice-workspace,.sales-details-dialog,.invoice-decision) .vnd-field > span { position: absolute; top: 50%; right: 9px; transform: translateY(-50%); pointer-events: none; font-weight: 700; font-size: 14px; }
+  :is(.invoice-workspace,.sales-details-dialog,.invoice-decision) .vnd-field input.money-input { padding-right: 26px; width: 100%; min-width: 0; }
   .invoice-workspace :is(.vnd-value,.money-input,.vnd-field > span,.sales-summary-card dd,.sales-line-total,.repair-service-total strong,.sales-discount-lines b,.purchase-log b,.payment-auto-row small:not(.payment-hint),.payment-history-card b,.payment-readonly strong,.sales-product-results b,.installment-flow-explainer b) { font-size: 15px !important; color: #c91620 !important; font-variant-numeric: tabular-nums; }
   .invoice-workspace .sales-editor-main > *, .invoice-workspace .repair-device-card { min-width: 0; }
 }
@@ -2440,4 +2440,73 @@ a { color: inherit; text-decoration: none; }
   .invoice-workspace :is(.sales-section-title, .summary-payment-title) h3 {
     color: #c91620; font-size: 19px; line-height: 1.25; margin: 0; text-transform: none;
   }
+}
+
+.invoice-decision { width: min(600px,94vw); max-height: 88dvh; overflow: auto; border: 0; border-radius: 14px; padding: 22px; color: #20242b; }
+.invoice-decision::backdrop { background: #15192380; }
+.invoice-decision header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.invoice-decision h2 { margin: 0; font-size: 21px; }
+.invoice-decision p { line-height: 1.5; }
+.invoice-decision fieldset { min-width: 0; padding: 0; border: 0; display: grid; gap: 10px; }
+.invoice-decision :is(.debt-collection-grid,.sales-return-grid) { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 12px; }
+.invoice-decision :is(input,select,textarea,label) { min-width: 0; max-width: 100%; }
+.invoice-decision .repair-stop { padding: 0; margin: 0; border: 0; }
+.sales-actions-column button[aria-disabled="true"] { opacity: .38; cursor: not-allowed; }
+
+/* Product catalog: one editable value per field, shared by rows and cards. */
+.catalog-shortcuts, .catalog-shortcuts nav, .catalog-shortcuts label, .quick-product header {
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+}
+.catalog-shortcuts { justify-content:space-between; padding:12px 18px; border-bottom:1px solid var(--line); }
+.catalog-shortcuts nav { gap:4px; }
+.catalog-shortcuts button, .quick-stock button {
+  border:1px solid transparent; background:white; border-radius:8px; color:#495365;
+  padding:9px 11px; font-size:13px; font-weight:650;
+}
+.catalog-shortcuts button span { font-weight:500; margin-left:5px; font-variant-numeric:tabular-nums; }
+.catalog-shortcuts button:hover, .quick-stock button { background:#f5f6f8; }
+.catalog-shortcuts button[aria-pressed=true], .quick-stock button[aria-pressed=true] {
+  color:#b81921; background:#fff2f2; border-color:#ffcaca;
+}
+.catalog-shortcuts .sales-filter { width:auto; }
+.catalog-edit { padding:0; background:none; border:0; font-weight:700; }
+.catalog-edit:disabled { cursor:default; opacity:1; }
+.catalog-edit:hover:enabled { text-decoration:underline; text-underline-offset:3px; }
+.catalog-edit:focus-visible { outline:2px solid #c91620; outline-offset:2px; }
+.catalog-date { display:inline-flex; align-items:center; gap:5px; color:#596577; font-size:12px; font-weight:500; white-space:nowrap; min-height:30px; }
+.catalog-stock { position:absolute; right:10px; top:10px; z-index:2; border-radius:20px; box-shadow:0 1px 4px #1112; }
+.catalog-stock:hover:enabled { box-shadow:0 0 0 2px white; }
+.product-card .card-status { top:48px; }
+.product-card.is-out-of-stock:not(.is-selected) { border-color:#e1e3e7; }
+.product-card-title { -webkit-line-clamp:3; max-height:4.02em; }
+.product-card-body { display:flex; flex-direction:column; }
+.product-card .card-price { flex-flow:row wrap; justify-content:flex-start; align-items:center; gap:3px 10px; min-height:32px; margin-top:auto; }
+.card-price .sale-price { font-size:18px; color:#c91620; font-variant-numeric:tabular-nums; }
+.product-card-footer { flex-wrap:wrap; gap:4px; padding:7px 9px; }
+.product-card-footer > span[title] { display:flex; }
+.product-card-footer .card-actions { margin-left:auto; }
+.product-card-footer .card-actions .icon-button { width:27px; }
+.product-card-footer .status-badge { max-width:none; }
+@media (hover:hover) and (pointer:fine) {
+  .product-card-grid[data-selecting=false] .product-card:not(:hover):not(:focus-within) .card-selector { opacity:0; }
+}
+.quick-product { width:min(450px,94vw); padding:24px; border:0; border-radius:14px; color:#1d2330; box-shadow:0 16px 52px #0002; }
+.quick-product::backdrop { background:#12172285; }
+.quick-product form,.catalog-more { display:grid; gap:16px; }
+.quick-product header { justify-content:space-between; }
+.quick-product h2 { margin:0; font-size:22px; }
+.quick-product strong { overflow-wrap:anywhere; line-height:1.45; }
+.quick-product form > span { color:#586375; font-size:13px; line-height:1.45; }
+.quick-product fieldset { min-width:0; border:0; padding:0; margin:0; }
+.quick-stock { display:flex; gap:6px; flex-wrap:wrap; }
+.quick-stock button { flex:1; min-height:44px; }
+.quick-product .vnd-field { display:flex; align-items:center; gap:8px; color:#c91620; }
+.quick-product input { display:block; width:100%; padding:10px; border-radius:8px; border:1px solid #bcc4cf; font-size:17px; }
+.quick-product input.money-input { color:#c91620; font-weight:700; }
+.catalog-toast { position:fixed; z-index:1500; top:72px; right:20px; max-width:min(380px,90vw); box-shadow:0 6px 24px #15213315; pointer-events:none; }
+.product-save-notice { max-height:180px; overflow:auto; }
+@media(max-width:650px) {
+ .catalog-shortcuts { padding:10px; }
+ .catalog-shortcuts nav { flex-wrap:nowrap; overflow:auto; width:100%; }
+ .catalog-shortcuts button { white-space:nowrap; }
 }

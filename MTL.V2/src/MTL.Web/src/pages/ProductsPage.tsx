@@ -1,7 +1,7 @@
 import {
   AlertTriangle,
   CalendarDays,
-  CheckSquare,
+  CheckSquare, CheckCircle2, Ellipsis,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -24,7 +24,8 @@ import {
   X,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useRef, useState, type ReactNode } from 'react'
+import { QuickProductDialog, type QuickField, type QuickTarget } from '../components/QuickProductDialog'
+import { useEffect, useDeferredValue, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { ProductEditorDialog } from '../components/ProductEditorDialog'
@@ -34,7 +35,7 @@ import { api } from '../lib/api'
 import type { BulkProductResult, PagedResult, Product, ProductDetails, ProductFilterOptions } from '../types'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const dateFormat = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+const dateFormat = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' })
 
 type ViewMode = 'grid' | 'card'
 type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
@@ -62,6 +63,15 @@ export function ProductsPage() {
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
 
+  const [more,setMore] = useState<Product | null>(null)
+  const [quick,setQuick] = useState<QuickTarget | null>(null)
+  const openQuick = (product: Product, field: QuickField) => setQuick({products:[product], field})
+  const counts = useQuery({queryKey:['products','counts'],queryFn: () => api.get<Record<string,number>>('/api/products/quick-counts')})
+  useEffect(() => {
+    if (!saveNotice) return
+    const timer = window.setTimeout(() => setSaveNotice(''), 3000)
+    return () => window.clearTimeout(timer)
+  }, [saveNotice])
   const query = useQuery({
     queryKey: ['products', deferredSearch, stock, status, syncState, category, brand, warning, sort, page, pageSize],
     queryFn: () => {
@@ -95,7 +105,7 @@ export function ProductsPage() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['products'] }),
   })
   const bulkMutation = useMutation({
-    mutationFn: (action: string) => api.post<BulkProductResult>('/api/products/bulk', { productIds: [...selectedIds], action }),
+    mutationFn: ({action, ids}: {action: string; ids: string[]}) => api.post<BulkProductResult>('/api/products/bulk', { productIds: ids, action }),
     onSuccess: () => {
       selectedProductsRef.current.clear()
       setSelectedIds(new Set())
@@ -173,16 +183,45 @@ export function ProductsPage() {
   }
 
   function runBulk(action: string) {
+    if (action === 'stock') {
+      setQuick({ products: Array.from(selectedProductsRef.current.values()), field: 'stock' })
+      return
+    }
     if (action === 'trash' && !window.confirm(`Đưa ${selectedIds.size} sản phẩm vào thùng rác trên WooCommerce?`)) return
-    bulkMutation.mutate(action)
+    bulkMutation.mutate({action, ids:[...selectedIds]})
   }
 
   return (
     <>
+      {more && <dialog className="quick-product" ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => setMore(null)}>
+        <div className="catalog-more">
+          <header><h2>Thao tác khác</h2><button className="icon-button" aria-label="Đóng" onClick={() => setMore(null)}><X size={18}/></button></header>
+          <strong>{more.name}</strong>
+          {hasPermission('woocommerce.manage') && <button className="secondary-button" onClick={() => {
+            if (window.confirm('Đẩy toàn bộ dữ liệu sản phẩm lên WooCommerce?')) { pushMutation.mutate(more.id); setMore(null) }
+          }}>Đồng bộ lại WooCommerce</button>}
+          {hasPermission('products.manage') && <>
+            <button className="secondary-button" onClick={() => { setEditorProductId('copy:' + more.id); setMore(null) }}>Nhân bản thành bản nháp</button>
+            {['draft','trash'].map(action => <button key={action} className={'secondary-button' + (action === 'trash' ? ' danger' : '')} onClick={() => {
+              if (!window.confirm(action === 'trash' ? 'Đưa sản phẩm này vào thùng rác trên MTL và WooCommerce?' : 'Ngừng bán và chuyển sản phẩm sang bản nháp trên WooCommerce?')) return
+              bulkMutation.mutate({action, ids: [more.id]})
+              setMore(null)
+            }}>{action === 'trash' ? 'Đưa vào thùng rác' : 'Ngừng bán · Chuyển bản nháp'}</button>)}
+          </>}
+        </div>
+      </dialog>}
+      {quick && <QuickProductDialog target={quick} close={() => setQuick(null)} done={(message, warning) => {
+        setQuick(null)
+        clearSelection()
+        setSaveNotice(message)
+        setSaveWarning(warning)
+        void queryClient.invalidateQueries({queryKey:['products']})
+        void queryClient.invalidateQueries({queryKey:['product-details']})
+      }}/>}
       <PageHeader
-        eyebrow="DANH MỤC"
-        title="Sản phẩm"
-        description="Theo dõi giá, tồn kho và trạng thái đồng bộ với mytholaptop.vn trên một màn hình."
+        eyebrow=""
+        title="SẢN PHẨM"
+        description=""
         actions={
           <>
             {hasPermission('woocommerce.manage') && <button className="secondary-button" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending}><DownloadCloud size={18} /> {syncMutation.isPending ? 'Đang đồng bộ…' : 'Lấy từ Woo'}</button>}
@@ -192,15 +231,29 @@ export function ProductsPage() {
       />
 
       {(syncMutation.isError || pushMutation.isError || bulkMutation.isError || query.isError || filterOptionsQuery.isError) && <div className="form-alert">{(syncMutation.error ?? pushMutation.error ?? bulkMutation.error ?? query.error ?? filterOptionsQuery.error)?.message}</div>}
-      {saveNotice && <div className="form-success product-save-notice">{saveNotice}</div>}
-      {saveWarning && <div className="form-warning product-save-notice">{saveWarning}</div>}
+      {saveNotice && <div role="status" className="form-success catalog-toast">{saveNotice}</div>}
+      {saveWarning && <div role="alert" className="form-warning product-save-notice">{saveWarning}<button className="icon-button" aria-label="Đóng cảnh báo" onClick={() => setSaveWarning('')}><X size={16}/></button></div>}
       {bulkMutation.data && <div className={bulkMutation.data.failed ? 'form-alert' : 'form-success'}>Đã xử lý {bulkMutation.data.processed} sản phẩm{bulkMutation.data.failed ? `, ${bulkMutation.data.failed} sản phẩm lỗi.` : ' thành công.'}</div>}
 
       <section className="panel product-browser">
+        <div className="catalog-shortcuts">
+          <nav aria-label="Lọc nhanh toàn danh mục">
+            {Object.entries({all:'Tất cả',available:'Còn hàng',soldOut:'Hết hàng',draft:'Bản nháp',failed:'Lỗi đồng bộ'}).map(([key,label]) => {
+              const chosen = stock === 'in_stock' ? 'available' : stock === 'out_of_stock' ? 'soldOut' : status === 'Draft' ? 'draft' : syncState === 'Failed' ? 'failed' : stock === 'all' && !status && !syncState ? 'all' : ''
+              return <button key={key} aria-pressed={chosen === key} onClick={() => {
+                setStock(key === 'available' ? 'in_stock' : key === 'soldOut' ? 'out_of_stock' : 'all')
+                setStatus(key === 'draft' ? 'Draft' : '')
+                setSyncState(key === 'failed' ? 'Failed' : '')
+                setPage(1)
+              }}>{label} <span>{counts.data?.[key]?.toLocaleString('vi-VN')}</span></button>
+            })}
+          </nav>
+          <FilterSelect label="Sắp xếp" value={sort} onChange={(value) => { setSort(value); setPage(1) }}><option value="newest">Mới xuất bản gần đây</option><option value="updated">Mới cập nhật</option><option value="oldest">Cũ nhất trước</option><option value="price_desc">Giá cao đến thấp</option><option value="price_asc">Giá thấp đến cao</option><option value="name_asc">Tên A–Z</option><option value="stock_desc">Tồn kho nhiều nhất</option></FilterSelect>
+        </div>
         <div className="product-toolbar">
           <label className="search-box product-search">
             <Search size={19} />
-            <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, thương hiệu hoặc danh mục…" />
+            <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…" />
             {search && <button type="button" className="search-clear" onClick={() => { setSearch(''); setPage(1) }} aria-label="Xóa nội dung tìm kiếm"><X size={16} /></button>}
           </label>
 
@@ -226,15 +279,15 @@ export function ProductsPage() {
             <FilterSelect label="Danh mục" value={category} onChange={(value) => { setCategory(value); setPage(1) }}><option value="">Tất cả danh mục</option>{filterOptionsQuery.data?.categories.map((item) => <option key={`${item.wooCategoryId}-${item.path}`} value={item.wooCategoryId ? `id:${item.wooCategoryId}` : `name:${item.name}`}>{`${'— '.repeat(item.depth)}${item.name}`} ({item.count})</option>)}</FilterSelect>
             <FilterSelect label="Thương hiệu" value={brand} onChange={(value) => { setBrand(value); setPage(1) }}><option value="">Tất cả thương hiệu</option>{filterOptionsQuery.data?.brands.map((item) => <option key={item.name} value={item.name}>{item.name} ({item.count})</option>)}</FilterSelect>
             <FilterSelect label="Cảnh báo dữ liệu" value={warning} onChange={(value) => { setWarning(value); setPage(1) }}><option value="all">Tất cả dữ liệu</option><option value="missing_any">Thiếu ảnh hoặc giá</option><option value="missing_image">Thiếu ảnh</option><option value="missing_price">Thiếu giá bán</option></FilterSelect>
-            <FilterSelect label="Sắp xếp" value={sort} onChange={(value) => { setSort(value); setPage(1) }}><option value="newest">Mới xuất bản gần đây</option><option value="oldest">Cũ nhất trước</option><option value="price_desc">Giá cao đến thấp</option><option value="price_asc">Giá thấp đến cao</option><option value="name_asc">Tên A–Z</option><option value="stock_desc">Tồn kho nhiều nhất</option></FilterSelect>
+
           </div>
         </div>}
 
         {hasPermission('products.manage') && selectedIds.size > 0 && <BulkActionBar count={selectedIds.size} pending={bulkMutation.isPending} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />}
 
         {viewMode === 'grid'
-          ? <ProductTable products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onPush={(id) => pushMutation.mutate(id)} />
-          : <ProductCards products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onPush={(id) => pushMutation.mutate(id)} onResetFilters={resetFilters} />}
+          ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onMore={setMore} />
+          : <ProductCards onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
 
         {!query.isLoading && query.data?.items.length === 0 && viewMode === 'grid' && <EmptyProducts onResetFilters={resetFilters} />}
 
@@ -252,7 +305,8 @@ export function ProductsPage() {
       </section>
 
       {editorProductId && <ProductEditorDialog
-        productId={editorProductId === 'new' ? undefined : editorProductId}
+        duplicate={editorProductId.startsWith('copy:')}
+        productId={editorProductId === 'new' ? undefined : editorProductId.replace(/^copy:/,'')}
         filterOptions={filterOptionsQuery.data}
         onClose={() => setEditorProductId(null)}
         onSaved={(savedProduct: ProductDetails, wasEditing: boolean) => {
@@ -279,7 +333,7 @@ function FilterSelect({ label, value, onChange, children }: { label: string; val
   return <label className="sales-filter-field"><span>{label}</span><span className="sales-filter"><select value={value} onChange={(event) => onChange(event.target.value)}>{children}</select><ChevronDown size={15} /></span></label>
 }
 
-function ProductTable({ products, isLoading, canPush, canEdit, selectedIds, onToggle, onTogglePage, onEdit, onPush }: { products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onTogglePage: (products: Product[]) => void; onEdit: (id: string) => void; onPush: (id: string) => void }) {
+function ProductTable({ onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onTogglePage, onEdit, onMore }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onTogglePage: (products: Product[]) => void; onEdit: (id: string) => void; onMore: (product: Product) => void }) {
   const allSelected = products.length > 0 && products.every((product) => selectedIds.has(product.id))
   return <div className="data-table-wrap product-table-wrap"><table className="data-table product-table wordpress-product-table"><thead><tr><th className="select-column"><input type="checkbox" checked={allSelected} disabled={!canEdit || products.length === 0} onChange={() => onTogglePage(products)} aria-label="Chọn tất cả sản phẩm trang này" /></th><th>Tên sản phẩm</th><th>SKU</th><th>Tồn kho</th><th>Giá</th><th>Danh mục</th><th>Thẻ</th><th>Thương hiệu</th><th>Xuất bản</th><th>Đồng bộ</th><th /></tr></thead><tbody>
     {isLoading && <tr><td colSpan={11} className="empty-cell"><RefreshCw className="spin" /> Đang tải dữ liệu…</td></tr>}
@@ -290,14 +344,14 @@ function ProductTable({ products, isLoading, canPush, canEdit, selectedIds, onTo
         <td className="select-column"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={!canEdit} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /></td>
         <td><div className="product-cell"><ProductThumbnail product={product} canEdit={canEdit} onEdit={onEdit} /><span className="product-identity"><button type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit}>{product.name}</button><small>{product.slug ? `/${product.slug}` : 'Chưa có đường dẫn'}</small><ProductWarnings product={product} /></span></div></td>
         <td className="product-sku">{product.sku || '—'}</td>
-        <td><AvailabilityBadge product={product} /></td>
-        <td><strong className="sale-price">{currency.format(product.salePrice)}</strong>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
+        <td><button className="catalog-edit" disabled={!canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
+        <td><button className="catalog-edit sale-price" disabled={!canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
         <td><ProductTaxonomy values={product.categoryNames?.length ? product.categoryNames : product.categoryName ? [product.categoryName] : []} empty="Chưa phân loại" /></td>
         <td><ProductTaxonomy values={(product.tags ?? []).map((tag) => tag.name)} empty="—" compact /></td>
         <td>{product.brand || '—'}</td>
-        <td><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><span className="date-cell"><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</span></td>
+        <td><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
         <td><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge></td>
-        <td><div className="product-row-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{canPush && <button className="icon-button" title="Đẩy lên WooCommerce" onClick={() => onPush(product.id)}><UploadCloud size={18} /></button>}</div></td>
+        <td><div className="product-row-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
       </tr>
     })}
   </tbody></table></div>
@@ -309,36 +363,31 @@ function ProductTaxonomy({ values, empty, compact = false }: { values: string[];
   return <div className={`product-taxonomy${compact ? ' compact' : ''}`}>{visible.map((value) => <span key={value}>{value}</span>)}{values.length > visible.length && <small>+{values.length - visible.length}</small>}</div>
 }
 
-function ProductCards({ products, isLoading, canPush, canEdit, selectedIds, onToggle, onEdit, onPush, onResetFilters }: { products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onPush: (id: string) => void; onResetFilters: () => void }) {
-  if (isLoading) return <div className="product-card-grid">{Array.from({ length: 12 }, (_, index) => <div className="product-card skeleton-card" key={index} />)}</div>
+function ProductCards({ onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onEdit, onMore, onResetFilters }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onMore: (product: Product) => void; onResetFilters: () => void }) {
+  if (isLoading) return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{Array.from({ length: 12 }, (_, index) => <div className="product-card skeleton-card" key={index} />)}</div>
   if (products.length === 0) return <EmptyProducts onResetFilters={onResetFilters} />
 
-  return <div className="product-card-grid">{products.map((product) => {
+  return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{products.map((product) => {
     const outOfStock = product.availability === 'OutOfStock'
     const onBackorder = product.availability === 'OnBackorder'
     return <article className={`product-card${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}${selectedIds.has(product.id) ? ' is-selected' : ''}`} key={product.id}>
       {canEdit && <label className="card-selector"><input type="checkbox" checked={selectedIds.has(product.id)} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /><span><CheckSquare size={15} /></span></label>}
       {canEdit ? <button type="button" className="product-card-media product-media-edit" onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
-        {(outOfStock || onBackorder) && <span className={`out-of-stock-ribbon${onBackorder ? ' backorder' : ''}`}>{outOfStock ? <PackageX size={14} /> : <PackageOpen size={14} />} {outOfStock ? 'Hết hàng' : 'Đặt trước'}</span>}
-        <span className={`card-status ${product.status === 'Active' ? 'active' : ''}`}>{statusLabel(product.status)}</span>
       </button> : product.wooPermalink ? <a className="product-card-media" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở sản phẩm trên website">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
-        {(outOfStock || onBackorder) && <span className={`out-of-stock-ribbon${onBackorder ? ' backorder' : ''}`}>{outOfStock ? <PackageX size={14} /> : <PackageOpen size={14} />} {outOfStock ? 'Hết hàng' : 'Đặt trước'}</span>}
-        <span className={`card-status ${product.status === 'Active' ? 'active' : ''}`}>{statusLabel(product.status)}</span>
       </a> : <div className="product-card-media">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
-        {(outOfStock || onBackorder) && <span className={`out-of-stock-ribbon${onBackorder ? ' backorder' : ''}`}>{outOfStock ? <PackageX size={14} /> : <PackageOpen size={14} />} {outOfStock ? 'Hết hàng' : 'Đặt trước'}</span>}
-        <span className={`card-status ${product.status === 'Active' ? 'active' : ''}`}>{statusLabel(product.status)}</span>
       </div>}
+      <button className="catalog-edit catalog-stock" title="Sửa trạng thái kho" disabled={!canEdit} onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} compact /></button>
+      {product.status !== 'Active' && <span className="card-status">{statusLabel(product.status)}</span>}
       <div className="product-card-body">
         <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><span>{product.sku}</span></div>
         <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit} title={product.name}>{product.name}</button>
         <ProductWarnings product={product} />
-        <div className="card-price"><strong>{currency.format(product.salePrice)}</strong>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
-        <div className="card-stock-row"><AvailabilityBadge product={product} compact /><small>{dateFormat.format(new Date(product.createdAtUtc))}</small></div>
+        <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={!canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
       </div>
-      <footer className="product-card-footer"><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge><span className="card-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{canPush && <button className="icon-button" title="Đẩy lên WooCommerce" onClick={() => onPush(product.id)}><UploadCloud size={17} /></button>}</span></footer>
+      <footer className="product-card-footer"><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button><span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span><span className="card-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }
@@ -377,6 +426,7 @@ function BulkActionBar({ count, pending, onAction, onPrint, onClear }: { count: 
     <div><CheckSquare size={18} /><strong>Đã chọn {count} sản phẩm</strong><small>Tối đa 100 sản phẩm mỗi lượt</small></div>
     <span className="bulk-buttons">
       <button className="primary-button bulk-print-button" onClick={onPrint} disabled={pending}><Printer size={16} /> In tem</button>
+      <button className="secondary-button" onClick={() => onAction('stock')} disabled={pending}>Trạng thái kho</button>
       <button className="secondary-button" onClick={() => onAction('push')} disabled={pending}><UploadCloud size={16} /> Đồng bộ Woo</button>
       <button className="secondary-button" onClick={() => onAction('publish')} disabled={pending}>Đăng bán</button>
       <button className="secondary-button" onClick={() => onAction('draft')} disabled={pending}>Chuyển bản nháp</button>

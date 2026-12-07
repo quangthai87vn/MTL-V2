@@ -220,6 +220,7 @@ public sealed class ProductUpdateTests
 
     private sealed class FailingWooSyncService : IWooProductSyncService
     {
+        public Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<WooSyncResult> PullAllAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 

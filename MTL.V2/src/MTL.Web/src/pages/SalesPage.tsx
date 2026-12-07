@@ -10,7 +10,7 @@ import {
   Eye,
   FileText,
   PackageCheck,
-  Pencil, Printer, Trash2,
+  Archive, Pencil, Printer, Trash2,
   Plus,
   RotateCcw,
   Search,
@@ -37,6 +37,7 @@ export function SalesPage() {
   const [type, setType] = useState('')
   const [serviceTypeId, setServiceTypeId] = useState('')
   const [repairProgress, setRepairProgress] = useState('')
+  const [recordView, setRecordView] = useState('active')
   const [businessStatus, setBusinessStatus] = useState('')
   const [paymentStatus, setPaymentStatus] = useState('')
   const [outstandingOnly, setOutstandingOnly] = useState(false)
@@ -62,9 +63,9 @@ export function SalesPage() {
   const serviceTypesQuery = useQuery({ queryKey: ['sales-service-types'], queryFn: () => api.get<ServiceType[]>('/api/sales/service-types') })
   const filterOptionsQuery = useQuery({ queryKey: ['sales-filter-options'], queryFn: () => api.get<SalesFilterOptions>('/api/sales/filter-options') })
   const invoicesQuery = useQuery({
-    queryKey: ['sales-invoices', deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
+    queryKey: ['sales-invoices', recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
     queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
+      const params = new URLSearchParams({ recordView, page: String(page), pageSize: String(pageSize) })
       if (deferredSearch) params.set('search', deferredSearch)
       if (type) params.set('type', type)
       if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
@@ -84,6 +85,7 @@ export function SalesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api/sales/${id}`),
     onSuccess: () => {
+      setActionId('')
       setDocument(null)
       void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
       void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
@@ -97,13 +99,14 @@ export function SalesPage() {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
-  const activeFilterCount = [type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly ? 'outstanding' : '', debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId].filter(Boolean).length
+  const activeFilterCount = [recordView === 'active' ? '' : recordView, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly ? 'outstanding' : '', debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId].filter(Boolean).length
   const hasFilters = Boolean(search || activeFilterCount)
 
   function clearAdvancedFilters() {
     setType('')
     setServiceTypeId('')
     setRepairProgress('')
+    setRecordView('active')
     setBusinessStatus('')
     setPaymentStatus('')
     setOutstandingOnly(false)
@@ -133,8 +136,8 @@ export function SalesPage() {
   }
 
   const [actionId, setActionId] = useState('')
-  function openInvoice(id: string, removal = false) {
-    setActionId(removal ? id : '')
+  function openInvoice(id: string) {
+    setActionId('')
     deleteMutation.reset()
     const row = invoicesQuery.data?.items.find(item => item.id === id)
     if (row?.type === 'Repair' && ['Stopped', 'Cancelled', 'Returned'].includes(row.repairStatus ?? '')) {
@@ -192,6 +195,9 @@ export function SalesPage() {
           {activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearAdvancedFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
         </div>
         <div className="sales-filter-grid">
+          <label className="sales-filter-field"><span>Danh sách phiếu</span><div className="sales-filter"><select value={recordView} onChange={e => { setRecordView(e.target.value); setPage(1) }}>
+            <option value="active">Chưa lưu trữ</option><option value="cancelled">Đã hủy</option><option value="returned">Đã trả hàng</option><option value="archived">Đã lưu trữ</option><option value="all">Tất cả phiếu</option>
+          </select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Nghiệp vụ</span><div className="sales-filter"><select value={type} onChange={(event) => { setType(event.target.value); setPage(1) }}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán hàng</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Loại dịch vụ</span><div className="sales-filter"><select value={serviceTypeId} onChange={(event) => { setServiceTypeId(event.target.value); setPage(1) }}><option value="">Tất cả loại dịch vụ</option>{serviceTypesQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Trạng thái xử lý</span><div className="sales-filter"><select value={repairProgress} onChange={(event) => { setRepairProgress(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái xử lý</option><option value="pending">Đang xử lý</option><option value="stopped">Ngừng sửa · Chờ nhận</option><option value="processed">Đã xử lý</option></select><ChevronDown size={15} /></div></label>
@@ -226,6 +232,11 @@ export function SalesPage() {
             {invoicesQuery.isLoading && <tr><td colSpan={13} className="empty-cell">Đang tải hóa đơn…</td></tr>}
             {invoicesQuery.data?.items.map((invoice) => {
               const banking = bankingSummaries(invoice.paymentSources)
+              const repair = invoice.type === 'Repair'
+              const archived = recordView === 'archived'
+              const locked = archived || (repair && ['Delivered', 'Returned', 'Stopped'].includes(invoice.repairStatus ?? ''))
+              const closed = repair ? invoice.repairStatus === 'Cancelled' : ['Cancelled', 'Returned'].includes(invoice.salesOrderStatus ?? '')
+              const label = archived ? 'Phiếu đã lưu trữ' : locked ? (invoice.repairStatus === 'Stopped' ? 'Chờ bàn giao máy' : 'Đã trả máy, không thể xóa') : closed ? 'Lưu trữ phiếu' : repair ? 'Ngừng sửa hoặc hủy phiếu' : invoice.salesOrderStatus === 'Delivered' ? 'Trả hàng và hoàn tiền' : 'Hủy hoặc xóa đơn'
               return <tr key={invoice.id} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)}`} onClick={() => openInvoice(invoice.id)}>
               <td className="sales-actions-column">
                 <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); openInvoice(invoice.id) }}
@@ -234,9 +245,10 @@ export function SalesPage() {
                 </button>
                 <button type="button" className="icon-button" title="In phiếu" aria-label={`In ${invoice.number}`}
                   onClick={event => { event.stopPropagation(); setPrinting({ id: invoice.id }) }}><Printer size={16} /></button>
-                {hasPermission('sales.manage') && !(invoice.type === 'Repair' && ['Delivered', 'Returned', 'Cancelled', 'Stopped'].includes(invoice.repairStatus ?? '')) && <button type="button" className="icon-button danger" title={invoice.type === 'Repair' ? 'Ngừng sửa, hủy hoặc xóa phiếu' : 'Xóa phiếu'}
-                  aria-label={`${invoice.type === 'Repair' ? 'Ngừng sửa hoặc hủy' : 'Xóa'} ${invoice.number}`} disabled={deleteMutation.isPending}
-                  onClick={event => { event.stopPropagation(); openInvoice(invoice.id, true) }}><Trash2 size={16} /></button>}
+                {hasPermission('sales.manage') && <button type="button" className="icon-button danger" title={label}
+                  aria-label={`${label} ${invoice.number}`} aria-disabled={locked}
+                  onClick={event => { event.stopPropagation(); if (!locked) { deleteMutation.reset(); setActionId(invoice.id) } }}>
+                  {closed ? <Archive size={16} /> : <Trash2 size={16} />}</button>}
               </td>
               <td><button type="button" className="invoice-number" onClick={(event) => { event.stopPropagation(); openInvoice(invoice.id) }}><FileText size={16} /><span><strong>{invoice.number}</strong><small>{formatDateTime(invoice.invoiceDateUtc)}</small><small>{invoice.type === 'Repair' && invoice.repairDeviceModel ? `${invoice.repairDeviceModel}${invoice.repairDeviceCount > 1 ? ` + ${invoice.repairDeviceCount - 1} máy` : ''}` : invoice.isInstallment && invoice.installmentProvider ? invoice.installmentProvider : 'Bán sản phẩm'}</small>{invoice.isInstallment && <span className="invoice-sale-mode installment">Trả góp</span>}</span></button></td>
               <td className="sales-customer-column"><div className="sales-customer-cell"><strong>{invoice.customerName}</strong><span>{invoice.customerPhone || 'Chưa có số điện thoại'}</span><small>{invoice.customerInvoiceCount || 0} đơn · Tổng mua {currency.format(invoice.customerTotalSpent || 0)}</small></div></td>
@@ -274,10 +286,14 @@ export function SalesPage() {
     {createType && <SalesInvoiceDialog initialType={createType} onClose={() => setCreateType(null)} onCreated={invoiceCreated} />}
     {showManagement && <SalesManagementDialog onClose={() => setShowManagement(false)} />}
     {activeInvoice?.view === 'edit' && <SalesInvoiceDialog invoiceId={activeInvoice.id}
-      showActions={actionId === activeInvoice.id} deleteError={deleteMutation.error?.message}
+      showActions={false} deleteError={deleteMutation.error?.message}
       deleting={deleteMutation.isPending} onDelete={hasPermission('sales.manage') ? deleteInvoice : undefined} onPrint={() => setPrinting({ id: activeInvoice.id })}
       onOverview={() => setDocument({ id: activeInvoice.id, view: 'progress' })}
       onClose={() => setDocument(null)} onCreated={invoiceCreated} />}
+    {actionId && <SalesInvoiceDetailsDialog compact invoiceId={actionId}
+      deleting={deleteMutation.isPending}
+      onClose={() => { setActionId(''); deleteMutation.reset() }} onChanged={refreshList}
+      onDelete={deleteInvoice} deleteError={deleteMutation.error?.message} />}
     {activeInvoice?.view === 'progress' && <SalesInvoiceDetailsDialog invoiceId={activeInvoice.id}
 
       onEdit={hasPermission('sales.manage') ? () => setDocument({ id: activeInvoice.id, view: 'edit' }) : undefined}

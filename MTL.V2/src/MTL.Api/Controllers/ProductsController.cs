@@ -21,6 +21,79 @@ public sealed class ProductsController(
     : ControllerBase
 {
     [Authorize(Policy = Permissions.ProductsRead)]
+    [HttpGet("quick-counts")]
+    public async Task<IActionResult> QuickCounts(CancellationToken ct)
+    {
+        var counts = await db.Products.GroupBy(_ => 1).Select(g => new
+        {
+            all = g.Count(), available = g.Count(x => x.Availability == ProductAvailability.InStock),
+            soldOut = g.Count(x => x.Availability == ProductAvailability.OutOfStock),
+            draft = g.Count(x => x.Status == ProductStatus.Draft), failed = g.Count(x => x.SyncState == ProductSyncState.Failed)
+        }).FirstOrDefaultAsync(ct);
+        return Ok(counts ?? new { all = 0, available = 0, soldOut = 0, draft = 0, failed = 0 });
+    }
+
+    [Authorize(Policy = Permissions.ProductsManage)]
+    [HttpPut("{id:guid}/quick")]
+    public async Task<IActionResult> QuickUpdate(Guid id, QuickProductRequest request, CancellationToken ct)
+    {
+        var product = await db.Products.Include(x => x.WooLink).SingleOrDefaultAsync(x => x.Id == id, ct);
+        if (product is null) return NotFound();
+        if (product.ConcurrencyToken != request.ConcurrencyToken)
+            return Conflict(new { message = "Sản phẩm vừa thay đổi. Tải lại danh sách rồi thử lại." });
+        if (product.SyncState == ProductSyncState.PendingPush || product.SyncState == ProductSyncState.Conflict)
+            return Conflict(new { message = "Cần xử lý đồng bộ đang chờ trước khi sửa nhanh." });
+        var previous = product.SyncState;
+        switch (request.Field)
+        {
+            case "stock" when request.Availability is { } stock && Enum.IsDefined(stock):
+                if (product.TrackInventory) return BadRequest(new { message = "Hãy chỉnh số lượng tại Kiểm kê kho hàng." });
+                product.Availability = stock;
+                break;
+            case "price" when request.SalePrice is > 0 and <= 999999999999m && decimal.Truncate(request.SalePrice.Value) == request.SalePrice:
+                if (product.RegularPrice > product.SalePrice && request.SalePrice > product.RegularPrice)
+                    return BadRequest(new { message = "Giá bán vượt giá gốc. Mở chỉnh sửa đầy đủ để đổi cả hai giá." });
+                if (!(product.RegularPrice > product.SalePrice)) product.RegularPrice = request.SalePrice;
+                product.SalePrice = request.SalePrice.Value;
+                break;
+            case "date" when request.PublishedAtUtc is { } date && date <= DateTimeOffset.UtcNow:
+                product.PublishedAtUtc = date.ToUniversalTime();
+                break;
+            default: return BadRequest(new { message = "Kiểm tra giá, trạng thái kho hoặc ngày xuất bản." });
+        }
+        var linked = product.WooLink != null;
+        if (linked) product.SyncState = ProductSyncState.PendingPush;
+        product.ConcurrencyToken = Guid.NewGuid();
+        string? warning = null;
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            if (linked)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                try
+                {
+                    await wooSync.PushFieldAsync(product, request.Field, timeout.Token);
+                    product.SyncState = previous == ProductSyncState.Failed ? previous : ProductSyncState.Synced;
+                    if (previous == ProductSyncState.Failed) warning = "Đã cập nhật trường này. Cần kiểm tra lỗi đồng bộ trước đó.";
+                    else product.LastSyncedAtUtc = DateTimeOffset.UtcNow;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+                {
+                    product.SyncState = ProductSyncState.Failed;
+                    warning = "Đã lưu tại MTL. " + (ex is InvalidOperationException ? ex.Message : "Chưa xác nhận được dữ liệu WooCommerce.");
+                }
+                await db.SaveChangesAsync(CancellationToken.None);
+            }
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Dữ liệu đã thay đổi. Kiểm tra lại sản phẩm." });
+        }
+        return Ok(new { warning });
+    }
+
+    [Authorize(Policy = Permissions.ProductsRead)]
     [HttpGet]
     public async Task<ActionResult<PagedResult<ProductListItem>>> GetAll(
         [FromQuery] string? search,
@@ -99,12 +172,13 @@ public sealed class ProductsController(
         var total = await query.CountAsync(cancellationToken);
         query = sort.ToLowerInvariant() switch
         {
-            "oldest" => query.OrderBy(x => x.WooLink != null && x.WooLink.WooCreatedAtUtc.HasValue ? x.WooLink.WooCreatedAtUtc.Value : x.CreatedAtUtc).ThenBy(x => x.Name),
+            "updated" => query.OrderByDescending(x => x.UpdatedAtUtc).ThenBy(x => x.Id),
+            "oldest" => query.OrderBy(x => x.PublishedAtUtc ?? (x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null) ?? x.CreatedAtUtc).ThenBy(x => x.Name),
             "price_asc" => query.OrderBy(x => x.SalePrice).ThenBy(x => x.Name),
             "price_desc" => query.OrderByDescending(x => x.SalePrice).ThenBy(x => x.Name),
             "name_asc" => query.OrderBy(x => x.Name),
             "stock_desc" => query.OrderByDescending(x => x.StockQuantity).ThenBy(x => x.Name),
-            _ => query.OrderByDescending(x => x.WooLink != null && x.WooLink.WooCreatedAtUtc.HasValue ? x.WooLink.WooCreatedAtUtc.Value : x.CreatedAtUtc).ThenBy(x => x.Name)
+            _ => query.OrderByDescending(x => x.PublishedAtUtc ?? (x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null) ?? x.CreatedAtUtc).ThenBy(x => x.Name)
         };
 
         var rows = await query
@@ -768,6 +842,8 @@ public sealed class ProductsController(
         ProductTagCollection.Deserialize(x.TagsJson),
         x.PublishedAtUtc ?? x.WooLink?.WooCreatedAtUtc ?? x.CreatedAtUtc);
 }
+
+public sealed record QuickProductRequest(Guid ConcurrencyToken, string Field, ProductAvailability? Availability, decimal? SalePrice, DateTimeOffset? PublishedAtUtc);
 
 public sealed record SaveProductRequest(
     string? Sku,

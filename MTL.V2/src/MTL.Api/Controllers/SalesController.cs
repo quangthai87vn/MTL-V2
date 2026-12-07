@@ -45,12 +45,22 @@ public sealed class SalesController(
         [FromQuery] SalesOrderStatus? salesOrderStatus = null,
         [FromQuery] DocumentPaymentStatus? paymentStatus = null,
         [FromQuery] bool outstandingOnly = false,
-        [FromQuery] string? debtStatus = null)
+        [FromQuery] string? debtStatus = null,
+        [FromQuery] string? recordView = null)
     {
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 100);
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var query = db.SalesInvoices.AsNoTracking();
+        var archived = ArchivedInvoiceIds();
+        query = recordView switch
+        {
+            "archived" => query.Where(x => archived.Contains(x.Id.ToString())),
+            "cancelled" => query.Where(x => x.RepairStatus == RepairStatus.Cancelled || x.SalesOrderStatus == SalesOrderStatus.Cancelled),
+            "returned" => query.Where(x => x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Returned),
+            "active" => query.Where(x => !archived.Contains(x.Id.ToString())),
+            _ => query
+        };
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -2607,6 +2617,34 @@ public sealed class SalesController(
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
+    }
+
+    private IQueryable<string?> ArchivedInvoiceIds() => db.AuditLogs
+        .Where(log => log.CompanyId == currentUser.CompanyId && log.EntityType == nameof(SalesInvoice)
+            && log.Action == "Archive" && log.EntityId != null)
+        .Select(log => log.EntityId);
+
+    [Authorize(Policy = Permissions.SalesManage)]
+    [HttpPost("{id:guid}/archive")]
+    public async Task<IActionResult> Archive(Guid id, CancellationToken cancellationToken)
+    {
+        var invoice = await db.SalesInvoices.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id
+            && x.CompanyId == currentUser.CompanyId, cancellationToken);
+        if (invoice is null) return NotFound();
+        var closed = invoice.Type == SalesInvoiceType.Repair
+            ? invoice.RepairStatus == RepairStatus.Cancelled
+            : invoice.SalesOrderStatus is SalesOrderStatus.Returned or SalesOrderStatus.Cancelled;
+        if (!closed) return Conflict(new { message = "Chỉ lưu trữ phiếu đã hủy hoặc đơn đã trả hàng." });
+        if (!await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken))
+        {
+            db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog
+            {
+                CompanyId = invoice.CompanyId, UserId = currentUser.UserId, Action = "Archive",
+                EntityType = nameof(SalesInvoice), EntityId = id.ToString(), ChangesJson = "{}"
+            });
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        return NoContent();
     }
 
     [Authorize(Policy = Permissions.SalesManage)]

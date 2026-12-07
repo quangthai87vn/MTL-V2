@@ -38,6 +38,7 @@ import { api, apiFetch, ApiError } from '../lib/api'
 import type { MediaItem, MediaPage, ProductDetails, ProductFilterOptions, ProductImage, ProductTag } from '../types'
 
 type ProductEditorDialogProps = {
+  duplicate?: boolean
   productId?: string
   filterOptions?: ProductFilterOptions
   onClose: () => void
@@ -66,7 +67,7 @@ const emptyProduct: ProductDetails = {
   catalogVisibility: 'Visible',
 }
 
-export function ProductEditorDialog({ productId, filterOptions, onClose, onSaved, onDeleted }: ProductEditorDialogProps) {
+export function ProductEditorDialog({ duplicate, productId, filterOptions, onClose, onSaved, onDeleted }: ProductEditorDialogProps) {
   const query = useQuery({
     queryKey: ['product-details', productId],
     queryFn: () => api.get<ProductDetails>(`/api/products/${productId}`),
@@ -83,7 +84,11 @@ export function ProductEditorDialog({ productId, filterOptions, onClose, onSaved
     return <div className="modal-backdrop"><div className="product-editor-modal editor-loading"><div className="form-alert">{query.error.message}</div><button className="secondary-button" onClick={onClose}>Đóng</button></div></div>
   }
 
-  return <ProductEditorForm key={query.data?.concurrencyToken ?? 'new'} product={query.data ?? emptyProduct} filterOptions={filterOptions} onClose={onClose} onSaved={onSaved} onDeleted={onDeleted} />
+  return <ProductEditorForm key={query.data?.concurrencyToken ?? 'new'} product={duplicate && query.data ? {
+    ...query.data, id: '', sku: '', name: query.data.name + ' (bản sao)', slug: '', status: 'Draft',
+    syncState: 'NotLinked', concurrencyToken: '', wooProductId: undefined, wooPermalink: undefined,
+    publishedAtUtc: undefined, stockQuantity: 0, availability: 'OutOfStock',
+  } : query.data ?? emptyProduct} filterOptions={filterOptions} onClose={onClose} onSaved={onSaved} onDeleted={onDeleted} />
 }
 
 function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted }: { product: ProductDetails; filterOptions?: ProductFilterOptions; onClose: () => void; onSaved: (product: ProductDetails, wasEditing: boolean) => void; onDeleted: () => void }) {
@@ -123,7 +128,8 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
     const payload = {
       name: String(form.get('name') ?? '').trim(),
       slug: String(form.get('slug') ?? '').trim() || createSeoSlug(String(form.get('name') ?? '')),
-      publishedAtUtc: publishedAt ? new Date(publishedAt).toISOString() : null,
+      publishedAtUtc: product.publishedAtUtc && publishedAt === toDateTimeLocal(product.publishedAtUtc)
+        ? product.publishedAtUtc : publishedAt ? new Date(publishedAt).toISOString() : null,
       brand: String(form.get('brand') ?? '').trim() || null,
       categoryName: primaryCategory?.name ?? null,
       wooCategoryId: primaryCategory?.wooCategoryId ?? null,
@@ -331,7 +337,7 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
                 <input type="datetime-local" value={publishedAt} onChange={(event) => setPublishedAt(event.target.value)} aria-label="Ngày giờ xuất bản" />
               </label>
             </div>
-            <div className="woo-editor-state"><span className={product.wooProductId ? 'connected' : ''} /><div><strong>{product.wooProductId ? `Woo #${product.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{product.syncState === 'Synced' ? 'Dữ liệu đã đồng bộ' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
+            <div className="woo-editor-state"><span className={product.syncState === 'Synced' ? 'connected' : ''} /><div><strong>{product.wooProductId ? `Woo #${product.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{product.syncState === 'Failed' ? 'Đồng bộ lỗi · Kiểm tra lại trên Woo' : product.syncState === 'Synced' ? 'Lần đồng bộ trước thành công' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
             <div className="publish-actions">
               {isEditing && <button type="button" className="publish-trash" onClick={() => void remove()} disabled={saving || deleting}><Trash2 size={15} /> {deleting ? 'Đang xóa…' : 'Bỏ vào thùng rác'}</button>}
               <button className="primary-button editor-save" disabled={saving || deleting}><Save size={17} /> {saving ? 'Đang lưu…' : isEditing ? 'Cập nhật' : 'Đăng sản phẩm'}</button>

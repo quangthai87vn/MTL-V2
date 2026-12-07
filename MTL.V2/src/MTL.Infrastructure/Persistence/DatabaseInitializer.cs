@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MTL.Domain.Companies;
+using MTL.Domain.Finance;
 using MTL.Domain.Identity;
 using MTL.Domain.Sales;
 using MTL.Infrastructure.Identity;
@@ -34,6 +35,17 @@ public sealed class DatabaseInitializer(
                 Website = "https://mytholaptop.vn"
             };
             db.Companies.Add(company);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        if (options.CreatePreviewCashAccount && !await db.PaymentAccounts.IgnoreQueryFilters()
+            .AnyAsync(account => account.CompanyId == company.Id && account.AccountType == FinancialAccountType.Cash, cancellationToken))
+        {
+            db.PaymentAccounts.Add(new PaymentAccount
+            {
+                CompanyId = company.Id, Name = "Quỹ tiền mặt", Code = "PREVIEW-CASH",
+                AccountType = FinancialAccountType.Cash, OpeningBalance = 0m
+            });
             await db.SaveChangesAsync(cancellationToken);
         }
 

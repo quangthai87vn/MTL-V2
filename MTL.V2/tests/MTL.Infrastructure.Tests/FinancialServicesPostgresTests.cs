@@ -987,7 +987,19 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(fee > deposit, debt.Items.Any(row => row.Id == created.Id));
         var summary = Assert.IsType<SalesSummary>(Assert.IsType<OkObjectResult>((await controller.GetSummary(CancellationToken.None)).Result).Value);
         Assert.Equal(baseline.Outstanding + Math.Max(0, fee - deposit), summary.Outstanding);
-        if (cancel) return;
+        if (cancel)
+        {
+            Assert.IsType<NoContentResult>(await controller.Archive(created.Id, CancellationToken.None));
+            Assert.IsType<NoContentResult>(await controller.Archive(created.Id, CancellationToken.None));
+            foreach (var view in new[] { "active", "cancelled", "archived", "returned" })
+            {
+                var resultPage = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(
+                    (await controller.GetAll(null,null,null,null,null,null,null,null,null, recordView: view)).Result).Value);
+                Assert.Equal(view is "cancelled" or "archived", resultPage.Items.Any(row => row.Id == created.Id));
+            }
+            return;
+        }
+        Assert.IsType<ConflictObjectResult>(await controller.Archive(created.Id, CancellationToken.None));
         controller.Request.Headers["Idempotency-Key"] = "stop-deliver";
         var result = await controller.DeliverRepair(created.Id, new DeliverRepairRequest(null,
             fee > deposit ? [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, fee - deposit, null, null, null)] : [],

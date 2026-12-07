@@ -42,3 +42,10 @@ Tài khoản quản trị đầu tiên được tạo từ `MTL_ADMIN_EMAIL` và
 Xem [kiến trúc](docs/ARCHITECTURE.md), [mô hình dữ liệu](docs/DATA_MODEL.md), [triển khai](docs/DEPLOYMENT.md), [migrate từ hệ thống cũ](docs/MIGRATION_FROM_V1.md) và [lộ trình](docs/ROADMAP.md).
 
 
+## Cập nhật ngày 07/12/2026
+
+- Trong **Sản phẩm**, bấm trạng thái kho, giá bán hoặc ngày xuất bản trên thẻ hay danh sách để sửa nhanh. Có thể chọn nhiều sản phẩm để đổi trạng thái kho. Với sản phẩm quản lý theo số lượng, cập nhật qua nghiệp vụ kho.
+- Ngày xuất bản dùng giờ Việt Nam. Ảnh hết hàng được làm mờ, nhãn kho vẫn rõ. Dùng bộ lọc nhanh để tìm hàng hết, bản nháp và lỗi đồng bộ.
+- Với sản phẩm liên kết, thao tác lưu gửi thay đổi sang WooCommerce và đọc lại để đối chiếu. Nếu có cảnh báo, kiểm tra giá trị trên Woo trước khi đồng bộ lại. Bản local có thể kết nối website thật.
+- Trong **Bán hàng**, dùng bộ lọc để tra cứu phiếu đã hủy, trả hàng hoặc lưu trữ. Lưu trữ giữ lịch sử phiếu và không hoàn tiền hay đảo giao dịch.
+

@@ -32,6 +32,7 @@ public sealed class WooCommerceRequestException(
 public interface IWooProductSyncService
 {
     Task<WooSyncResult> PullAllAsync(CancellationToken cancellationToken = default);
+    Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken);
     Task PushAsync(Guid productId, CancellationToken cancellationToken = default);
     Task PushAsync(Product product, CancellationToken cancellationToken = default);
     Task DeleteAsync(Guid productId, bool force = false, CancellationToken cancellationToken = default);
@@ -104,6 +105,12 @@ public sealed class WooProductSyncService(
                                 .Include(x => x.CategoryAssignments)
                                 .Include(x => x.Images)
                                 .SingleOrDefaultAsync(x => x.Sku == woo.Sku, cancellationToken);
+                        }
+
+                        if (product?.SyncState is ProductSyncState.PendingPush or ProductSyncState.Failed or ProductSyncState.Conflict)
+                        {
+                            errors.Add($"Woo #{woo.Id}: giữ thay đổi tại MTL đang chờ đồng bộ.");
+                            continue;
                         }
 
                         if (product is null)
@@ -212,7 +219,7 @@ public sealed class WooProductSyncService(
         {
             name = product.Name,
             slug = product.Slug,
-            date_created_gmt = product.PublishedAtUtc?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture),
+            date_created_gmt = product.PublishedAtUtc?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture),
             sku = IsGeneratedSku(product.Sku) ? null : product.Sku,
             status = product.Status == ProductStatus.Active ? "publish" : "draft",
             catalog_visibility = product.CatalogVisibility switch
@@ -271,15 +278,129 @@ public sealed class WooProductSyncService(
         var woo = await response.Content.ReadFromJsonAsync<WooProductDto>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("WooCommerce trả về dữ liệu không hợp lệ.");
 
-        await SavePushResultAsync(product, woo, cancellationToken);
+        // A successful PUT can echo values that were not persisted by a WordPress hook.
+        if (product.WooLink is not null)
+        {
+            try
+            {
+                if (woo.Id != wooProductId)
+                    throw new InvalidOperationException("Mã sản phẩm trả về không khớp.");
+                var stored = await ReadBackAsync(woo.Id, cancellationToken);
+                var correction = new Dictionary<string, string>();
+                if (stored.StockStatus != payload.stock_status)
+                    correction["stock_status"] = payload.stock_status;
+                if (product.PublishedAtUtc is { } requested && stored.DateCreatedGmt?.ToUnixTimeSeconds() != requested.ToUnixTimeSeconds())
+                    correction["date_created_gmt"] = payload.date_created_gmt!;
+
+                // Retry only the two absolute fields on the existing resource. Never replay creation.
+                if (correction.Count > 0 && !(stored.DateModifiedGmt > woo.DateModifiedGmt))
+                {
+                    await Task.Delay(400, cancellationToken);
+                    var version = await db.Products.AsNoTracking().Where(x => x.Id == product.Id)
+                        .Select(x => x.ConcurrencyToken).SingleAsync(cancellationToken);
+                    if (version != product.ConcurrencyToken)
+                        throw new InvalidOperationException("Sản phẩm đã được sửa trong lúc đồng bộ.");
+                    using var retry = await httpClient.PostAsJsonAsync(
+                        $"wp-json/wc/v3/products/{woo.Id}?_mtl={Guid.NewGuid():N}", correction, JsonOptions, cancellationToken);
+                    await EnsureWooSuccessAsync(retry, $"Cập nhật lại Woo #{woo.Id}", cancellationToken);
+                    stored = await ReadBackAsync(woo.Id, cancellationToken);
+                }
+                woo.StockStatus = stored.StockStatus;
+                woo.DateCreatedGmt = stored.DateCreatedGmt;
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested &&
+                ex is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
+            {
+                product.SyncState = ProductSyncState.Failed;
+                await db.SaveChangesAsync(cancellationToken);
+                throw new WooCommerceRequestException($"Woo #{wooProductId} đã nhận yêu cầu nhưng chưa xác minh được dữ liệu. Hãy kiểm tra lại trên WordPress.",
+                    HttpStatusCode.BadGateway, "woo_verify_failed", ex);
+            }
+        }
+
+        var differences = new List<string>();
+        if (woo.StockStatus != payload.stock_status)
+            differences.Add($"trạng thái kho yêu cầu {payload.stock_status}, Woo trả về {woo.StockStatus ?? "trống"}");
+        if (product.PublishedAtUtc is { } expected && expected.ToUnixTimeSeconds() != woo.DateCreatedGmt?.ToUnixTimeSeconds())
+            differences.Add($"ngày xuất bản yêu cầu {expected.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm:ss}, Woo trả về {woo.DateCreatedGmt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "trống"} (giờ Việt Nam)");
+        await SavePushResultAsync(product, woo, differences.Count == 0, cancellationToken);
+        if (differences.Count > 0)
+            throw new WooCommerceRequestException($"Woo #{woo.Id} chưa khớp: {string.Join(". ", differences)}.",
+                HttpStatusCode.Conflict, "woo_fields_mismatch");
+    }
+
+    public async Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken)
+    {
+        var id = product.WooLink!.WooProductId;
+        ConfigureClient(await GetConnectionAsync(cancellationToken));
+        var changes = new Dictionary<string, string>();
+        switch (field)
+        {
+            case "stock":
+                changes["stock_status"] = product.Availability switch
+                {
+                    ProductAvailability.InStock => "instock",
+                    ProductAvailability.OnBackorder => "onbackorder",
+                    _ => "outofstock"
+                };
+                break;
+            case "price":
+                if (product.RegularPrice > product.SalePrice)
+                    changes["sale_price"] = product.SalePrice.ToString("0", CultureInfo.InvariantCulture);
+                else
+                {
+                    changes["regular_price"] = product.SalePrice.ToString("0", CultureInfo.InvariantCulture);
+                    changes["sale_price"] = "";
+                }
+                break;
+            case "date":
+                changes["date_created_gmt"] = product.PublishedAtUtc!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(field));
+        }
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(400, cancellationToken);
+            using var response = await httpClient.PostAsJsonAsync($"wp-json/wc/v3/products/{id}?_mtl={Guid.NewGuid():N}", changes, JsonOptions, cancellationToken);
+            await EnsureWooSuccessAsync(response, $"Cập nhật Woo #{id}", cancellationToken);
+            var stored = await ReadBackAsync(id, cancellationToken);
+            var matches = field switch
+            {
+                "stock" => stored.StockStatus == changes["stock_status"],
+                "price" => ParseMoney(stored.Price) == product.SalePrice &&
+                    (changes["sale_price"] == "" ? string.IsNullOrEmpty(stored.SalePrice) && ParseMoney(stored.RegularPrice) == product.SalePrice
+                        : ParseMoney(stored.SalePrice) == product.SalePrice),
+                _ => stored.DateCreatedGmt?.ToUnixTimeSeconds() == product.PublishedAtUtc?.ToUnixTimeSeconds()
+            };
+            if (!matches) continue;
+            if (field == "date") product.WooLink.WooCreatedAtUtc = stored.DateCreatedGmt;
+            product.WooLink.LastPushedAtUtc = DateTimeOffset.UtcNow;
+            return;
+        }
+        throw new InvalidOperationException($"Woo #{id} chưa xác nhận giá trị mới. Kiểm tra lại trên website.");
+    }
+
+    private async Task<WooProductDto> ReadBackAsync(long id, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            $"wp-json/wc/v3/products/{id}?context=edit&_fields=id,stock_status,date_created_gmt,date_modified_gmt,price,regular_price,sale_price&_mtl={Guid.NewGuid():N}");
+        request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
+        using var response = await httpClient.SendAsync(request, cancellationToken);
+        await EnsureWooSuccessAsync(response, "Kiểm tra sau khi cập nhật", cancellationToken);
+        var stored = await response.Content.ReadFromJsonAsync<WooProductDto>(JsonOptions, cancellationToken);
+        if (stored is null || stored.Id != id || string.IsNullOrWhiteSpace(stored.StockStatus))
+            throw new InvalidOperationException("WooCommerce trả về sản phẩm không hợp lệ.");
+        return stored;
     }
 
     private async Task SavePushResultAsync(
         Product product,
         WooProductDto woo,
+        bool verified,
         CancellationToken cancellationToken)
     {
-        ApplyPushResult(product, woo);
+        var requestedDate = product.PublishedAtUtc;
+        ApplyPushResult(product, woo, verified);
         try
         {
             await db.SaveChangesAsync(cancellationToken);
@@ -295,7 +416,8 @@ public sealed class WooProductSyncService(
                 .Include(item => item.CategoryAssignments)
                 .Include(item => item.Images)
                 .SingleAsync(item => item.Id == product.Id, cancellationToken);
-            ApplyPushResult(current, woo);
+            var changed = current.Availability != product.Availability || current.PublishedAtUtc != requestedDate;
+            ApplyPushResult(current, woo, verified && !changed);
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
@@ -312,10 +434,13 @@ public sealed class WooProductSyncService(
                     $"Không thể lưu kết quả đồng bộ WooCommerce sau khi tải lại dữ liệu. Xung đột: {conflicts}.",
                     retryException);
             }
+            if (changed)
+                throw new WooCommerceRequestException("Trạng thái kho hoặc ngày xuất bản đã thay đổi trong lúc đồng bộ. Hãy tải lại sản phẩm.",
+                    HttpStatusCode.Conflict, "woo_concurrent_update");
         }
     }
 
-    private void ApplyPushResult(Product product, WooProductDto woo)
+    private void ApplyPushResult(Product product, WooProductDto woo, bool verified)
     {
         if (product.WooLink is null)
         {
@@ -335,8 +460,13 @@ public sealed class WooProductSyncService(
 
         product.WooLink.WooPermalink = woo.Permalink;
         product.WooLink.WooCreatedAtUtc = woo.DateCreatedGmt;
+        if (!verified)
+        {
+            product.SyncState = ProductSyncState.Failed;
+            return;
+        }
         product.Slug = woo.Slug ?? product.Slug;
-        product.PublishedAtUtc = woo.DateCreatedGmt ?? product.PublishedAtUtc;
+        product.PublishedAtUtc ??= woo.DateCreatedGmt;
         product.WooLink.LastPushedAtUtc = DateTimeOffset.UtcNow;
         SyncProductCategories(product, woo.Categories);
         SyncProductImages(product, woo.Images);
@@ -468,7 +598,7 @@ public sealed class WooProductSyncService(
                 "woocommerce_credentials_unreadable",
                 exception);
         }
-        httpClient.BaseAddress = baseUri;
+        if (httpClient.BaseAddress != baseUri) httpClient.BaseAddress = baseUri;
         httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
             "Basic",
             Convert.ToBase64String(Encoding.UTF8.GetBytes($"{key}:{secret}")));
