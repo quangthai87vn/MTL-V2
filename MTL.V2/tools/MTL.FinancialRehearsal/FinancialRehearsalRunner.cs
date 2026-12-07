@@ -167,7 +167,10 @@ public sealed class FinancialRehearsalRunner
             "20261205091803_AddP1SalesWorkflow",
             "20261205093731_AddP1RepairWorkflow"
         };
-        var latestMigration = appliedMigrations.LastOrDefault();
+        // These two additive migrations only create MarketingEntries and seed role claims.
+        // Still require a recognized financial schema and reject any other newer migration.
+        var latestMigration = appliedMigrations.LastOrDefault(id => id is not
+            ("20261207120000_Marketing" or "20261207121000_MarketingRoleClaims"));
         if (latestMigration is null || !allowedLatestMigrations.Contains(latestMigration))
         {
             throw new InvalidOperationException(
