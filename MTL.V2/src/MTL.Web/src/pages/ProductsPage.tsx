@@ -1,3 +1,4 @@
+import { MarketingLink } from '../components/MarketingLink'
 import {
   AlertTriangle,
   CalendarDays,
@@ -351,7 +352,7 @@ function ProductTable({ onQuick, products, isLoading, canPush, canEdit, selected
         <td>{product.brand || '—'}</td>
         <td><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
         <td><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge></td>
-        <td><div className="product-row-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
+        <td><div className="product-row-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
       </tr>
     })}
   </tbody></table></div>
@@ -387,7 +388,7 @@ function ProductCards({ onQuick, products, isLoading, canPush, canEdit, selected
         <ProductWarnings product={product} />
         <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={!canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
       </div>
-      <footer className="product-card-footer"><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button><span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span><span className="card-actions">{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
+      <footer className="product-card-footer"><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button><span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span><span className="card-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }

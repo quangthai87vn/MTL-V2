@@ -22,6 +22,7 @@ public sealed class AppDbContext(
     ICurrentUser currentUser)
     : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
+    public DbSet<MarketingEntry> MarketingEntries => Set<MarketingEntry>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
@@ -454,6 +455,13 @@ public sealed class AppDbContext(
             entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
             entity.HasIndex(x => new { x.CompanyId, x.ExternalId }).IsUnique().HasFilter("\"ExternalId\" IS NOT NULL");
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+        });
+
+        builder.Entity<MarketingEntry>(entity =>
+        {
+            ConfigureCompanyOwned(entity, x => x.Key, 128);
+            entity.Property(x => x.UpdatedAtUtc).IsConcurrencyToken();
+            entity.HasIndex(x => new { x.CompanyId, x.CampaignId, x.Day });
         });
 
         builder.Entity<AuditLog>(entity =>

@@ -1,3 +1,4 @@
+import { MarketingPage } from './pages/MarketingPage'
 import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
@@ -46,6 +47,7 @@ export function App() {
         <Route path="trade-ins" element={<TradeInsPage />} />
         <Route path="purchases" element={<PurchasesPage />} />
         <Route path="inventory" element={<ModulePlaceholderPage module="inventory" />} />
+        <Route path="marketing" element={<MarketingPage />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>

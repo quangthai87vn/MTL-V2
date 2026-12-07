@@ -1,0 +1,64 @@
+@media screen {
+  .report-print-area { display: none !important; }
+}
+
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+
+  body:has(.report-print-area) *:not(.report-print-area, .report-print-area *, :has(.report-print-area)) {
+    display: none !important;
+  }
+
+  html:has(.report-print-area),
+  body:has(.report-print-area),
+  body *:has(.report-print-area),
+  .report-print-area {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: white !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  .report-print-area {
+    font: 9pt/1.35 Arial, sans-serif;
+    color: black;
+  }
+
+  .report-print-area :is(h1, h2) {
+    break-after: avoid;
+    margin: 0 0 3mm;
+    color: black;
+  }
+
+  .report-print-area h1 { font-size: 16pt; }
+  .report-print-area h2 { font-size: 12pt; }
+  .report-print-area table {
+    width: 100%;
+    margin-bottom: 6mm;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font: inherit;
+  }
+
+  .report-print-area thead { display: table-header-group; }
+  .report-print-area tr { break-inside: avoid; }
+  .report-print-area :is(th, td) {
+    position: static;
+    padding: 1.5mm;
+    border: 1px solid #888;
+    color: black;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    vertical-align: top;
+  }
+}

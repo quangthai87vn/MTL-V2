@@ -169,7 +169,7 @@ export type SalesInvoice = {
   repairDeviceModel?: string
   expectedReturnAtUtc?: string
   repairStatus?: RepairStatus
-  machines?: {model:string;completedAtUtc?:string;deliveredAtUtc?:string}[]
+  machines?: {model:string;repairStartedAtUtc?:string;completedAtUtc?:string;deliveredAtUtc?:string}[]
   repairDeviceCount: number
   repairPendingCount: number
   repairReadyCount: number
@@ -179,6 +179,7 @@ export type SalesInvoice = {
   customerTotalSpent: number
   customerInvoiceCount: number
   updatedAtUtc: string
+  updatedByName?: string
   installmentProvider?: string
   paymentSources: SalesPaymentSource[]
 }

@@ -1,3 +1,4 @@
+import { MarketingLink } from '../components/MarketingLink'
 import { awaitsPickup } from './RepairPickupDialog'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { InvoiceTabs } from './InvoiceTabs'
@@ -905,6 +906,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
         <div><button type="button" className="secondary-button" disabled={progressBusy || deleting} onClick={onClose}>Đóng</button>
+          {invoiceId && invoiceType === 'Repair' && <MarketingLink repair={invoiceId}/> }
           {invoiceId && pickupReady && <button type="button" className="primary-button" disabled={progressBusy || reviewing || createMutation.isPending} onClick={pickupFromEditor}>Trả máy</button>}
           {invoiceId && onPrint && <button type="button" className="secondary-button" disabled={progressBusy || createMutation.isPending}
             onClick={() => { if (!dirty.current || window.confirm('In bản đã lưu? Thay đổi chưa lưu sẽ không có trên phiếu in.')) onPrint() }}>

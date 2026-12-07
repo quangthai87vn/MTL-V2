@@ -33,6 +33,7 @@ public sealed partial class SalesController(
         var start = new DateTimeOffset(local.Date, local.Offset).ToUniversalTime();
         var end = start.AddDays(1);
         var repair = q.Where(x => x.Type == SalesInvoiceType.Repair);
+        var balances = CoreBalances();
         return key switch
         {
             "sale" => q.Where(x => x.Type == SalesInvoiceType.Sale),
@@ -46,17 +47,19 @@ public sealed partial class SalesController(
             "working" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Diagnosing || m.Status == RepairStatus.Quoted ||
                 m.Status == RepairStatus.AwaitingCustomerApproval || m.Status == RepairStatus.Repairing ||
                 m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts)),
-            "pickup" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Stopped ||
+            "pickup" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
                 m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn)),
-            "busy" => repair.Where(x => x.Repairs.Any() && x.RepairStatus != RepairStatus.Stopped && x.RepairStatus != RepairStatus.Delivered &&
-                x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled),
-            "done" => q.Where(x => x.DeliveredAtUtc >= start && x.DeliveredAtUtc < end &&
-                ((x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
-                (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned)))),
+            "busy" => repair.Where(x => x.Repairs.Any(m => m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled)),
+            "completed" => q.Where(x => (x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
+                (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned))),
+            "done" => FilterQuick(q, "completed").Where(x => x.DeliveredAtUtc >= start && x.DeliveredAtUtc < end),
+            "debt" => financialPayments.IsFinancialCoreWriter
+                ? q.Where(x => balances.Any(p => p.Id == x.Id && p.Settled < p.TotalAmount))
+                : q.Where(x => x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned &&
+                    x.RepairStatus != RepairStatus.Cancelled && x.PaidAmount < x.TotalAmount),
             "paid" => financialPayments.IsFinancialCoreWriter
-                ? q.Where(x => db.FinancialPayments.Any(p => p.Direction == PaymentDirection.Inbound &&
-                    p.Status != PaymentStatus.Reversed && p.Status != PaymentStatus.Failed && p.PaidAtUtc >= start && p.PaidAtUtc < end &&
-                    p.SalesAllocations.Any(a => a.Status == FinancialRecordStatus.Posted && a.SalesInvoiceId == x.Id)))
+                ? q.Where(x => ValidCoreSalesAllocations(db).Any(a => a.SalesInvoiceId == x.Id &&
+                    a.Payment.Direction == PaymentDirection.Inbound && a.Payment.PaidAtUtc >= start && a.Payment.PaidAtUtc < end))
                 : q.Where(x => db.SalesPayments.Any(p => p.SalesInvoiceId == x.Id && p.PaidAtUtc >= start && p.PaidAtUtc < end)),
             "closed" => q.Where(x => x.RepairStatus == RepairStatus.Cancelled || x.SalesOrderStatus == SalesOrderStatus.Cancelled ||
                 x.SalesOrderStatus == SalesOrderStatus.Returned),
@@ -72,13 +75,17 @@ public sealed partial class SalesController(
         var all = db.SalesInvoices.AsNoTracking();
         var active = all.Where(x => !ids.Contains(x.Id.ToString()));
         var counts = new Dictionary<string, int>();
-        foreach (var key in new[] { "all", "sale", "repair", "received", "working", "pickup", "late", "closed" })
+        foreach (var key in new[] { "all", "sale", "repair", "received", "working", "pickup", "late", "closed",
+            "completed", "done", "paid", "debt", "busy" })
             counts[key] = await FilterQuick(active, key).CountAsync(ct);
         counts["archived"] = await all.CountAsync(x => ids.Contains(x.Id.ToString()), ct);
-        counts["debt"] = financialPayments.IsFinancialCoreWriter
-            ? await CoreBalances().CountAsync(p => p.Settled < p.TotalAmount && !ids.Contains(p.Id.ToString()), ct)
-            : await active.CountAsync(x => x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned &&
-                x.RepairStatus != RepairStatus.Cancelled && x.PaidAmount < x.TotalAmount, ct);
+        var machines = FilterQuick(active, "repair").SelectMany(x => x.Repairs);
+        counts["workingMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Diagnosing ||
+            m.Status == RepairStatus.Quoted || m.Status == RepairStatus.AwaitingCustomerApproval ||
+            m.Status == RepairStatus.Repairing || m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts, ct);
+        counts["waitingMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
+            m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn, ct);
+        counts["receivedMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Received, ct);
         return Ok(counts);
     }
 
@@ -438,7 +445,7 @@ public sealed partial class SalesController(
         else if (string.Equals(repairProgress, "returned", StringComparison.OrdinalIgnoreCase) || string.Equals(repairProgress, "processed", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned);
 
-        var total = await query.CountAsync(cancellationToken);
+        var (total, totals) = await GetSalesTotalsAsync(query, useFinancialCore, cancellationToken);
         var amounts = CoreBalances();
         System.Linq.Expressions.Expression<Func<SalesInvoice, decimal>> debt = useFinancialCore
             ? x => amounts.Where(b => b.Id == x.Id).Select(b => b.TotalAmount > b.Settled ? b.TotalAmount - b.Settled : 0m).FirstOrDefault()
@@ -483,8 +490,15 @@ public sealed partial class SalesController(
                     : x.PaidAmount > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid,
                 DeliveredAtUtc = x.DeliveredAtUtc,
                 CreatedByUserId = x.CreatedByUserId,
+                UpdatedByName = db.AuditLogs
+                    .Where(log => log.CompanyId == x.CompanyId && log.EntityType == nameof(SalesInvoice)
+                        && log.EntityId == x.Id.ToString() && log.Action == nameof(EntityState.Modified))
+                    .OrderByDescending(log => log.OccurredAtUtc).ThenByDescending(log => log.Id)
+                    .Select(log => db.Users.Where(user => user.Id == log.UserId)
+                        .Select(user => user.FullName).FirstOrDefault())
+                    .FirstOrDefault(),
                 Machines = x.Repairs.OrderBy(m => m.CreatedAtUtc).ThenBy(m => m.Id)
-                    .Select(m => new MachineDates(m.DeviceModel, m.CompletedAtUtc,
+                    .Select(m => new MachineDates(m.DeviceModel, m.RepairStartedAtUtc, m.CompletedAtUtc,
                         m.Status == RepairStatus.Delivered || m.Status == RepairStatus.Returned ? m.DeliveredAtUtc : null)).ToList(),
                 RepairDeviceCount = x.Repairs.Count,
                 RepairPendingCount = x.Repairs.Count(m => m.Status != RepairStatus.Stopped && m.Status != RepairStatus.AwaitingPickup &&
@@ -630,7 +644,45 @@ public sealed partial class SalesController(
                 : item).ToList();
         }
 
-        return Ok(new PagedResult<SalesInvoiceListItem>(items, total, page, pageSize));
+        return Ok(new PagedResult<SalesInvoiceListItem>(items, total, page, pageSize) { Totals = totals });
+    }
+
+    private async Task<(int Count, object Totals)> GetSalesTotalsAsync(
+        IQueryable<SalesInvoice> query, bool useFinancialCore, CancellationToken cancellationToken)
+    {
+        var allocations = ValidCoreSalesAllocations(db);
+        var rows = query.Select(x => new
+        {
+            Returned = x.SalesOrderStatus == SalesOrderStatus.Returned,
+            Total = x.RepairStatus == RepairStatus.Cancelled ? 0m :
+                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
+                    ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
+                    : x.TotalAmount,
+            Paid = useFinancialCore && x.RepairStatus != RepairStatus.Stopped &&
+                x.RepairStatus != RepairStatus.Returned && x.RepairStatus != RepairStatus.Cancelled
+                ? (allocations.Where(a => a.SalesInvoiceId == x.Id).Sum(a => (decimal?)a.Amount) ?? 0m)
+                : x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Delivered ||
+                    x.RepairStatus == RepairStatus.Returned ? x.PaidAmount : 0m,
+            LegacyOutstanding = x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned
+                ? x.TotalAmount - x.PaidAmount : x.TotalAmount
+        });
+
+        var result = await rows.GroupBy(x => 1).Select(g => new
+        {
+            Count = g.Count(),
+            Total = g.Sum(x => x.Total),
+            Paid = g.Sum(x => useFinancialCore && x.Returned ? 0m : x.Paid),
+            Outstanding = g.Sum(x => !useFinancialCore ? x.LegacyOutstanding :
+                x.Returned || x.Total <= x.Paid ? 0m : x.Total - x.Paid)
+        }).SingleOrDefaultAsync(cancellationToken);
+
+        return (result?.Count ?? 0, new
+        {
+            totalAmount = result?.Total ?? 0m,
+            paidAmount = result?.Paid ?? 0m,
+            outstandingAmount = result?.Outstanding ?? 0m
+        });
     }
 
     [Authorize(Policy = Permissions.SalesRead)]
@@ -675,11 +727,11 @@ public sealed partial class SalesController(
         var utcStart = localStart.ToUniversalTime();
         var utcEnd = localStart.AddDays(1).ToUniversalTime();
 
-        var invoiceTotalToday = await db.SalesInvoices
-            .Where(x =>
-                x.DeliveredAtUtc.HasValue && x.DeliveredAtUtc.Value >= utcStart && x.DeliveredAtUtc.Value < utcEnd &&
-                ((x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
-                 (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned))))
+        var archived = ArchivedInvoiceIds();
+        var active = db.SalesInvoices.AsNoTracking().Where(x => !archived.Contains(x.Id.ToString()));
+        var activeIds = active.Select(x => x.Id);
+        var invoiceTotalToday = await FilterQuick(active, "completed")
+            .Where(x => x.DeliveredAtUtc >= utcStart && x.DeliveredAtUtc < utcEnd)
             .SumAsync(x => (decimal?)(x.RepairStatus == RepairStatus.Cancelled ? 0m :
                 x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
                 ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
@@ -688,30 +740,25 @@ public sealed partial class SalesController(
         decimal outstanding;
         if (financialPayments.IsFinancialCoreWriter)
         {
-            collectedToday = await db.FinancialPayments.AsNoTracking()
-                .Where(payment =>
-                    payment.Direction == PaymentDirection.Inbound &&
-                    payment.Status != PaymentStatus.Reversed &&
-                    payment.Status != PaymentStatus.Failed &&
-                    payment.PaidAtUtc >= utcStart &&
-                    payment.PaidAtUtc < utcEnd &&
-                    payment.SalesAllocations.Any(allocation => allocation.Status == FinancialRecordStatus.Posted))
-                .SumAsync(payment => (decimal?)payment.Amount, cancellationToken) ?? 0m;
-            var positions = await CoreBalances().ToListAsync(cancellationToken);
+            collectedToday = await ValidCoreSalesAllocations(db)
+                .Where(a => activeIds.Contains(a.SalesInvoiceId) && a.Payment.Direction == PaymentDirection.Inbound &&
+                    a.Payment.PaidAtUtc >= utcStart && a.Payment.PaidAtUtc < utcEnd)
+                .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
+            var positions = await CoreBalances().Where(p => activeIds.Contains(p.Id) && p.Settled < p.TotalAmount)
+                .ToListAsync(cancellationToken);
             outstanding = positions.Sum(position => Math.Max(0m, position.TotalAmount - position.Settled));
         }
         else
         {
             collectedToday = await db.SalesPayments
-                .Where(x => x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd)
+                .Where(x => activeIds.Contains(x.SalesInvoiceId) && x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd)
                 .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
-            outstanding = await db.SalesInvoices
-                .Where(x => x.Status != InvoiceStatus.Paid && x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned && x.RepairStatus != RepairStatus.Cancelled)
+            outstanding = await FilterQuick(active, "debt")
                 .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), cancellationToken) ?? 0m;
         }
-        var activeRepairs = await db.RepairOrders.CountAsync(m => m.Status != RepairStatus.Stopped &&
-            m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled, cancellationToken);
-        var readyForReturnRepairs = await db.RepairOrders.CountAsync(m => m.Status == RepairStatus.Stopped ||
+        var machines = FilterQuick(active, "repair").SelectMany(x => x.Repairs);
+        var activeRepairs = await machines.CountAsync(m => m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled, cancellationToken);
+        var readyForReturnRepairs = await machines.CountAsync(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
             m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn, cancellationToken);
 
         return Ok(new SalesSummary(invoiceTotalToday, collectedToday, outstanding, activeRepairs, readyForReturnRepairs));
@@ -4446,6 +4493,7 @@ public sealed record SalesInvoiceListItem(Guid Id, string Number, SalesInvoiceTy
     public DateTimeOffset? DeliveredAtUtc { get; init; }
     public Guid? CreatedByUserId { get; init; }
     public string CreatedByName { get; init; } = "Dữ liệu cũ";
+    public string? UpdatedByName { get; init; }
     public decimal ReceivedAmount { get; init; }
     public decimal ScheduledAmount { get; init; }
     public decimal CustomerTotalSpent { get; init; }
@@ -4460,7 +4508,7 @@ public sealed record SalesInvoiceListItem(Guid Id, string Number, SalesInvoiceTy
     public IReadOnlyList<SalesPaymentSourceListItem> PaymentSources { get; init; } = [];
     public IReadOnlyList<ServiceTypeItem> ServiceTypes { get; init; } = [];
 }
-public sealed record MachineDates(string Model, DateTimeOffset? CompletedAtUtc, DateTimeOffset? DeliveredAtUtc);
+public sealed record MachineDates(string Model, DateTimeOffset? RepairStartedAtUtc, DateTimeOffset? CompletedAtUtc, DateTimeOffset? DeliveredAtUtc);
 public sealed record SalesPaymentSourceListItem(PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, string? BankName, string? AccountNumber, decimal Amount, bool IsScheduled);
 public sealed record SalesCreatorFilterItem(Guid Id, string Name);
 public sealed record SalesFilterOptions(IReadOnlyList<SalesCreatorFilterItem> Creators, IReadOnlyList<PaymentAccountItem> PaymentAccounts);

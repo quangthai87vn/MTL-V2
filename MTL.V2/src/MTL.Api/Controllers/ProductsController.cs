@@ -959,5 +959,9 @@ public sealed record BulkProductRequest(IReadOnlyList<Guid> ProductIds, string A
 public sealed record BulkProductResult(int Processed, int Failed, IReadOnlyList<string> Errors);
 public sealed record CategoryHierarchyRow(long Id, long? ParentId);
 
-public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize);
+public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public object? Totals { get; init; }
+}
 

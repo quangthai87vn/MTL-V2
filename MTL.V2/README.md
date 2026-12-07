@@ -2,6 +2,13 @@
 
 Hệ thống quản trị mới cho MỸ THO LAPTOP, được xây dựng độc lập với `APP.MTL` và đồng bộ sản phẩm hai chiều với WooCommerce tại `mytholaptop.vn`.
 
+## Bản cập nhật 07/12/2026
+
+- Hóa đơn và phiếu sửa chữa tại `/sales`. Xem lịch sử khách, tiến độ, ngày bàn giao và thông tin thanh toán.
+- [Báo cáo và tình trạng triển khai](docs/IMPLEMENTATION_STATUS.md) tại `/reports`.
+- [Marketing AI và Video Studio](docs/KE-HOACH-MARKETING-AI.md) tại `/marketing`. Giai đoạn 1–3 gồm quản lý chiến dịch, soạn nội dung và dựng video trên máy Windows.
+- [Triển khai và kiểm tra môi trường](docs/PRODUCTION_DEPLOYMENT.md). Không đưa dữ liệu preview hoặc thư viện media vào Git.
+
 ## Công nghệ
 
 - ASP.NET Core 10 LTS + EF Core 10 cho API và nghiệp vụ.

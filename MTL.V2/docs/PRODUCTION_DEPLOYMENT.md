@@ -211,3 +211,10 @@ Sau đó chạy lại `./scripts/deploy-prod.sh main` để bắt buộc cookie 
 ## Lưu ý migration
 
 API tự chạy EF Core migration khi khởi động. Script triển khai tạo backup trước khi thay image. Rollback image không tự rollback schema database; migration có thao tác xóa dữ liệu phải có kế hoạch phục hồi riêng.
+
+## Bản phát hành 07/12/2026
+
+1. Xác minh đúng thư mục Compose bằng nhãn com.docker.compose.project.working_dir. Kiểm tra SHA, thay đổi cục bộ và dung lượng. Sao lưu PostgreSQL định dạng custom và kiểm tra danh mục bằng pg_restore -l.
+2. Cập nhật main bằng fast-forward. Dùng image API và Web gắn sha đầy đủ, xác minh digest. Chuyển riêng hai dịch vụ bằng scripts/safe-switch-release.sh. Giữ PostgreSQL, recovery-agent, khóa và cấu hình tài chính hiện tại.
+3. Kiểm tra health, SHA thực chạy, /sales, /reports và /marketing. Kiểm tra bảng MarketingEntries, lịch sử migrations và quyền hai vai trò. Khi cần quay lại, dùng đúng cặp image trước đó và giữ dữ liệu Marketing đã tạo.
+4. Compose sản xuất chưa nối dịch vụ AI và thư mục máy dựng. Không dùng compose preview trên máy chủ. Quản lý chiến dịch, biên tập thủ công và lập lịch theo quy tắc hoạt động độc lập. Chỉ cấu hình Marketing__Endpoint qua mạng riêng đáng tin cậy và Studio__Directory khi có thư mục dùng chung được bảo vệ. Không công khai cổng 11434. Nhập lịch bằng chức năng Nhập lịch cũ nếu cần, không sao chép database local.

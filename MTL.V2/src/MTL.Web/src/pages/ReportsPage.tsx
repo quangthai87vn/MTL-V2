@@ -1,3 +1,5 @@
+import { ReportOutput, ReportPanels, ReportPager, type Panel } from '../components/ReportPanels'
+import { useAuth } from '../auth/AuthProvider'
 import {
   Banknote,
   BarChart3,
@@ -21,13 +23,22 @@ import { api } from '../lib/api'
 import type { RevenueReport, RevenueReportFilterOptions } from '../types'
 
 type GroupBy = 'day' | 'month' | 'year'
-type Preset = 'today' | 'seven-days' | 'month' | 'year' | 'custom'
+const sections = {overview:'Tổng quan',sales:'Bán hàng',repairs:'Sửa chữa',finance:'Tài chính',inventory:'Kho hàng',staff:'Nhân viên',customers:'Khách hàng',closing:'Đối soát'}
+type Section = keyof typeof sections
+type Preset = 'yesterday' | 'last-month' | 'quarter' | 'today' | 'seven-days' | 'month' | 'year' | 'custom'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
 const percent = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
 
 export function ReportsPage() {
+  const {user}=useAuth()
+  const admin=!!user?.roles.includes('Administrator')
+  const scope=[user?.companyId,user?.id,admin]
+  const [section,select]=useState<Section>('overview')
+  const overview=section==='overview'
+  const [compare,setCompare]=useState('previous')
+  const [position,setPosition]=useState({filter:'',page:1})
   const initialRange = getPresetRange('month')
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
@@ -40,7 +51,7 @@ export function ReportsPage() {
   const [showFilters, setShowFilters] = useState(true)
 
   const filterOptionsQuery = useQuery({
-    queryKey: ['revenue-report-filter-options'],
+    queryKey: ['revenue-report-filter-options',...scope], enabled:overview,
     queryFn: () => api.get<RevenueReportFilterOptions>('/api/reports/filter-options'),
   })
   const queryString = useMemo(() => {
@@ -51,11 +62,18 @@ export function ReportsPage() {
     if (createdByUserId) params.set('createdByUserId', createdByUserId)
     return params.toString()
   }, [fromDate, toDate, groupBy, type, paymentSource, paymentAccountId, createdByUserId])
+  const valid=!!fromDate&&!!toDate&&fromDate<=toDate
+  const filter=queryString+'&compare='+compare
+  const page=position.filter===filter?position.page:1
+  const size=25
+  const title=sections[section]+' · '+fromDate.split('-').reverse().join('/')+' – '+toDate.split('-').reverse().join('/')
+  const panelQuery=useQuery({queryKey:['report-panel',section,...scope,fromDate,toDate],
+    queryFn:()=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate),
+    enabled:!overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true})
   const reportQuery = useQuery({
-    queryKey: ['revenue-report', queryString],
-    queryFn: () => api.get<RevenueReport>(`/api/reports/revenue?${queryString}`),
-    enabled: Boolean(fromDate && toDate && fromDate <= toDate),
-    placeholderData: (previous) => previous,
+    queryKey: ['revenue-report', ...scope, filter,page],
+    queryFn: () => api.get<RevenueReport>(`/api/reports/revenue?${filter}&page=${page}&pageSize=${size}`),
+    enabled: overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true,
   })
 
   const report = reportQuery.data
@@ -91,56 +109,82 @@ export function ReportsPage() {
     setShowFilters(true)
   }
 
-  const error = reportQuery.error ?? filterOptionsQuery.error
+  async function exportOverview():Promise<Panel>{
+    if(!report) throw new Error('Chưa có báo cáo')
+    const invoices:RevenueReport['invoices']=[]
+    for(let i=1;i===1||invoices.length<report.summary.invoiceCount;i++){
+      const part=await api.get<RevenueReport>('/api/reports/revenue?'+filter+'&page='+i+'&pageSize=500')
+      if(part.summary.invoiceCount!==report.summary.invoiceCount||part.summary.invoiceRevenue!==report.summary.invoiceRevenue||(!part.invoices.length&&part.summary.invoiceCount))throw new Error('Dữ liệu vừa thay đổi, hãy tải lại trước khi xuất.')
+      invoices.push(...part.invoices)
+    }
+    if(new Set(invoices.map(x=>x.id)).size!==invoices.length)throw new Error('Danh sách vừa thay đổi, hãy tải lại trước khi xuất.')
+    const m=report.summary
+    return {metrics:[{label:'Doanh thu',value:m.invoiceRevenue,unit:'₫'},{label:'Thực thu',value:m.collectedAmount,unit:'₫'},
+      {label:'Công nợ hiện tại',value:m.outstandingAmount,unit:'₫'},{label:'Số hóa đơn',value:m.invoiceCount,unit:'phiếu'}],
+      sheets:[
+        {title:'Theo thời gian',columns:['Kỳ','Doanh thu','Thực thu','Tiền mặt','Chuyển khoản','Dự kiến'],rows:report.timeline.map(x=>[x.label,x.invoiceRevenue,x.collectedAmount,x.cashAmount,x.bankAmount,x.scheduledAmount])},
+        {title:'Ngân hàng',columns:['Tài khoản','Ngân hàng','Thực thu','Dự kiến'],rows:report.banking.map(x=>[x.name,x.bankName,x.actualAmount,x.scheduledAmount])},
+        {title:'Hóa đơn',columns:['Ngày lập','Hóa đơn','Khách hàng','Nguồn tiền','Tổng tiền','Đã thu','Còn lại','Người lập'],rows:invoices.map(x=>[formatDateTime(x.invoiceDateUtc),x.number,x.customerName,x.paymentSource,x.totalAmount,x.collectedAmount,x.outstandingAmount,x.createdByName])}
+      ]}
+  }
+  const error = overview ? reportQuery.error ?? filterOptionsQuery.error : panelQuery.error
 
   return (
     <div className="reports-page">
-      <PageHeader
-        eyebrow="PHÂN TÍCH"
-        title="BÁO CÁO DOANH THU"
-        description="Theo dõi doanh thu hóa đơn, dòng tiền thực thu và hiệu quả từng tài khoản banking."
-      />
-
+      <div className="rp-top"><PageHeader eyebrow="MỸ THO LAPTOP" description="Chọn kỳ báo cáo để xem và đối chiếu số liệu." title="Báo cáo" />
+        {overview&&report&&<ReportOutput title={title} load={exportOverview}/>}</div>
+      <nav className="rp-tabs" aria-label="Nhóm báo cáo">{(Object.keys(sections) as Section[]).map(key=>
+        (!admin&&(key==='finance'||key==='closing'))?null:
+        <button key={key} aria-pressed={section===key} onClick={()=>{select(key);setShowFilters(true);if(key==='closing')applyPreset('today')}}>{sections[key]}</button>)}</nav>
+      {!valid&&<div className="form-alert">Kiểm tra lại ngày bắt đầu và kết thúc.</div>}
       {error && <div className="form-alert">{error.message}</div>}
 
       <section className="panel report-control-panel">
         <div className="report-control-top">
           <div className="report-presets" aria-label="Khoảng thời gian nhanh">
             <button type="button" className={preset === 'today' ? 'is-active' : ''} onClick={() => applyPreset('today')}>Hôm nay</button>
+            <button type="button" className={preset === 'yesterday' ? 'is-active' : ''} onClick={() => applyPreset('yesterday')}>Hôm qua</button>
             <button type="button" className={preset === 'seven-days' ? 'is-active' : ''} onClick={() => applyPreset('seven-days')}>7 ngày</button>
             <button type="button" className={preset === 'month' ? 'is-active' : ''} onClick={() => applyPreset('month')}>Tháng này</button>
+            <button type="button" className={preset === 'last-month' ? 'is-active' : ''} onClick={() => applyPreset('last-month')}>Tháng trước</button>
+            <button type="button" className={preset === 'quarter' ? 'is-active' : ''} onClick={() => applyPreset('quarter')}>Quý này</button>
             <button type="button" className={preset === 'year' ? 'is-active' : ''} onClick={() => applyPreset('year')}>Năm nay</button>
+            <button type="button" className={preset === 'custom' ? 'is-active' : ''} onClick={() => {setPreset('custom');setShowFilters(true)}}>Tùy chọn</button>
           </div>
           <div className="report-control-actions">
-            <div className="report-grouping" aria-label="Cấp thời gian">
+            {overview&&<><select aria-label="Kỳ so sánh" value={compare} onChange={e=>setCompare(e.target.value)}><option value="previous">So với kỳ trước</option><option value="year">Cùng kỳ năm trước</option></select><div className="report-grouping" aria-label="Cấp thời gian">
               {(['day', 'month', 'year'] as GroupBy[]).map((value) => (
                 <button key={value} type="button" className={groupBy === value ? 'is-active' : ''} aria-pressed={groupBy === value} onClick={() => setGroupBy(value)}>
                   {value === 'day' ? 'Ngày' : value === 'month' ? 'Tháng' : 'Năm'}
                 </button>
               ))}
-            </div>
+            </div></>}
             <button type="button" className={`secondary-button report-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="report-filter-panel">
-              <Settings2 size={16} /> Bộ lọc {activeFilterCount > 0 && <b>{activeFilterCount}</b>} <ChevronDown size={15} />
+              <Settings2 size={16} /> Bộ lọc {overview && activeFilterCount > 0 && <b>{activeFilterCount}</b>} <ChevronDown size={15} />
             </button>
           </div>
         </div>
 
         {showFilters && <div className="report-filter-panel" id="report-filter-panel">
           <div className="report-filter-head">
-            <div><strong>Điều kiện báo cáo</strong><span>Ngày hóa đơn dùng cho doanh thu; ngày nhận tiền dùng cho dòng tiền.</span></div>
-            {activeFilterCount > 0 && <button type="button" onClick={resetAdvancedFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
+            <div><strong>Điều kiện báo cáo</strong><span>{overview?'Doanh thu theo ngày bàn giao, thực thu theo ngày nhận tiền. Công nợ là số còn thiếu hiện tại trên mọi kỳ.':'Theo giờ Việt Nam. Số tồn kho và máy đang xử lý phản ánh hiện trạng.'}</span></div>
+            {overview && activeFilterCount > 0 && <button type="button" onClick={resetAdvancedFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
           </div>
           <div className="report-filter-grid">
             <label><span>Từ ngày</span><input type="date" value={fromDate} max={toDate} onChange={(event) => { setFromDate(event.target.value); setPreset('custom') }} /></label>
             <label><span>Đến ngày</span><input type="date" value={toDate} min={fromDate} onChange={(event) => { setToDate(event.target.value); setPreset('custom') }} /></label>
-            <label><span>Nghiệp vụ</span><div className="report-select"><select value={type} onChange={(event) => setType(event.target.value)}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán sản phẩm</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
+            {overview&&<><label><span>Nghiệp vụ</span><div className="report-select"><select value={type} onChange={(event) => setType(event.target.value)}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán sản phẩm</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
             <label><span>Nguồn tiền</span><div className="report-select"><select value={paymentSource} onChange={(event) => { const value = event.target.value; setPaymentSource(value); if (value === 'cash') setPaymentAccountId('') }}><option value="">Tất cả nguồn tiền</option><option value="cash">Có tiền mặt</option><option value="bank">Có chuyển khoản</option><option value="mixed">Tiền mặt + chuyển khoản</option></select><ChevronDown size={15} /></div></label>
             <label><span>Tài khoản banking</span><div className="report-select"><select value={paymentAccountId} onChange={(event) => { setPaymentAccountId(event.target.value); if (event.target.value) setPaymentSource('bank') }}><option value="">Tất cả tài khoản</option>{filterOptionsQuery.data?.paymentAccounts.map((account) => <option key={account.id} value={account.id}>{paymentAccountOptionLabel(account)}</option>)}</select><ChevronDown size={15} /></div></label>
             <label><span>Người lập phiếu</span><div className="report-select"><select value={createdByUserId} onChange={(event) => setCreatedByUserId(event.target.value)}><option value="">Tất cả người lập</option>{filterOptionsQuery.data?.creators.map((creator) => <option key={creator.id} value={creator.id}>{creator.name}</option>)}</select><ChevronDown size={15} /></div></label>
+          </>}
           </div>
         </div>}
       </section>
 
+      {valid&&(overview?reportQuery.isLoading:panelQuery.isLoading)&&<p role="status">Đang tổng hợp dữ liệu…</p>}
+      {!overview&&valid&&panelQuery.data&&<ReportPanels key={title} panel={panelQuery.data} title={title} closing={section==='closing'}/>}
+      {overview&&valid&&report&&<>
       <section className="report-metrics" aria-label="Tổng quan doanh thu">
         <ReportMetric icon={<CircleDollarSign size={21} />} tone="red" label="Doanh thu hóa đơn" value={currency.format(report?.summary.invoiceRevenue ?? 0)} detail="Hóa đơn đã xử lý" delta={report?.summary.revenueChangePercent} />
         <ReportMetric icon={<Banknote size={21} />} tone="green" label="Tiền thực thu" value={currency.format(report?.summary.collectedAmount ?? 0)} detail="Không gồm khoản góp dự kiến" delta={report?.summary.collectedChangePercent} />
@@ -180,19 +224,21 @@ export function ReportsPage() {
 
       <section className="panel report-invoice-panel">
         <header className="report-panel-head">
-          <div><span className="section-kicker">CHI TIẾT HÓA ĐƠN</span><h2>Giao dịch gần nhất trong kỳ</h2><p>Hiển thị tối đa 20 hóa đơn theo điều kiện đang chọn.</p></div>
+          <div><span className="section-kicker">CHI TIẾT HÓA ĐƠN</span><h2>Hóa đơn bàn giao trong kỳ</h2><p>Chọn mã phiếu để tra cứu trong danh sách hóa đơn.</p></div>
           <span className="report-generated">Cập nhật {report?.generatedAtUtc ? formatDateTime(report.generatedAtUtc) : '—'}</span>
         </header>
         <div className="report-table-wrap">
           <table className="data-table report-table">
             <thead><tr><th>Ngày lập</th><th>Hóa đơn</th><th>Khách hàng</th><th>Nghiệp vụ</th><th>Nguồn tiền</th><th className="money-head">Tổng tiền</th><th className="money-head">Thực thu</th><th className="money-head">Còn lại</th><th>Người lập</th></tr></thead>
             <tbody>
-              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td><strong>{invoice.number}</strong></td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
+              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td><a href={'/sales?invoice='+encodeURIComponent(invoice.number)}>{invoice.number}</a></td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
               {!reportQuery.isLoading && report?.invoices.length === 0 && <tr><td colSpan={9} className="empty-cell"><BarChart3 size={22} /> Chưa có hóa đơn phù hợp trong khoảng thời gian này.</td></tr>}
             </tbody>
           </table>
         </div>
+        <ReportPager page={page} total={report.summary.invoiceCount} size={size} go={n=>setPosition({filter,page:n})}/>
       </section>
+      </>}
     </div>
   )
 }
@@ -281,7 +327,11 @@ function ReportEmpty() {
 }
 
 function getPresetRange(preset: Exclude<Preset, 'custom'>) {
-  const today = new Date()
+  const today = new Date(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).format(new Date())+'T12:00:00')
+  const y=today.getFullYear(),m=today.getMonth()
+  if(preset==='yesterday'){today.setDate(today.getDate()-1);return {from:toDateInput(today),to:toDateInput(today)}}
+  if(preset==='last-month')return {from:toDateInput(new Date(y,m-1,1)),to:toDateInput(new Date(y,m,0))}
+  if(preset==='quarter')return {from:toDateInput(new Date(y,Math.floor(m/3)*3,1)),to:toDateInput(today)}
   const to = toDateInput(today)
   if (preset === 'today') return { from: to, to }
   if (preset === 'seven-days') { const from = new Date(today); from.setDate(from.getDate() - 6); return { from: toDateInput(from), to } }

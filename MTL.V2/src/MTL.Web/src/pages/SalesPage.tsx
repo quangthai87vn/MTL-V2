@@ -33,7 +33,7 @@ import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, Sales
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 
-const tabs = { all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
+const tabs = { all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', completed:'Đã hoàn thành', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
 const desktopWidths:Record<string,number>={customer:203,completed:145,picked:145,status:224,total:132,paid:132,debt:128,method:156,creator:132,updated:146}
 const columns = {customer:'Khách hàng', purpose:'Nội dung', status:'Trạng thái', completed:'Hoàn thành sửa', picked:'Khách nhận máy', total:'Tổng tiền', paid:'Đã ghi nhận', debt:'Còn nợ', method:'Thanh toán', creator:'Người lập', updated:'Cập nhật'}
 const vnDate = (date = new Date()) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).format(date)
@@ -61,7 +61,9 @@ function actionName(invoice:SalesInvoice, archived:boolean) {
 export function SalesPage() {
   const { user, hasPermission } = useAuth()
   const storageKey = 'invoice-list-v2:'+user?.companyId+':'+user?.id
+  const reportInvoice = new URLSearchParams(window.location.search).get('invoice')
   const [saved] = useState<Record<string,string>>(() => {
+    if(reportInvoice) return {search:reportInvoice,recordView:'all'} as Record<string,string>
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {} } catch { return {} }
   })
   const [small,setSmall]=useState(()=>window.innerWidth<1680)
@@ -178,8 +180,9 @@ export function SalesPage() {
   const queryClient = useQueryClient()
 
   useEffect(()=>{
+    if(reportInvoice)return
     try { localStorage.setItem(storageKey, JSON.stringify({wide:String(wide),pageSize:String(pageSize),search,compact:String(compact),sort,asc:String(asc),type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to, hidden:hidden.join(','), outstandingOnly:String(outstandingOnly)})) } catch { /* Storage unavailable */ }
-  }, [storageKey,wide,pageSize,search,compact,sort,asc,type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to,hidden,outstandingOnly])
+  }, [reportInvoice,storageKey,wide,pageSize,search,compact,sort,asc,type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to,hidden,outstandingOnly])
   function choose(key:string, metric=false) {
     if(metric) clearFilters()
     else {
@@ -191,7 +194,7 @@ export function SalesPage() {
       setPage(1)
     }
     setQuick(key)
-    setRecordView(key==='archived'?'archived':metric?'all':'active')
+    setRecordView(key==='archived'?'archived':'active')
     setOutstandingOnly(key==='debt')
   }
   const summaryQuery = useQuery({ queryKey: ['sales-summary'], queryFn: () => api.get<SalesSummary>('/api/sales/summary') })
@@ -218,7 +221,7 @@ export function SalesPage() {
       if (paymentMethod) params.set('paymentMethod', paymentMethod)
       if (createdByUserId) params.set('createdByUserId', createdByUserId)
       if (paymentAccountId) params.set('paymentAccountId', paymentAccountId)
-      return api.get<PagedResult<SalesInvoice>>(`/api/sales?${params.toString()}`)
+      return api.get<PagedResult<SalesInvoice> & {totals?: {totalAmount:number;paidAmount:number;outstandingAmount:number}}>(`/api/sales?${params.toString()}`)
     },
     placeholderData: (previous) => previous,
   })
@@ -239,6 +242,13 @@ export function SalesPage() {
   })
 
   const summary = summaryQuery.data
+  const totals = invoicesQuery.data?.totals
+  const groups = counts.data
+  const machineBreakdown = groups && [
+    groups.receivedMachines && groups.receivedMachines+' tiếp nhận',
+    groups.workingMachines && groups.workingMachines+' đang sửa',
+    groups.waitingMachines && groups.waitingMachines+' chờ nhận'
+  ].filter(Boolean).join(' · ')
   const total = invoicesQuery.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -329,12 +339,14 @@ export function SalesPage() {
     {receipt && <div role="status" className="pickup-receipt">{receipt}</div>}
     <section className="invoice-metrics">
       {([
-        ['done','Giá trị đã xử lý hôm nay',currency.format(summary?.invoiceTotalToday ?? 0),CircleDollarSign],
-        ['paid','Đã thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
+        ['done','Doanh thu hôm nay',currency.format(summary?.invoiceTotalToday ?? 0),CircleDollarSign],
+        ['paid','Thực thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
         ['debt','Công nợ cần thu',currency.format(summary?.outstanding ?? 0),Clock3],
         ['busy','Máy đang xử lý', (summary?.activeRepairs ?? 0)+' máy',Wrench]
       ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={quick===key} onClick={()=>choose(key,true)}>
-        <Icon size={21}/><span>{title}<strong>{summary ? value : '…'}</strong></span></button>)}
+        <Icon size={21}/><span>{title}<strong>{summary ? value : '…'}</strong></span>
+        {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
+        {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
     </section>
 
     <section className={'panel sales-browser invoice-index'+(compact?' compact':'')}>
@@ -416,7 +428,7 @@ export function SalesPage() {
                 <button className="icon-button" aria-label={'Thao tác khác '+invoice.number} onClick={()=>inspect(invoice,'menu')}><MoreHorizontal size={17}/></button>
                 {pickup && !show('status') && <button className="pickup-link" onClick={()=>startPickup(invoice)}>Trả máy</button>}
               </td>
-              <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench size={14}/>:<FileText size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
+              <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench style={{color:'#b45309'}} size={14}/>:<FileText style={{color:'#2563eb'}} size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
                 {invoice.customerPhone&&<button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>}</td>}
@@ -433,19 +445,25 @@ export function SalesPage() {
                 Đang xử lý {invoice.repairPendingCount} · Chờ nhận {invoice.repairReadyCount} · Đã trả {invoice.repairReturnedCount}/{invoice.repairDeviceCount}
               </small>}
               {working&&<button className={'ic-date '+(overdue?'late':'')} onClick={()=>inspect(invoice,manage?'date':'view')}><CalendarClock size={13}/>{overdue?'Quá hạn '+days+' ngày · ':''}{dueDate?formatDateTime(dueDate).split(' ')[0]:'Hẹn trả'}</button>}</td>}
-              {show('completed')&&<td><MachineTime row={invoice} field="completedAtUtc"/></td>}
-              {show('picked')&&<td><MachineTime row={invoice} field="deliveredAtUtc"/></td>}
+              {show('completed')&&<td><MachineTime row={invoice} field="completedAtUtc" now={now}/></td>}
+              {show('picked')&&<td><MachineTime row={invoice} field="deliveredAtUtc" now={now}/></td>}
               {show('total')&&<td className="ic-total">{currency.format(invoice.totalAmount)}{!show('paid')&&invoice.paidAmount>0&&invoice.outstandingAmount>0&&<small>Đã ghi nhận {currency.format(invoice.paidAmount)}</small>}</td>}
               {show('paid')&&<td className="ic-paid">{currency.format(invoice.paidAmount)}</td>}
               {show('debt')&&<td className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link late" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
               {show('method')&&<td><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{label}</span><small>{banking.map(x=>x.bankName).join(', ')}</small>{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
               {show('creator')&&<td>{invoice.createdByName}</td>}
-              {show('updated')&&<td title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}</td>}
+              {show('updated')&&<td title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}
             {!invoicesQuery.isLoading && invoicesQuery.data?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
           </tbody>
         </table>
       </div>
+      {totals && <div className="invoice-sums" aria-label="Tổng toàn bộ kết quả lọc" role="group">
+        <span>Tất cả kết quả <b>{total.toLocaleString('vi-VN')} phiếu</b></span>
+        <span>Tổng giá trị <b>{currency.format(totals.totalAmount)}</b></span>
+        <span>Đã thu <b>{currency.format(totals.paidAmount)}</b></span>
+        <span>Còn nợ <b className={totals.outstandingAmount>0?'late':''}>{currency.format(totals.outstandingAmount)}</b></span>
+      </div>}
       <div className="pagination-bar">
         <div className="pagination-summary">
           <span>Hiển thị <strong>{firstItem}–{lastItem}</strong> trên <strong>{total.toLocaleString('vi-VN')}</strong></span>
@@ -580,7 +598,7 @@ function relativeTime(stamp:string,now:number){
   return minutes===0?'Vừa xong':minutes<60?minutes+' phút trước':Math.floor(minutes/60)+' giờ trước'
 }
 function invoiceRowStatusClass(invoice: SalesInvoice) {
-  if(invoice.salesOrderStatus==='Returned' || invoice.repairStatus==='Returned')return 'sale-returned'
+  if (invoice.type === 'Sale' && invoice.salesOrderStatus === 'Returned') return 'sale-returned'
   if(invoice.repairStatus==='Stopped')return 'repair-is-ready'
   if(invoice.repairStatus==='Received')return 'received-row'
   if (invoice.type === 'Sale') {
@@ -588,7 +606,7 @@ function invoiceRowStatusClass(invoice: SalesInvoice) {
     if (invoice.salesOrderStatus === 'Cancelled') return 'repair-is-cancelled'
     return 'repair-is-pending'
   }
-  if (invoice.repairStatus === 'Delivered') return 'repair-is-returned'
+  if (invoice.repairStatus === 'Delivered' || invoice.repairStatus === 'Returned') return 'repair-is-returned'
   if (invoice.repairStatus === 'RepairCompleted' || invoice.repairStatus === 'AwaitingPickup' || invoice.repairStatus === 'ReadyForReturn') return 'repair-is-ready'
   if (invoice.repairStatus === 'Cancelled') return 'repair-is-cancelled'
   return 'repair-is-pending'
@@ -773,14 +791,29 @@ function eventDetails(event:InvoiceEvent){
   }catch{return 'Không đọc được chi tiết thay đổi'}
 }
 
-function MachineTime({row,field}:{row:SalesInvoice,field:'completedAtUtc'|'deliveredAtUtc'}){
+function MachineTime({row,field,now}:{row:SalesInvoice,field:'completedAtUtc'|'deliveredAtUtc',now:number}){
   if(row.type!=='Repair')return <>—</>
   const machines=row.machines??[]
   const dates=machines.flatMap(m=>m[field]?[m[field]]:[]).sort((a,b)=>Date.parse(b)-Date.parse(a))
   const date=dates[0] || (field==='deliveredAtUtc' && ['Delivered','Returned'].includes(row.repairStatus??'')?row.deliveredAtUtc:null)
   if(!date)return <>—</>
-  return <span title={machines.map(m=>m.model+' · '+(m[field]?formatDateTime(m[field]):'—')).join('\n')}>
+  function duration(label:string,ms:number){
+    if(!Number.isFinite(ms)||ms<0)return ''
+    const minutes=Math.floor(ms/60000)
+    const hours=Math.floor(minutes/60)
+    return label+' '+(hours>=24?Math.floor(hours/24)+' ngày '+hours%24+' giờ':hours?hours+' giờ '+minutes%60+' phút':(minutes||'<1')+' phút')
+  }
+  const details=machines.map(m=>{
+    if(field!=='completedAtUtc'||!m.completedAtUtc)return ''
+    const end=Date.parse(m.completedAtUtc)
+    return [
+      m.repairStartedAtUtc&&duration('Sửa',end-Date.parse(m.repairStartedAtUtc)),
+      !m.deliveredAtUtc&&row.repairReadyCount>0&&duration('Chờ',now-end)
+    ].filter(Boolean).join(' · ')
+  })
+  return <span title={machines.map((m,i)=>[m.model,m[field]?formatDateTime(m[field]):'—',details[i]].filter(Boolean).join(' · ')).join('\n')}>
     {formatDateTime(date)}
     {dates.length>0 && dates.length<machines.length&&<small> · {dates.length}/{machines.length} máy</small>}
+    {details.map((detail,i)=>detail&&<small key={i} style={{display:'block'}}>{machines.length>1&&('#'+(i+1)+' · ')}{detail}</small>)}
   </span>
 }

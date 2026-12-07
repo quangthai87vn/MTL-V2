@@ -22,6 +22,36 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("MTL.Domain.Common.MarketingEntry", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid?>("CampaignId").HasColumnType("uuid");
+                    b.Property<DateOnly?>("Day").HasColumnType("date");
+                    b.Property<bool>("IsDeleted").HasColumnType("boolean");
+                    b.Property<DateTimeOffset>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset>("UpdatedAtUtc").IsConcurrencyToken().HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("DeletedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedByUserId").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedByUserId").HasColumnType("uuid");
+                    b.Property<string>("Key").IsRequired().HasMaxLength(128).HasColumnType("character varying(128)");
+                    b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                    b.Property<string>("Title").IsRequired().HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.Property<string>("Audience").IsRequired().HasColumnType("text");
+                    b.Property<string>("Goal").IsRequired().HasColumnType("text");
+                    b.Property<string>("Platform").IsRequired().HasColumnType("text");
+                    b.Property<string>("Brief").IsRequired().HasColumnType("text");
+                    b.Property<string>("Script").IsRequired().HasColumnType("text");
+                    b.Property<string>("Social").IsRequired().HasColumnType("text");
+                    b.Property<string>("Source").IsRequired().HasColumnType("text");
+                    b.Property<string>("Delivery").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "Key").IsUnique();
+                    b.HasIndex("CompanyId", "CampaignId", "Day");
+                    b.ToTable("MarketingEntries");
+                });
+
             modelBuilder.Entity("MTL.Domain.Auditing.AuditLog", b =>
                 {
                     b.Property<Guid>("Id")

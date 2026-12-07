@@ -31,6 +31,8 @@ public static class Permissions
     public const string CustomersManage = "customers.manage";
     public const string InventoryRead = "inventory.read";
     public const string InventoryManage = "inventory.manage";
+    public const string MarketingRead = "marketing.read";
+    public const string MarketingManage = "marketing.manage";
     public const string ReportsRead = "reports.read";
     public const string FinanceRead = "finance.read";
     public const string PaymentsPost = "finance.payments.post";
@@ -76,6 +78,7 @@ public static class Permissions
         CustomersManage,
         InventoryRead,
         InventoryManage,
+        MarketingRead, MarketingManage,
         ReportsRead,
         FinanceRead,
         PaymentsPost,

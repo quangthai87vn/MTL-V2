@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -23,6 +24,101 @@ namespace MTL.Infrastructure.Tests;
 [Collection(FinancialPostgresCollection.Name)]
 public sealed class FinancialServicesPostgresTests
 {
+    [PostgresFact]
+    public async Task Marketing_ImportScheduleAuditIsolation()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var api = new MarketingController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId), null!, null!);
+        var batch = new MarketingController.Draft[] {
+            new("Lịch cũ","campaign","active", External:"hardware"),
+            new("Tìm hiểu RAM","item","review", External:"day1", Parent:"hardware", Delivery:"video1")
+        };
+        Assert.IsType<OkObjectResult>(await api.Save(batch, default, true));
+        Assert.IsType<OkObjectResult>(await api.Save(batch, default, true));
+        Assert.Equal(2, await db.MarketingEntries.CountAsync());
+        var group = await db.MarketingEntries.SingleAsync(x=>x.Kind=="campaign");
+        var item = new MarketingController.Draft("TÌM HIỂU ram!", "item","idea",group.Id);
+        Assert.IsType<ConflictObjectResult>(await api.Save([item],default));
+        Assert.IsType<OkObjectResult>(await api.Save(Enumerable.Range(1,30).Select(i => item with {
+            Title="Ngày "+i, State="planned", Day=new DateOnly(2026,12,i) }).ToArray(),default));
+        Assert.Equal(32,await db.MarketingEntries.CountAsync());
+        Assert.Equal(32,await db.AuditLogs.CountAsync(x=>x.EntityType=="MarketingEntry"));
+        Assert.IsType<OkObjectResult>(await api.List(default));
+        Assert.IsType<OkObjectResult>(await api.Ideas(null,null,default));
+        await using var other=CreateContext(seed with {CompanyId=Guid.NewGuid()});
+        Assert.False(await other.MarketingEntries.AnyAsync());
+    }
+
+    [PostgresFact]
+    public async Task Marketing_OptionalLocalPreview()
+    {
+        var path = Environment.GetEnvironmentVariable("MTL_MARKETING_PREVIEW_FILE");
+        if (string.IsNullOrEmpty(path)) return;
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        Assert.False(db.Database.HasPendingModelChanges());
+        var api = new MarketingController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new PreviewClientFactory(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        var data = System.Text.Json.JsonSerializer.Deserialize<MarketingController.Draft[]>(
+            await File.ReadAllTextAsync(path), System.Text.Json.JsonSerializerOptions.Web)!;
+        Assert.IsType<OkObjectResult>(await api.Save(data, default, true));
+        Assert.IsType<OkObjectResult>(await api.Save(data, default, true));
+        Assert.Equal(data.Length, await db.MarketingEntries.CountAsync());
+        var group = await db.MarketingEntries.FirstAsync(x=>x.Kind=="campaign" && x.State=="active");
+        var result = await api.Generate(new("Cách kiểm tra RAM laptop","item","idea",group.Id), default);
+        Assert.True(result is OkObjectResult,System.Text.Json.JsonSerializer.Serialize((result as ObjectResult)?.Value));
+        var json = System.Text.Json.JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(result).Value);
+        Assert.Contains("#MyThoLaptop", json);
+        Assert.True(json.Length > 400);
+        var topics = Assert.IsType<OkObjectResult>(await api.Topics(group.Id,default));
+        Assert.True(Assert.IsType<List<string>>(topics.Value).Count >= 20);
+    }
+
+    private sealed class PreviewClientFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new() { BaseAddress=new Uri("http://127.0.0.1:11434/") };
+    }
+
+    [PostgresFact]
+    public async Task VideoStudio_RequiresMatchingPreviewAndIsolatesOutput()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var user = new TestCurrentUser(seed.CompanyId,seed.ActorUserId);
+        var marketing = new MarketingController(db,user,null!,null!);
+        Assert.IsType<OkObjectResult>(await marketing.Save([
+            new("Studio","campaign","active",External:"studio"),
+            new("Máy tính","item","draft",External:"topic",Parent:"studio")],default,true));
+        var item = await db.MarketingEntries.SingleAsync(x=>x.Kind=="item");
+        var root = Directory.CreateTempSubdirectory("mtl-studio-");
+        try
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(
+                new Dictionary<string,string?> {["Studio:Directory"]=root.FullName}).Build();
+            var studio = new StudioController(db,user,config)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+            };
+            var spec = new StudioController.Spec(item.Id,"education","Học tập",[new("RAM","ram")],null);
+            Assert.IsType<ConflictObjectResult>(await studio.Queue(spec with {ApprovedPreview=Guid.NewGuid()},default));
+            Assert.IsType<OkObjectResult>(await studio.Queue(spec,default));
+            Assert.IsType<ConflictObjectResult>(await studio.Queue(spec,default));
+            var dir = root.GetDirectories().Single().GetDirectories().Single();
+            var id = Guid.Parse(dir.Name);
+            Assert.IsType<NotFoundResult>(studio.Download(id,"video.mp4"));
+            File.WriteAllText(Path.Combine(dir.FullName,"status.json"),"""{"state":"review","note":"ok"}""");
+            Assert.IsType<OkObjectResult>(studio.List());
+            Assert.IsType<PhysicalFileResult>(studio.Download(id,"video.mp4"));
+            Assert.IsType<NotFoundResult>(studio.Download(id,"request.json"));
+            var other = new StudioController(db,new TestCurrentUser(Guid.NewGuid(),seed.ActorUserId),config);
+            Assert.IsType<NotFoundResult>(other.Download(id,"video.mp4"));
+            Assert.IsType<ConflictObjectResult>(await studio.Queue(spec with {ApprovedPreview=id,Headline="Khác"},default));
+            Assert.IsType<OkObjectResult>(await studio.Queue(spec with {ApprovedPreview=id},default));
+        }
+        finally { root.Delete(true); }
+    }
+
     private static readonly DateTimeOffset EffectiveAtUtc = new(2026, 12, 2, 2, 0, 0, TimeSpan.Zero);
 
     [PostgresFact]
@@ -47,6 +143,17 @@ public sealed class FinancialServicesPostgresTests
         invoice = await db.SalesInvoices.SingleAsync();
         var counts = Assert.IsType<Dictionary<string,int>>(Assert.IsType<OkObjectResult>(await controller.QuickCounts(default)).Value);
         Assert.Equal(1, counts["received"]);
+        Assert.Equal(0, counts["completed"]);
+        await controller.GetSummary(default);
+        var next = await controller.GetAll(null,null,null,null,null,null,null,null,null,
+            quick: "received", page: 2, pageSize: 25);
+        var nextPage = Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(next.Result).Value);
+        Assert.Empty(nextPage.Items);
+        Assert.Equal(1, nextPage.Total);
+        var totals = System.Text.Json.JsonSerializer.SerializeToElement(nextPage.Totals);
+        Assert.Equal(invoice.TotalAmount, totals.GetProperty("totalAmount").GetDecimal());
+        Assert.Equal(0m, totals.GetProperty("paidAmount").GetDecimal());
+        Assert.Equal(invoice.TotalAmount, totals.GetProperty("outstandingAmount").GetDecimal());
         Assert.IsType<OkObjectResult>(await controller.CustomerBalance(seed.CustomerId, default));
         foreach (var sort in new[] { "debt", "total", "date", "updated" })
         {
@@ -54,7 +161,7 @@ public sealed class FinancialServicesPostgresTests
                 customerId: seed.CustomerId, sort: sort, asc: true);
             Assert.IsType<OkObjectResult>(sorted.Result);
         }
-        foreach (var key in new[] { "received", "working", "pickup", "paid", "busy", "done", "closed" })
+        foreach (var key in new[] { "received", "working", "pickup", "paid", "busy", "done", "completed", "closed" })
         {
             var result = await controller.GetAll(null,null,null,null,null,null,null,null,null,
                 quick:key, from:new DateOnly(2026,12,7), to:new DateOnly(2026,12,7), customerId:seed.CustomerId);
@@ -2176,6 +2283,52 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(2, await db.PaymentRefunds.CountAsync());
         Assert.Equal(0m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.DoesNotContain(await db.IdempotencyRequests.ToListAsync(), item => item.IdempotencyKey == "refund-over");
+    }
+
+    [PostgresFact]
+    public async Task GetPanel_Administrator_ReturnsAllSevenReportPanels()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var reports = new ReportsController(db, CreateCoreGateway(db, seed, services.Payment))
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() }
+            }
+        };
+        var day = DateOnly.FromDateTime(EffectiveAtUtc.UtcDateTime);
+
+        foreach (var section in new[] { "sales", "repairs", "finance", "inventory", "staff", "customers", "closing" })
+        {
+            var response = await reports.GetPanel(section, day, day, CancellationToken.None);
+            var panel = Assert.IsType<ReportsController.Panel>(response.Value);
+            Assert.NotEmpty(panel.Metrics);
+            Assert.NotEmpty(panel.Sheets);
+        }
+    }
+
+    [PostgresFact]
+    public async Task GetPanel_NonAdministrator_ForbidsFinanceAndClosing()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var reports = new ReportsController(db, CreateCoreGateway(db, seed, services.Payment))
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = PermissionPrincipal() }
+            }
+        };
+        var day = DateOnly.FromDateTime(EffectiveAtUtc.UtcDateTime);
+
+        foreach (var section in new[] { "finance", "closing" })
+        {
+            var response = await reports.GetPanel(section, day, day, CancellationToken.None);
+            Assert.IsType<ForbidResult>(response.Result);
+        }
     }
 
     [PostgresFact]

@@ -34,3 +34,9 @@
 - Lịch sử mua lấy từ hóa đơn; ghi chú/chăm sóc lưu riêng.
 - Số điện thoại chuẩn hóa và có unique index trong phạm vi công ty.
 
+
+## Marketing AI · 07/12/2026
+
+MarketingEntries lưu campaign và item, khóa duy nhất (CompanyId, Key), liên kết CampaignId và ngày Day. UpdatedAtUtc kiểm soát sửa đồng thời. AuditLogs ghi thay đổi. Nguồn nhập dùng mã ngoài, tiêu đề chuẩn hóa dùng để so trùng. Delivery là tham chiếu gói dựng cũ. Không lưu MP4 trong PostgreSQL.
+
+Migration MarketingRoleClaims cấp một lần marketing.read và marketing.manage cho Administrator và Manager hiện hữu. Việc phân quyền về sau do quản trị viên điều chỉnh. Tải lại phiên qua /api/auth/me sau thay đổi quyền.

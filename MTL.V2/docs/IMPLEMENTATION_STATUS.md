@@ -2,6 +2,13 @@
 
 ## Current phase
 
+### 07/12/2026 – Hóa đơn, báo cáo và Marketing AI
+
+- Hóa đơn hiển thị thông tin khách, máy và loại dịch vụ, trạng thái, ngày sửa xong và nhận máy. Có thể tra cứu hóa đơn từ báo cáo.
+- Báo cáo gồm Tổng quan, Bán hàng, Sửa chữa, Tài chính, Kho hàng, Nhân viên, Khách hàng, Đối soát. Phân biệt doanh thu theo bàn giao với tiền thu thực tế. Lãi gộp chỉ tính trên phần xác định được giá vốn. Kiểm quỹ chưa lưu biên bản. Tài chính và Đối soát giới hạn cho Administrator.
+- Marketing lưu chiến dịch, lịch ngày/tuần/tháng, ý tưởng, kịch bản và bài đăng. Có nhập JSON chống trùng và nhật ký. Máy thử có Ollama và Video Studio. Xem [kế hoạch và hướng dẫn](KE-HOACH-MARKETING-AI.md).
+- Chưa tự động đăng mạng xã hội hoặc quy doanh thu về chiến dịch. Video chờ người duyệt, kể cả khi đạt kiểm tra kỹ thuật.
+
 ### 06/12/2026 – Sales and repair release scope
 
 - The shared desktop editor uses a 20/80 layout. Customer lookup accepts digits. Purchase history opens within the editor. Repair notes group services by device, for example “Dịch vụ vệ sinh + thay phím cho Dell 5620”.

@@ -333,6 +333,8 @@ internal static class PermissionLabels
         new(Permissions.CustomersManage, "Khách hàng", "Thêm và sửa khách hàng"),
         new(Permissions.InventoryRead, "Kho", "Xem tồn kho và serial"),
         new(Permissions.InventoryManage, "Kho", "Điều chỉnh kho và serial"),
+        new(Permissions.MarketingRead, "Marketing AI", "Xem chiến dịch và lịch nội dung"),
+        new(Permissions.MarketingManage, "Marketing AI", "Quản lý nội dung và sử dụng AI (cần quyền xem)"),
         new(Permissions.ReportsRead, "Báo cáo", "Xem báo cáo"),
         new(Permissions.SettingsManage, "Cấu hình", "Quản lý cấu hình hệ thống"),
         new(Permissions.AuditRead, "Bảo mật", "Xem nhật ký thay đổi")

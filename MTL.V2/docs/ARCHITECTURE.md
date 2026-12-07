@@ -57,3 +57,7 @@ Không dùng timestamp duy nhất làm khóa chống lặp. Mỗi webhook/sync j
 
 Giai đoạn đầu dùng Docker Compose: `web`, `api`, `postgres`. HTTPS và backup đặt tại reverse proxy/hạ tầng máy chủ. Khi cần scale, tách PostgreSQL sang dịch vụ managed, thêm Redis và worker riêng mà không đổi domain model.
 
+
+## Video Studio · 07/12/2026
+
+API /api/marketing/studio ghi request.json theo công ty và mã phiên bản bằng đổi tên nguyên tử. Một worker Windows đọc hàng đợi trong thư mục dùng chung, ghi heartbeat, status.json và kết quả. Bản đầy đủ yêu cầu mã bản thử đúng nội dung, phiên bản nguồn, tiêu đề, mẫu và lời đọc. API chỉ phục vụ các tệp cho phép ở trạng thái review. Sao lưu thư mục media riêng với cơ sở dữ liệu.

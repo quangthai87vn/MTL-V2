@@ -14,14 +14,14 @@ namespace MTL.Api.Controllers;
 [ApiController]
 [Route("api/reports")]
 [Authorize(Policy = Permissions.ReportsRead)]
-public sealed class ReportsController(
+public sealed partial class ReportsController(
     AppDbContext db,
     IFinancialDocumentPaymentGateway financialPayments) : ControllerBase
 {
     [HttpGet("filter-options")]
     public async Task<ActionResult<RevenueReportFilterOptions>> GetFilterOptions(CancellationToken cancellationToken)
     {
-        var creatorIds = await db.SalesInvoices.AsNoTracking()
+        var creatorIds = await ActiveInvoices()
             .Where(invoice => invoice.CreatedByUserId.HasValue)
             .Select(invoice => invoice.CreatedByUserId!.Value)
             .Distinct()
@@ -58,8 +58,13 @@ public sealed class ReportsController(
         [FromQuery] string? paymentSource,
         [FromQuery] Guid? paymentAccountId,
         [FromQuery] Guid? createdByUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromQuery] string? compare = null,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50)
     {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, 500);
         var timeZone = GetBusinessTimeZone();
         var localNow = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, timeZone);
         var today = DateOnly.FromDateTime(localNow.DateTime);
@@ -85,37 +90,59 @@ public sealed class ReportsController(
         var fromUtc = ToUtcStart(fromDate, timeZone);
         var toUtcExclusive = ToUtcStart(toDate.AddDays(1), timeZone);
         var dayCount = toDate.DayNumber - fromDate.DayNumber + 1;
-        var previousToDate = fromDate.AddDays(-1);
-        var previousFromDate = previousToDate.AddDays(1 - dayCount);
+        var year = string.Equals(compare?.Trim(), "year", StringComparison.OrdinalIgnoreCase);
+        var previousToDate = year ? toDate.AddYears(-1) : fromDate.AddDays(-1);
+        var previousFromDate = year ? fromDate.AddYears(-1) : fromDate.AddDays(-dayCount);
         var previousFromUtc = ToUtcStart(previousFromDate, timeZone);
         var previousToUtcExclusive = ToUtcStart(previousToDate.AddDays(1), timeZone);
 
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
-        var invoiceBase = ApplyInvoiceFilters(
-            db.SalesInvoices.AsNoTracking().Where(invoice =>
-                (invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus == SalesOrderStatus.Delivered) ||
-                (invoice.Type == SalesInvoiceType.Repair && (invoice.RepairStatus == RepairStatus.Delivered || invoice.RepairStatus == RepairStatus.Returned))),
-            type,
-            source.Value,
-            paymentAccountId,
-            createdByUserId,
-            db,
-            useFinancialCore);
+        var activeIds = ActiveInvoices().Select(x => x.Id);
+        var filtered = ApplyInvoiceFilters(ActiveInvoices(), type, source.Value, paymentAccountId, createdByUserId, db, useFinancialCore);
+        var allocations = ValidCoreSalesAllocations(db);
+        var balances = filtered.Select(x => new
+        {
+            Invoice = x,
+            Date = x.DeliveredAtUtc ?? x.InvoiceDateUtc,
+            Total = x.RepairStatus == RepairStatus.Cancelled ? 0m :
+                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
+                    ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
+                    : x.TotalAmount,
+            Settled = !useFinancialCore || x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
+                ? x.PaidAmount
+                : allocations.Where(a => a.SalesInvoiceId == x.Id).Sum(a => (decimal?)a.Amount) ?? 0m
+        });
 
-        var currentInvoices = await invoiceBase
-            .Where(invoice => invoice.InvoiceDateUtc >= fromUtc && invoice.InvoiceDateUtc < toUtcExclusive)
-            .OrderByDescending(invoice => invoice.InvoiceDateUtc)
-            .Select(invoice => new ReportInvoiceRow(
+        // Sales summary measures current debt across all delivery dates.
+        var debts = balances.Where(x => x.Invoice.SalesOrderStatus != SalesOrderStatus.Cancelled &&
+                x.Invoice.SalesOrderStatus != SalesOrderStatus.Returned && x.Invoice.RepairStatus != RepairStatus.Cancelled)
+            .Select(x => (useFinancialCore ? x.Total : x.Invoice.TotalAmount) - x.Settled);
+        var outstandingAmount = await debts.Where(amount => amount > 0m).SumAsync(cancellationToken);
+
+        var currentIds = CompletedInvoices(fromUtc, toUtcExclusive).Select(x => x.Id);
+        var previousIds = CompletedInvoices(previousFromUtc, previousToUtcExclusive).Select(x => x.Id);
+        var previousInvoiceRevenue = await balances.Where(x => previousIds.Contains(x.Invoice.Id))
+            .SumAsync(x => (decimal?)x.Total, cancellationToken) ?? 0m;
+        var delivered = await balances.Where(x => currentIds.Contains(x.Invoice.Id))
+            .OrderByDescending(x => x.Date).ThenByDescending(x => x.Invoice.Id)
+            .Select(x => new { x.Invoice.Id, x.Date, x.Total })
+            .ToListAsync(cancellationToken);
+        var pageIds = delivered.Skip((int)Math.Min(int.MaxValue, (long)(page - 1) * pageSize))
+            .Take(pageSize).Select(x => x.Id).ToList();
+        var currentInvoices = await (
+            from row in balances
+            let invoice = row.Invoice
+            where pageIds.Contains(invoice.Id)
+            orderby row.Date descending, invoice.Id descending
+            select new ReportInvoiceRow(
                 invoice.Id,
                 invoice.Number,
                 invoice.Type,
                 invoice.CustomerName,
                 invoice.InvoiceDateUtc,
-                (invoice.RepairStatus == RepairStatus.Returned
-                    ? invoice.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == invoice.Id && c.Status == FinancialAdjustmentStatus.Posted)
-                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
-                    : invoice.TotalAmount),
-                invoice.DiscountAmount,
+                row.Total,
+                row.Settled,
                 invoice.CreatedByUserId,
                 !useFinancialCore
                     ? invoice.Payments.Where(payment => !payment.IsScheduled && payment.Amount > 0 && payment.Method == LegacyPaymentMethod.Cash)
@@ -150,28 +177,31 @@ public sealed class ReportsController(
             }).ToList();
         }
 
-        var previousInvoiceRevenue = await invoiceBase
-            .Where(invoice => invoice.InvoiceDateUtc >= previousFromUtc && invoice.InvoiceDateUtc < previousToUtcExclusive)
-            .SumAsync(invoice => (decimal?)(invoice.RepairStatus == RepairStatus.Returned
-                    ? invoice.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == invoice.Id && c.Status == FinancialAdjustmentStatus.Posted)
-                        .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
-                    : invoice.TotalAmount), cancellationToken) ?? 0;
-
         List<ReportPaymentRow> currentPayments;
         List<ReportPaymentRow> scheduledPayments;
         decimal previousCollected;
         if (useFinancialCore)
         {
             var paymentBase = ApplyCorePaymentFilters(
-                CoreSalesAllocationMovements(db),
+                CoreSalesAllocationMovements(db).Where(a => activeIds.Contains(a.SalesInvoiceId) &&
+                    (a.ReversalOfAllocationId.HasValue
+                        ? a.Payment.Direction == PaymentDirection.Outbound
+                        : a.Payment.Direction == PaymentDirection.Inbound)),
                 type,
                 source.Value,
                 paymentAccountId,
                 createdByUserId,
-                db);
+                db)
+                // Preserve the original receipt and record its reversal on the effective day.
+                .Select(a => new
+                {
+                    Allocation = a,
+                    Date = a.ReversalOfAllocationId.HasValue ? a.EffectiveAtUtc : a.Payment.PaidAtUtc,
+                    Amount = a.ReversalOfAllocationId.HasValue ? -a.Amount : a.Amount
+                });
             var scheduledBase = ApplyCoreScheduleFilters(
                 db.PaymentSchedules.AsNoTracking().Where(schedule =>
-                    schedule.Status == PaymentScheduleStatus.Pending &&
+                    activeIds.Contains(schedule.SalesInvoiceId) && schedule.Status == PaymentScheduleStatus.Pending &&
                     schedule.ActualPaymentId == null &&
                     schedule.ExpectedAmount > 0),
                 type,
@@ -180,18 +210,18 @@ public sealed class ReportsController(
                 createdByUserId);
 
             currentPayments = await paymentBase
-                .Where(allocation => allocation.EffectiveAtUtc >= fromUtc && allocation.EffectiveAtUtc < toUtcExclusive)
-                .Select(allocation => new ReportPaymentRow(
-                    allocation.SalesInvoiceId,
-                    allocation.SalesInvoice.Number,
-                    allocation.Payment.Method == FinancialPaymentMethod.Cash ? LegacyPaymentMethod.Cash : LegacyPaymentMethod.BankTransfer,
-                    allocation.Payment.FinancialAccountId,
-                    allocation.Payment.FinancialAccount.Name,
-                    allocation.Payment.FinancialAccount.BankName,
-                    allocation.Payment.FinancialAccount.AccountNumber,
-                    allocation.Payment.FinancialAccount.AccountHolder,
-                    allocation.ReversalOfAllocationId.HasValue ? -allocation.Amount : allocation.Amount,
-                    allocation.EffectiveAtUtc,
+                .Where(movement => movement.Date >= fromUtc && movement.Date < toUtcExclusive)
+                .Select(movement => new ReportPaymentRow(
+                    movement.Allocation.SalesInvoiceId,
+                    movement.Allocation.SalesInvoice.Number,
+                    movement.Allocation.Payment.Method == FinancialPaymentMethod.Cash ? LegacyPaymentMethod.Cash : LegacyPaymentMethod.BankTransfer,
+                    movement.Allocation.Payment.FinancialAccountId,
+                    movement.Allocation.Payment.FinancialAccount.Name,
+                    movement.Allocation.Payment.FinancialAccount.BankName,
+                    movement.Allocation.Payment.FinancialAccount.AccountNumber,
+                    movement.Allocation.Payment.FinancialAccount.AccountHolder,
+                    movement.Amount,
+                    movement.Date,
                     false))
                 .ToListAsync(cancellationToken);
             scheduledPayments = source == RevenuePaymentSource.Cash
@@ -212,21 +242,20 @@ public sealed class ReportsController(
                         true))
                     .ToListAsync(cancellationToken);
             previousCollected = await paymentBase
-                .Where(allocation => allocation.EffectiveAtUtc >= previousFromUtc && allocation.EffectiveAtUtc < previousToUtcExclusive)
-                .SumAsync(allocation => (decimal?)(allocation.ReversalOfAllocationId.HasValue ? -allocation.Amount : allocation.Amount), cancellationToken) ?? 0;
+                .Where(movement => movement.Date >= previousFromUtc && movement.Date < previousToUtcExclusive)
+                .SumAsync(movement => (decimal?)movement.Amount, cancellationToken) ?? 0;
         }
         else
         {
             var paymentBase = ApplyLegacyPaymentFilters(
-                db.SalesPayments.AsNoTracking().Where(payment =>
-                    !payment.IsScheduled &&
-                    payment.Amount > 0),
+                db.SalesPayments.AsNoTracking().Where(payment => activeIds.Contains(payment.SalesInvoiceId) &&
+                    !payment.IsScheduled),
                 type,
                 source.Value,
                 paymentAccountId,
                 createdByUserId);
             var scheduledBase = ApplyLegacyPaymentFilters(
-                db.SalesPayments.AsNoTracking().Where(payment =>
+                db.SalesPayments.AsNoTracking().Where(payment => activeIds.Contains(payment.SalesInvoiceId) &&
                     payment.IsScheduled &&
                     payment.Amount > 0),
                 type,
@@ -285,10 +314,10 @@ public sealed class ReportsController(
         var bucketMap = periods.ToDictionary(
             period => period.BucketStart,
             period => new RevenueBucketAccumulator(period.Start, period.End, period.Label));
-        foreach (var invoice in currentInvoices)
+        foreach (var invoice in delivered)
         {
-            var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(invoice.InvoiceDateUtc, timeZone).DateTime);
-            bucketMap[GetPeriodStart(localDate, grouping.Value)].InvoiceRevenue += invoice.TotalAmount;
+            var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(invoice.Date, timeZone).DateTime);
+            bucketMap[GetPeriodStart(localDate, grouping.Value)].InvoiceRevenue += invoice.Total;
             bucketMap[GetPeriodStart(localDate, grouping.Value)].InvoiceCount++;
         }
         foreach (var payment in currentPayments)
@@ -305,12 +334,11 @@ public sealed class ReportsController(
             bucketMap[GetPeriodStart(localDate, grouping.Value)].ScheduledAmount += payment.Amount;
         }
 
-        var timeline = periods.Select(period => bucketMap[period.Start].ToItem()).ToList();
-        var invoiceRevenue = currentInvoices.Sum(invoice => invoice.TotalAmount);
+        var timeline = periods.Select(period => bucketMap[period.BucketStart].ToItem()).ToList();
+        var invoiceRevenue = delivered.Sum(invoice => invoice.Total);
         var collectedAmount = currentPayments.Sum(payment => payment.Amount);
         var scheduledAmount = scheduledPayments.Sum(payment => payment.Amount);
-        var outstandingAmount = currentInvoices.Sum(invoice => Math.Max(0, invoice.TotalAmount - invoice.CashReceived - invoice.BankReceived));
-        var invoiceCount = currentInvoices.Count;
+        var invoiceCount = delivered.Count;
         var summary = new RevenueReportSummary(
             invoiceRevenue,
             collectedAmount,
@@ -331,15 +359,15 @@ public sealed class ReportsController(
         };
 
         var banking = BuildBanking(currentPayments, scheduledPayments);
-        var invoices = currentInvoices.Take(20).Select(invoice => new RevenueReportInvoiceItem(
+        var invoices = currentInvoices.Select(invoice => new RevenueReportInvoiceItem(
             invoice.Id,
             invoice.Number,
             invoice.Type,
             invoice.CustomerName,
             invoice.InvoiceDateUtc,
             invoice.TotalAmount,
-            invoice.CashReceived + invoice.BankReceived,
-            Math.Max(0, invoice.TotalAmount - invoice.CashReceived - invoice.BankReceived),
+            invoice.Settled,
+            Math.Max(0, invoice.TotalAmount - invoice.Settled),
             PaymentLabel(invoice.CashReceived, invoice.BankReceived),
             invoice.CreatedByUserId.HasValue && creatorNames.TryGetValue(invoice.CreatedByUserId.Value, out var creatorName)
                 ? creatorName
@@ -355,7 +383,7 @@ public sealed class ReportsController(
             paymentSources,
             banking,
             invoices,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow) { InvoicePage = page, InvoicePageSize = pageSize });
     }
 
     private static IQueryable<SalesInvoice> ApplyInvoiceFilters(
@@ -599,7 +627,7 @@ public sealed class ReportsController(
     private enum RevenuePaymentSource { All, Cash, Bank, Mixed }
     private enum RevenueReportGrouping { Day, Month, Year }
     private sealed record ReportPeriod(DateOnly BucketStart, DateOnly Start, DateOnly End, string Label);
-    private sealed record ReportInvoiceRow(Guid Id, string Number, SalesInvoiceType Type, string CustomerName, DateTimeOffset InvoiceDateUtc, decimal TotalAmount, decimal DiscountAmount, Guid? CreatedByUserId, decimal CashReceived, decimal BankReceived);
+    private sealed record ReportInvoiceRow(Guid Id, string Number, SalesInvoiceType Type, string CustomerName, DateTimeOffset InvoiceDateUtc, decimal TotalAmount, decimal Settled, Guid? CreatedByUserId, decimal CashReceived, decimal BankReceived);
     private sealed record ReportPaymentRow(Guid SalesInvoiceId, string InvoiceNumber, LegacyPaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, string? BankName, string? AccountNumber, string? AccountHolder, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled);
 
     private sealed class RevenueBucketAccumulator(DateOnly start, DateOnly end, string label)
@@ -638,7 +666,11 @@ public sealed record RevenueReportResponse(
     IReadOnlyList<RevenueReportPaymentSourceItem> PaymentSources,
     IReadOnlyList<RevenueReportBankingItem> Banking,
     IReadOnlyList<RevenueReportInvoiceItem> Invoices,
-    DateTimeOffset GeneratedAtUtc);
+    DateTimeOffset GeneratedAtUtc)
+{
+    public int InvoicePage { get; init; }
+    public int InvoicePageSize { get; init; }
+}
 public sealed record RevenueReportSummary(
     decimal InvoiceRevenue,
     decimal CollectedAmount,

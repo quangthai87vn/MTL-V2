@@ -1,5 +1,5 @@
 import {
-  BarChart3,
+  BarChart3, Megaphone,
   Boxes,
   ChevronDown,
   CircleDollarSign,
@@ -36,6 +36,7 @@ const navItems: NavItem[] = [
   { label: 'Kho & serial', to: '/inventory', icon: Boxes, permission: 'inventory.read' },
   { label: 'Khách hàng', to: '/customers', icon: Users, permission: 'customers.read' },
   { label: 'Nhân viên', to: '/employees', icon: CircleDollarSign, permission: 'employees.read' },
+  { label: 'Marketing AI', to: '/marketing', icon: Megaphone, permission: 'marketing.read' },
   { label: 'Báo cáo', to: '/reports', icon: BarChart3, permission: 'reports.read' },
   { label: 'Cấu hình', to: '/settings', icon: Settings, permission: 'settings.manage' },
 ]

@@ -92,30 +92,25 @@ public sealed class AuthController(
     [HttpGet("me")]
     public async Task<ActionResult<UserSessionResponse>> Me()
     {
-        var user = await userManager.GetUserAsync(User);
-        return user is null ? Unauthorized() : Ok(await BuildSessionAsync(user));
+        var user = await signInManager.ValidateSecurityStampAsync(User);
+        if (user is null || !user.IsActive)
+        {
+            await signInManager.SignOutAsync();
+            return Unauthorized();
+        }
+
+        var session = await BuildSessionAsync(user);
+        var granted = User.FindAll("permission").Select(x => x.Value).ToHashSet();
+        if (!granted.SetEquals(session.Permissions))
+            await signInManager.RefreshSignInAsync(user);
+        return Ok(session);
     }
 
     private async Task<UserSessionResponse> BuildSessionAsync(ApplicationUser user)
     {
         var roles = (await userManager.GetRolesAsync(user)).ToArray();
-        var permissions = User.Claims
-            .Where(x => x.Type == "permission")
-            .Select(x => x.Value)
-            .Distinct()
-            .Order()
-            .ToArray();
-
-        if (permissions.Length == 0)
-        {
-            var principal = await signInManager.CreateUserPrincipalAsync(user);
-            permissions = principal.Claims
-                .Where(x => x.Type == "permission")
-                .Select(x => x.Value)
-                .Distinct()
-                .Order()
-                .ToArray();
-        }
+        var principal = await signInManager.CreateUserPrincipalAsync(user);
+        var permissions = principal.FindAll("permission").Select(x => x.Value).Distinct().Order().ToArray();
 
         return new UserSessionResponse(
             user.Id,

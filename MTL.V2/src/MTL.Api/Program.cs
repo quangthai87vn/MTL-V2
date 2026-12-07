@@ -26,6 +26,13 @@ builder.Services.AddOptions<FinancialCoreOptions>()
     .ValidateOnStart();
 builder.Services.Configure<RecoveryGatewayOptions>(
     builder.Configuration.GetSection(RecoveryGatewayOptions.SectionName));
+builder.Services.AddHttpClient("MarketingLocal", client =>
+{
+    client.BaseAddress = new Uri(builder.Configuration["Marketing:Endpoint"] ??
+        (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true"
+        ? "http://host.docker.internal:11434/" : "http://127.0.0.1:11434/"));
+    client.Timeout = TimeSpan.FromSeconds(100);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHttpClient("RecoveryAgent", client =>
     client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddInfrastructure(builder.Configuration);
@@ -150,6 +157,12 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+
+if (args is ["import-marketing-preview"])
+{
+    await MarketingPreviewImport.RunAsync(app.Services);
+    return;
+}
 
 await using (var scope = app.Services.CreateAsyncScope())
 {
