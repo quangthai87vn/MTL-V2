@@ -147,7 +147,10 @@ public sealed record FinancialDocumentPaymentItem(
     bool IsScheduled,
     string? Reference,
     string? Notes,
-    bool IsRefund = false);
+    bool IsRefund = false)
+{
+    public string? BankName { get; init; }
+}
 
 public sealed record FinancialDocumentPaymentState(
     decimal SettledAmount,

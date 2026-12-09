@@ -67,17 +67,20 @@ public sealed partial class SalesController
         customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
         customer.Notes = Clean(request.CustomerNotes) ?? customer.Notes;
 
-        if (previous is not null)
+        if (IsRevenueEligible(invoice) && !invoice.CancelledAtUtc.HasValue)
         {
-            previous.TotalSpent = Math.Max(0m, previous.TotalSpent - previousTotal);
-            previous.LastPurchaseAtUtc = await LastOtherPurchaseAsync(previous.Id);
-        }
-        var contribution = invoice.CustomerId == customer.Id ? previousTotal : 0m;
-        customer.TotalSpent = Math.Max(0m, customer.TotalSpent + invoice.TotalAmount - contribution);
-        var purchase = invoice.DeliveredAtUtc ?? date;
-        var other = await LastOtherPurchaseAsync(customer.Id);
-        customer.LastPurchaseAtUtc = other > purchase ? other : purchase;
+            if (previous is not null)
+            {
+                previous.TotalSpent = Math.Max(0m, previous.TotalSpent - previousTotal);
+                previous.LastPurchaseAtUtc = await LastOtherPurchaseAsync(previous.Id);
+            }
+            var contribution = invoice.CustomerId == customer.Id ? previousTotal : 0m;
+            customer.TotalSpent = Math.Max(0m, customer.TotalSpent + invoice.TotalAmount - contribution);
+            var purchase = invoice.DeliveredAtUtc ?? date;
+            var other = await LastOtherPurchaseAsync(customer.Id);
+            customer.LastPurchaseAtUtc = other > purchase ? other : purchase;
 
+        }
         invoice.CustomerId = customer.Id;
         invoice.CustomerName = customer.FullName;
         invoice.CustomerPhone = customer.Phone;

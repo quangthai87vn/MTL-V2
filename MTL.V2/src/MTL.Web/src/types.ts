@@ -332,6 +332,7 @@ export type SalesInvoiceLine = {
 }
 
 export type SalesPayment = {
+  bankName?: string
   id: string
   method: PaymentMethod
   paymentAccountId?: string

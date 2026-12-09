@@ -1,3 +1,5 @@
+import { PaymentHistory } from './PaymentHistory'
+import {AdminRevision} from './AdminRevision'
 import { MarketingLink } from '../components/MarketingLink'
 import { awaitsPickup } from './RepairPickupDialog'
 import { MoneyInput } from './InvoiceMoneyInput'
@@ -88,6 +90,7 @@ const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), de
 
 export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill', type?: SalesInvoiceType) => void }) {
   const { user, hasPermission } = useAuth()
+  const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
   const [adjustmentReason, setAdjustmentReason] = useState('')
   const client = useQueryClient()
@@ -110,6 +113,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const hydratedInvoiceId = useRef<string | null>(null)
   const paymentDueCustomized = useRef(false)
   const editorForm = useRef<HTMLFormElement | null>(null)
+  const checkout=useRef<HTMLDialogElement>(null)
+  const [checkoutPrint,setCheckoutPrint]=useState<'bill'|'a4'>()
   const pendingPrintMode = useRef<'a4' | 'bill' | undefined>(undefined)
   const requestIdentity = useRef<{ fingerprint: string; key: string } | undefined>(undefined)
   const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>(initialType)
@@ -176,8 +181,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const repairLocked = allHandedOver || (invoiceType === 'Repair' && repairStatus === 'Cancelled')
   const saved = invoiceQuery.data
   const posted = !!invoiceId && !!saved && (saved.type === 'Sale'
-    ? saved.salesOrderStatus === 'Delivered'
-    : allHandedOver && repairStatus !== 'Cancelled')
+    ? saved.salesOrderStatus === 'Delivered' || (administrator && (saved.paidAmount>0 || ['Cancelled','Returned'].includes(saved.salesOrderStatus??'')))
+    : administrator || (allHandedOver && repairStatus !== 'Cancelled'))
   const adjusting = posted && administrator
   const notesOnly = posted && !administrator
   const locked = (repairLocked && !posted) || (notesOnly && !hasPermission('sales.manage'))
@@ -317,7 +322,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     const postedNotes = invoice.type === 'Sale' ? invoice.salesOrderStatus === 'Delivered'
       : hydratedRepairs.length ? hydratedRepairs.every(machine => machine.deliveredAtUtc || ['Delivered', 'Returned'].includes(machine.status))
         : ['Delivered', 'Returned'].includes(invoice.repairStatus ?? '')
-    setNotes(!postedNotes && hasAutomaticInternalContent ? '' : invoice.notes ?? '')
+    setNotes(!administrator && !postedNotes && hasAutomaticInternalContent ? '' : invoice.notes ?? '')
     setPrintNotes(invoice.printNotes ?? '')
     setRepairStatus(normalizeProcessingStatus(invoice.repairStatus ?? hydratedRepairs[0]?.status))
     setExpectedReturnAt(invoice.expectedReturnAtUtc
@@ -391,7 +396,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       return amount > 0 ? [{ ...payment, amount }] : []
     })
   }, [posted, historicalActualPayments, historicalActualTotal, invoiceType, isInstallment, total])
-  const existingSettledAmount = preservedHistoricalPayments.reduce((sum, payment) => sum + payment.amount, 0)
+  const existingSettledAmount = adjusting && saved ? saved.paidAmount : preservedHistoricalPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const receiptOutstanding = Math.max(0, total - existingSettledAmount)
   const acceptsImmediatePayment = true
   const partialMode = invoiceType === 'Sale' && salesOrderStatus === 'Delivered' ? 'PartialPayment' : 'Deposit'
@@ -468,7 +473,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       if (posted || (invoiceId && invoiceType === 'Repair')) client.setQueryData(['sales-invoice', invoice.id], invoice)
       onCreated(invoice.id, printMode, invoiceType)
     },
-    onError: () => { pendingPrintMode.current = undefined },
+    onError: () => { if(!checkout.current?.open) pendingPrintMode.current = undefined },
   })
 
   function addProduct(product: Product) {
@@ -641,15 +646,24 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
 
   function submit(event: FormEvent) {
     event.preventDefault()
+    if (!posted && invoiceType==='Sale' && !checkout.current?.open) {
+      setCheckoutPrint(pendingPrintMode.current)
+      setValidationError('')
+      createMutation.reset()
+      checkout.current?.showModal()
+      return
+    }
     const submitError = getSubmitError()
     if (submitError) {
-      pendingPrintMode.current = undefined
       setValidationError(submitError)
       event.currentTarget.scrollTo({ top: 0, behavior: 'smooth' })
       return
     }
     setValidationError('')
+    const excess=adjusting && saved && saved.totalAmount!==total ? Math.max(0,saved.paidAmount-total) : 0
+    if(excess && !confirm('Phiếu thu dư '+currency.format(excess)+'. Giữ nguyên khoản đã thu và lưu giá mới? Chưa thực hiện hoàn tiền.'))return
     createMutation.mutate({
+      confirmedExcess: excess || undefined,
       type: invoiceType,
       customerId,
       customerName,
@@ -719,7 +733,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       serviceTypeIds: invoiceType === 'Sale' ? [...new Set(cart.map((line) => line.serviceTypeId).filter(Boolean))] : [],
       repair: null,
       repairStatus,
-      expectedReturnAtUtc: posted ? saved?.expectedReturnAtUtc ?? null : invoiceType === 'Repair' && expectedReturnAt ? fromDateTimeLocal(expectedReturnAt) : null,
+      expectedReturnAtUtc: posted && saved?.expectedReturnAtUtc && expectedReturnAt===toDateTimeLocal(new Date(saved.expectedReturnAtUtc)) ? saved.expectedReturnAtUtc : invoiceType === 'Repair' && expectedReturnAt ? fromDateTimeLocal(expectedReturnAt) : null,
       repairEditToken: posted || (invoiceId && invoiceType==='Repair') ? editToken.current : undefined,
       expectedRepairTotal: notesOnly ? saved?.totalAmount : posted || (invoiceId && invoiceType==='Repair') ? total : null,
       repairs: invoiceType === 'Repair' ? repairDevices.map((device) => ({
@@ -752,7 +766,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     if (posted && (!saved || saved.concurrencyToken !== editToken.current || !editToken.current)) return 'Phiếu đã thay đổi. Hãy mở lại trước khi lưu.'
     if (notesOnly) return ''
     if (moneyChanged && !adjustmentReason.trim()) return 'Hãy nhập lý do điều chỉnh số tiền.'
-    if (posted && historicalActualTotal > total) return 'Tổng mới thấp hơn số đã thu. Hãy xử lý hoàn tiền trước.'
+    if (posted && !adjusting && historicalActualTotal > total) return 'Tổng mới thấp hơn số đã thu. Hãy xử lý hoàn tiền trước.'
     if (invoiceType === 'Repair' && savedMachines.some(machine => !repairDevices.some(device => device.id === machine.id))) {
       return 'Danh sách máy đã thay đổi. Hãy mở lại phiếu trước khi lưu.'
     }
@@ -764,7 +778,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     }
     if (invoiceType === 'Sale' && cart.length === 0) return 'Hãy chọn ít nhất một sản phẩm hoặc dịch vụ.'
     if (invoiceType === 'Repair') {
-      if (invoiceId && existingSettledAmount>total) return 'Tổng mới thấp hơn số đã thu '+currency.format(existingSettledAmount)+'. Hãy xử lý hoàn tiền trước.'
+      if (!adjusting && invoiceId && existingSettledAmount>total) return 'Tổng mới thấp hơn số đã thu '+currency.format(existingSettledAmount)+'. Hãy xử lý hoàn tiền trước.'
       if (repairDevices.length === 0) return 'Phiếu tiếp nhận cần ít nhất một máy sửa chữa.'
       if (!posted && !expectedReturnAt) return 'Hãy chọn ngày dự kiến trả cho phiếu sửa chữa.'
       const invalidIndex = repairDevices.findIndex((device) => !device.deviceModel.trim())
@@ -855,7 +869,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       {settlementMode === 'PayLater' && <div className="payment-auto-row"><Clock3 size={18} /><span><strong>Chưa thu tiền</strong><small className="payment-hint">Lưu đơn không tạo giao dịch tiền.</small></span></div>}
     </div>}
 
-    {preservedHistoricalPayments.length > 0 && <div className="payment-history-card"><strong>Khoản đã ghi nhận</strong>{preservedHistoricalPayments.map((payment) => <div key={payment.id}><span>{payment.method === 'Cash' ? 'Tiền mặt' : payment.paymentAccountName || 'Chuyển khoản'} · {new Date(payment.paidAtUtc).toLocaleString('vi-VN')}</span><b>{currency.format(payment.amount)}</b></div>)}</div>}
+    {preservedHistoricalPayments.length > 0 && <PaymentHistory payments={preservedHistoricalPayments}/>}
     {!acceptsImmediatePayment && <div className="payment-auto-row"><Clock3 size={18} /><span><strong>{existingSettledAmount > 0 ? `Đã nhận cọc ${currency.format(existingSettledAmount)}` : 'Chưa ghi nhận thanh toán'}</strong><small>Phiếu đang xử lý không tự thu thêm tiền hoặc làm tăng quỹ.</small></span></div>}
     {total > 0 && !canCollectPayment && <div className="payment-auto-row"><CheckCircle2 size={18} /><span><strong>Đã thanh toán đủ</strong><small>{currency.format(existingSettledAmount)}</small></span></div>}
 
@@ -906,6 +920,10 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
         <div><button type="button" className="secondary-button" disabled={progressBusy || deleting} onClick={onClose}>Đóng</button>
+          {administrator&&saved&&<button type="button" className="secondary-button" disabled={progressBusy||createMutation.isPending} onClick={()=>{
+            if(dirty.current){window.alert('Hãy lưu các thay đổi đang nhập trước khi điều chỉnh trạng thái.');return}
+            showRevision(true)
+          }}>Điều chỉnh quản trị</button>}
           {invoiceId && invoiceType === 'Repair' && <MarketingLink repair={invoiceId}/> }
           {invoiceId && pickupReady && <button type="button" className="primary-button" disabled={progressBusy || reviewing || createMutation.isPending} onClick={pickupFromEditor}>Trả máy</button>}
           {invoiceId && onPrint && <button type="button" className="secondary-button" disabled={progressBusy || createMutation.isPending}
@@ -953,7 +971,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
               <label><span>Người lập phiếu</span><input value={invoiceQuery.data?.issuer.name ?? user?.fullName ?? 'Nhân viên'} readOnly /></label>
               <div className="invoice-date-pair">
                 <div className="invoice-meta-field"><span>Ngày lập phiếu</span><VietnameseDateInput key={`invoice-date-${invoiceDate}`} ariaLabel="Ngày lập phiếu" value={invoiceDate} onChange={posted ? setInvoiceDate : changeInvoiceDate} required /></div>
-                {invoiceType === 'Repair' && !posted && <div className="invoice-meta-field"><span>Ngày dự kiến trả máy</span><VietnameseDateInput key={`expected-return-${expectedReturnAt}`} ariaLabel="Ngày dự kiến trả máy" value={expectedReturnAt} onChange={setExpectedReturnAt} required /></div>}
+                {invoiceType === 'Repair' && (!posted || adjusting) && <div className="invoice-meta-field"><span>Ngày dự kiến trả máy</span><VietnameseDateInput key={`expected-return-${expectedReturnAt}`} ariaLabel="Ngày dự kiến trả máy" value={expectedReturnAt} onChange={setExpectedReturnAt} required /></div>}
               </div>
               {invoiceType === 'Sale'
                 ? <label><span>Trạng thái giao hàng</span><select disabled={posted} value={salesOrderStatus} onChange={(event) => setSalesOrderStatus(event.target.value as SalesOrderStatus)}>
@@ -980,6 +998,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
             {posted && saved && <div className="invoice-adjustment">
               {notesOnly ? <strong>Chỉ được sửa ghi chú</strong> : <>
                 <strong aria-live="polite">Tổng cũ {currency.format(saved.totalAmount)} · Tổng mới {currency.format(total)}</strong>
+                {saved.paidAmount>total&&<strong style={{color:'#b42318'}}>Thu dư {currency.format(saved.paidAmount-total)} · Chưa hoàn tiền</strong>}
                 <label>Lý do điều chỉnh{moneyChanged ? ' *' : ''}
                   <textarea required={!!moneyChanged} value={adjustmentReason} onChange={event => setAdjustmentReason(event.target.value)} />
                 </label>
@@ -993,7 +1012,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
             </div>
             </div>
           </div>
-          {!posted && (!invoiceId || invoiceType === 'Sale') && paymentSection}
+          {!posted && !invoiceId && invoiceType==='Repair' && paymentSection}
         </aside>
         <main className="sales-editor-main">
           {invoiceType === 'Sale' && invoiceQuery.data && !notesOnly && onDelete && <section className="sales-section repair-stop">
@@ -1029,7 +1048,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
                 const delivered = !!device.id && deliveredIds.has(device.id)
                 return <article className="repair-device-card" key={device.key}>
                 <header><div><span className="repair-device-number">Máy {index + 1}</span><strong>{device.deviceModel.trim() || 'Chưa nhập model'}</strong>{delivered && <small>Đã trả máy</small>}</div>{!device.id && repairDevices.length > 1 && <button type="button" className="icon-button danger" onClick={() => setRepairDevices((current) => current.filter((item) => item.key !== device.key))} aria-label={`Xóa máy ${index + 1}`}><Trash2 size={17} /></button>}</header>
-                <fieldset disabled={delivered || repairLocked} inert={delivered} style={{ display: 'contents' }}>
+                <fieldset disabled={!adjusting && (delivered || repairLocked)} inert={!adjusting && delivered} style={{ display: 'contents' }}>
                 <div className="sales-form-grid repair-device-fields">
                   <label><span>Model máy *</span><input value={device.deviceModel} onChange={(event) => updateRepairDevice(device.key, { deviceModel: event.target.value })} placeholder="Ví dụ: Dell Latitude 7420" required /></label>
                   <label><span>Phụ kiện nhận kèm</span><input value={device.accessories} onChange={(event) => updateRepairDevice(device.key, { accessories: event.target.value })} placeholder="Sạc, túi, chuột…" /></label>
@@ -1088,6 +1107,27 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       </div>
     </form>
   </div>
+  {!posted && invoiceType==='Sale' && <dialog ref={checkout} className="sale-checkout" aria-label="Thanh toán hóa đơn"
+    onCancel={e=>{if(createMutation.isPending)e.preventDefault()}}
+    onClose={()=>{pendingPrintMode.current=undefined;setValidationError('');createMutation.reset()}}>
+    <div style={{display:'flex',justifyContent:'space-between',padding:'18px 22px',background:'#f6f8fb'}}><strong>Khách cần trả</strong><strong style={{color:'#c31c29'}}>{currency.format(total)}</strong></div>
+    {paymentSection}
+    {(validationError||createMutation.isError)&&<div role="alert" className="form-alert">{validationError||createMutation.error?.message}</div>}
+    <footer>
+      <button type="button" className="secondary-button" disabled={createMutation.isPending} onClick={()=>checkout.current?.close()}>Quay lại</button>
+      <button type="button" className="primary-button" disabled={createMutation.isPending} onClick={()=>editorForm.current?.requestSubmit()}>
+        {createMutation.isPending?'Đang lưu…':checkoutPrint?'Xác nhận lưu và in':'Xác nhận lưu'}
+      </button>
+    </footer>
+  </dialog>}
+  {revision&&saved&&<AdminRevision invoice={saved} close={()=>showRevision(false)} done={updated=>{
+    hydratedInvoiceId.current=null
+    dirty.current=false
+    client.setQueryData(['sales-invoice',updated.id],updated)
+    void client.invalidateQueries()
+    showRevision(false)
+    setSavedMessage('Đã điều chỉnh '+updated.number)
+  }}/>}
   {showPrintChooser && <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true" aria-label="Chọn loại phiếu in" onMouseDown={() => setShowPrintChooser(false)}>
     <section className="modal-card save-print-dialog" onMouseDown={(event) => event.stopPropagation()}>
       <span className="eyebrow accent">LƯU VÀ IN PHIẾU</span>

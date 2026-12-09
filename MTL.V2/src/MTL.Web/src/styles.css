@@ -1560,8 +1560,8 @@ a { color: inherit; text-decoration: none; }
   body > .invoice-print-template,
   body > .invoice-print-template * { visibility: visible !important; }
   body > .invoice-print-template { position: static !important; inset: auto !important; box-sizing: border-box !important; min-height: 0 !important; display: block !important; overflow: visible !important; color: #111 !important; background: white !important; font-family: Arial, "Roboto", sans-serif !important; line-height: 1.35 !important; text-rendering: geometricPrecision; -webkit-print-color-adjust: exact; print-color-adjust: exact; break-before: avoid-page !important; }
-  /* Keep a printer-safe vertical reserve so an unbreakable footer stays on page one. */
-  body > .invoice-print-template.print-a4 { page: invoice-a4; width: 194mm !important; min-height: 268mm !important; margin: 0 auto !important; padding: 4mm !important; display: flex !important; flex-direction: column; border: .3mm solid #333 !important; font-size: 9pt !important; }
+  /* Natural height keeps short invoices on one page and lets long tables paginate. */
+  body > .invoice-print-template.print-a4 { page: invoice-a4; width: 194mm !important; min-height: 0 !important; margin: 0 auto !important; padding: 4mm !important; display: block !important; border: .3mm solid #333 !important; font-size: 9pt !important; }
   body > .invoice-print-template.print-bill { page: invoice-bill; width: 76mm !important; margin: 0 auto !important; padding: 1.5mm !important; border: .2mm solid #bdbdbd !important; font-size: 7.3pt !important; }
   body > .invoice-print-template .print-invoice-header,
   body > .invoice-print-template .print-customer-order,
@@ -1604,7 +1604,10 @@ a { color: inherit; text-decoration: none; }
   body > .invoice-print-template .print-payment-summary > h3 { margin: 0; padding: 1.5mm 0 1mm; color: #111; background: white; border: 0; font-size: 8pt; font-weight: 700; text-align: left; }
   body > .invoice-print-template .print-payment-summary dl { width: 52%; margin: 0 0 0 auto; padding: 2mm 0; }
   body > .invoice-print-template .print-payment-summary dl > div { margin-bottom: 1mm; }
-  body > .invoice-print-template .print-payment-summary .print-total { color: #111; font-size: 11.5pt; }
+  body > .invoice-print-template * { font-family: inherit !important; }
+  body > .invoice-print-template .print-payment-summary :is(dl,div,dt,dd) { font-size: inherit !important; }
+  body > .invoice-print-template .print-payment-summary .print-total { color: #111; font-weight: 700; }
+  body > .invoice-print-template.print-a4 footer { margin-top: 2mm; }
   body > .invoice-print-template .print-amount-words { margin-top: 2mm; padding: 2mm 0; color: #111; border: 0; font-size: 8pt; font-style: normal; }
   body > .invoice-print-template .print-signatures { min-height: 20mm; column-gap: 4mm; }
   body > .invoice-print-template .print-signatures > div { padding-top: 2mm; border-right: 0; }
@@ -1647,7 +1650,7 @@ a { color: inherit; text-decoration: none; }
   body > .invoice-print-template.print-bill .print-payment-summary > h3 { margin: 0; padding: 1mm 0; color: #111; background: white; border-bottom: .2mm dashed #333; font-size: 7pt; }
   body > .invoice-print-template.print-bill .print-payment-summary dl { width: 100%; padding: 1mm 0; }
   body > .invoice-print-template.print-bill .print-payment-summary dl > div { margin-bottom: .5mm; font-size: 7pt; }
-  body > .invoice-print-template.print-bill .print-payment-summary .print-total { font-size: 9pt; }
+
   body > .invoice-print-template.print-bill .print-amount-words,
   body > .invoice-print-template.print-bill .print-signatures { display: none !important; }
   body > .invoice-print-template.print-bill footer { margin-top: .6mm; padding-top: .8mm; border-top: .2mm dashed #333; font-size: 5.8pt; text-transform: uppercase; }
@@ -2741,3 +2744,34 @@ dialog.client-history { margin:0 0 0 auto; width:min(100vw,max(530px,40vw)); max
   min-width: 0;
   margin-top: 4px;
 }
+
+.sale-checkout { width:min(550px,95vw); max-height:90dvh; padding:0; border:none; border-radius:18px; margin:auto; color:#182438 }
+.sale-checkout::backdrop { background:#11182780 }
+.sale-checkout .summary-payment-card { padding:22px; margin:0; border:none; box-shadow:none }
+.sale-checkout footer { position:sticky; bottom:0; display:flex; gap:12px; padding:16px 22px; background:white; border-top:1px solid #e3e8ef }
+.sale-checkout footer button:last-child { flex:1; background:#da202c; color:white; border:0; border-radius:10px; font-weight:bold }
+
+.admin-revision { width:min(680px,96vw); max-height:92dvh; border:0; border-radius:16px; padding:22px; margin:auto; color:#182438 }
+.admin-revision::backdrop { background:#11182788 }
+.admin-revision h2 { margin:0 0 16px; font-size:20px }
+.admin-revision fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr)); gap:14px; border:none; margin:0; padding:0; min-width:0 }
+.admin-revision label { display:grid; gap:5px; font-weight:600; font-size:14px; min-width:0 }
+.admin-revision :is(input,select,textarea) { padding:10px; border:1px solid #d0d9e6; border-radius:8px; width:100%; min-width:0; font:inherit; font-weight:400 }
+.admin-revision .wide { grid-column:1/-1 }
+.admin-revision strong { color:#bb1b27 }
+
+dialog.pickup-box{width:min(860px,94vw);max-height:94dvh;overflow:auto}
+.pickup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:16px 0}
+.pickup-grid>div{min-width:0}
+.pickup-grid .pickup-balance{margin-top:0}
+.pickup-grid input:not([type=checkbox]),.pickup-grid textarea{width:100%;min-width:0;padding:10px;border:1px solid #ccd5e4;border-radius:8px;box-sizing:border-box}
+.pickup-history{margin-bottom:16px;font-size:14px}
+.pickup-history article{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #e6e9ef}
+.pickup-history article>b{white-space:nowrap}
+@media(max-width:700px){.pickup-grid{grid-template-columns:100%;gap:10px}}
+
+.pickup-box fieldset .pickup-methods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pickup-methods button:last-child{grid-column:1/-1}
+.invoice-payment-history article{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #e6e9ef}
+.invoice-payment-history small{display:block;color:#526074}
+.invoice-payment-history article>b{white-space:nowrap}

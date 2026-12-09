@@ -465,12 +465,13 @@ internal sealed class FinancialDocumentPaymentGateway(
             .IgnoreQueryFilters()
             .AsNoTracking()
             .Where(account => account.CompanyId == companyId && accountIds.Contains(account.Id))
-            .ToDictionaryAsync(account => account.Id, account => account.Name, cancellationToken);
+            .ToDictionaryAsync(account => account.Id, account => new { account.Name, account.BankName }, cancellationToken);
         return items.Select(item => item with
         {
             FinancialAccountName = item.FinancialAccountId.HasValue
-                ? accountNames.GetValueOrDefault(item.FinancialAccountId.Value)
-                : null
+                ? accountNames.GetValueOrDefault(item.FinancialAccountId.Value)?.Name
+                : null,
+            BankName = item.FinancialAccountId is Guid id ? accountNames.GetValueOrDefault(id)?.BankName : null
         }).ToList();
     }
 

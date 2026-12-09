@@ -118,7 +118,7 @@ public sealed partial class SalesController
             selections.Select(x => x.SalesInvoiceLineId).Distinct().Count() != selections.Count)
             return "Dòng sản phẩm cần xuất kho không hợp lệ.";
         var issued = await db.StockMovements.Where(x => x.ReferenceType == nameof(SalesInvoice) &&
-            x.ReferenceId == invoice.Id && x.Type == StockMovementType.Sale)
+            x.ReferenceId == invoice.Id && (x.Type == StockMovementType.Sale || x.Type == StockMovementType.ReturnIn))
             .GroupBy(x => x.ProductId).Select(g => new { Id = g.Key, Qty = -g.Sum(x => x.Quantity) })
             .ToDictionaryAsync(x => x.Id, x => x.Qty, ct);
         foreach (var group in lines.GroupBy(x => x.ProductId!.Value))

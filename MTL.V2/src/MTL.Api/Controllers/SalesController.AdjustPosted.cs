@@ -46,9 +46,10 @@ public sealed partial class SalesController
         if (invoice == null) return NotFound();
         if (invoice.ConcurrencyToken != request.RepairEditToken)
             return Conflict(new { message = "Phiếu vừa thay đổi. Hãy mở lại trước khi điều chỉnh." });
-        if (invoice.Type != request.Type || !IsRevenueEligible(invoice) || invoice.CancelledAtUtc.HasValue ||
+        var recognized = IsRevenueEligible(invoice) && !invoice.CancelledAtUtc.HasValue;
+        if (invoice.Type != request.Type || (!admin && (!recognized ||
             await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct) ||
-            await db.RepairStatusHistories.AnyAsync(x => x.RepairOrder.SalesInvoiceId == id && x.ToStatus == RepairStatus.Stopped, ct))
+            await db.RepairStatusHistories.AnyAsync(x => x.RepairOrder.SalesInvoiceId == id && x.ToStatus == RepairStatus.Stopped, ct))))
             return Conflict(new { message = "Chỉ điều chỉnh hóa đơn đã giao hoặc phiếu đã trả máy còn hiệu lực." });
         var previous = invoice.TotalAmount;
         var reason = Clean(request.AdjustmentReason);
@@ -66,24 +67,31 @@ public sealed partial class SalesController
         else
         {
             var state = await financialPayments.GetSalesAsync(id, ct);
-            if (invoice.IsInstallment != request.IsInstallment || state.Items.Any(x => x.IsRefund || x.IsScheduled) ||
-                await NetTotalAsync(invoice, ct) != previous)
+            if (invoice.IsInstallment != request.IsInstallment ||
+                (request.ExpectedRepairTotal != previous && (state.Items.Any(x => x.IsScheduled) ||
+                await db.CreditNotes.AnyAsync(c=>c.SalesInvoiceId==id && c.Status==FinancialAdjustmentStatus.Posted,ct))))
                 return Conflict(new { message = "Cần đối chiếu khoản trả góp, hoàn tiền hoặc trả hàng trước khi điều chỉnh." });
             if (invoice.Type == SalesInvoiceType.Repair)
             {
                 var inputs = GetRepairRequests(request);
-                if (inputs.Count != invoice.Repairs.Count || inputs.Any(x => x.Id == null && inputs.Count > 1))
+                if (inputs.Count < invoice.Repairs.Count || (recognized && inputs.Count != invoice.Repairs.Count))
                     return Conflict(new { message = "Không thể thay đổi số máy đã bàn giao." });
+                if (request.ExpectedReturnAtUtc is {} due && due != invoice.ExpectedReturnAtUtc)
+                {
+                    invoice.ExpectedReturnAtUtc = due.ToUniversalTime();
+                    foreach (var r in invoice.Repairs) r.ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc;
+                    fields.Add("Ngày dự kiến trả");
+                }
                 var error = await UpdateRepairQuoteAsync(invoice, request, state, ct, true);
                 if (error != null) return Conflict(new { message = error });
             }
-            var lineError = await AdjustPostedLinesAsync(invoice, request, ct);
+            var lineError = await AdjustPostedLinesAsync(invoice, request, ct, recognized);
             if (lineError != null) return Conflict(new { message = lineError });
             var metadataError = await AdjustPostedMetadataAsync(invoice, request, previous, ct);
             if (metadataError != null) return Conflict(new { message = metadataError });
             if (invoice.TotalAmount != request.ExpectedRepairTotal)
                 return Conflict(new { message = "Tổng tiền sau điều chỉnh chưa khớp. Kiểm tra đơn giá và giảm giá." });
-            if (invoice.TotalAmount < state.SettledAmount)
+            if (invoice.TotalAmount < state.SettledAmount && invoice.TotalAmount != previous && request.ConfirmedExcess != state.SettledAmount - invoice.TotalAmount)
                 return Conflict(new { message = $"Tổng mới thấp hơn tiền đã thu. Cần xử lý hoàn {state.SettledAmount-invoice.TotalAmount:N0} đ trước." });
             var moneyChanged = previous != invoice.TotalAmount || db.ChangeTracker.Entries<SalesInvoiceLine>().Any(e =>
                 e.State is EntityState.Added or EntityState.Deleted || e.Property(x => x.Quantity).IsModified ||
@@ -93,7 +101,9 @@ public sealed partial class SalesController
             if (previous != invoice.TotalAmount)
             {
                 invoice.PaidAmount = state.SettledAmount;
-                invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+                if (invoice.Status is not (InvoiceStatus.Cancelled or InvoiceStatus.Refunded))
+                    invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+                if (invoice.TotalAmount < state.SettledAmount) fields.Add($"Thu dư {state.SettledAmount-invoice.TotalAmount:N0} đ");
                 fields.Add("Tổng tiền");
             }
             if (db.ChangeTracker.Entries<SalesDiscountLine>().Any(x => x.State != EntityState.Unchanged))
@@ -115,7 +125,7 @@ public sealed partial class SalesController
             ChangesJson = JsonSerializer.Serialize(new { previous, total = invoice.TotalAmount, reason, fields })
         });
         await db.SaveChangesAsync(ct);
-        if (previous != invoice.TotalAmount)
+        if (recognized && previous != invoice.TotalAmount)
         {
             var error = await AdjustPostedRevenueAsync(invoice, previous, reason!, key, ct);
             if (error != null) return Conflict(new { message = error });

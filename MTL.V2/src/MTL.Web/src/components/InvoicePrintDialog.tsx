@@ -64,6 +64,7 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
   const mtl = invoice.company.name?.trim().toUpperCase() === 'MỸ THO LAPTOP' || /^https?:\/\/(www\.)?mytholaptop\.vn\/?$/i.test(invoice.company.website ?? '')
   const address = invoice.company.address?.trim() || (mtl ? '46/7 Lê Thị Hồng Gấm, P. Thới Sơn, Đồng Tháp' : '')
   const website = invoice.company.website?.trim() || (mtl ? 'https://mytholaptop.vn' : '')
+  const contact = [invoice.company.email?.trim(), website.replace(/^https?:\/\//i, '')].filter(Boolean).join(' · ')
   const companyPhone = (invoice.company.phone?.trim() || (mtl ? '(KD) 0907.077.226 · (KT) 0918.73.82.81' : ''))?.replace(/^hotline:\s*/i, '')
   const repairs = invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []
   const stopped = repairs.some(stoppedRepair) || invoice.repairStatus === 'Cancelled'
@@ -88,14 +89,14 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
     <header className="print-invoice-header">
       <div className="print-company-block">
         {invoice.company.logoDataUrl && <img src={invoice.company.logoDataUrl} alt="Logo công ty" />}
-        <div><h1>{invoice.company.name || 'MỸ THO LAPTOP'}</h1>{address && <p>{address}</p>}{companyPhone && <p>Hotline: {companyPhone}</p>}{invoice.company.email && <p>{invoice.company.email}</p>}{website && <p>{website}</p>}{invoice.company.taxCode && <p className="print-company-tax">MST: {invoice.company.taxCode}</p>}</div>
+        <div><h1>{invoice.company.name || 'MỸ THO LAPTOP'}</h1>{address && <p>{address}</p>}{companyPhone && <p>Hotline: {companyPhone}</p>}{contact && <p>{contact}</p>}</div>
       </div>
       <div className="print-document-title"><h2>{invoice.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN'}</h2><div className="print-document-meta"><span><b>Mã phiếu:</b> {invoice.number}</span><span><b>Ngày lập:</b> {invoiceDate}</span></div></div>
     </header>
 
     <section className="print-customer-order">
       <div><h3>THÔNG TIN KHÁCH HÀNG</h3><p className="print-customer-line"><span><b>Khách hàng:</b> {invoice.customerName}</span><span><b>Điện thoại:</b> {invoice.customerPhone || '—'}</span></p>{invoice.customerAddress && <p className="print-customer-address"><b>Địa chỉ:</b> {invoice.customerAddress}</p>}</div>
-      <div className="print-order-line"><h3>THÔNG TIN ĐƠN HÀNG</h3><p><b>Người lập:</b> {invoice.issuer.name}</p>{invoice.type === 'Repair' && invoice.expectedReturnAtUtc && <p><b>Dự kiến trả:</b> {formatPrintDate(new Date(invoice.expectedReturnAtUtc))}</p>}</div>
+      <div className="print-order-line"><h3>THÔNG TIN ĐƠN HÀNG</h3><div style={{display:'flex',justifyContent:'space-between',gap:'1mm',alignItems:'baseline'}}><p><b>Người lập:</b> {invoice.issuer.name}</p>{invoice.type === 'Repair' && invoice.expectedReturnAtUtc && <p><b>Dự kiến trả:</b> {formatPrintDate(new Date(invoice.expectedReturnAtUtc))}</p>}</div></div>
     </section>
 
     {invoice.printNotes && <section className="print-invoice-note"><b>Ghi chú:</b> <span>{invoice.printNotes}</span></section>}
@@ -110,7 +111,7 @@ function InvoicePrintTemplate({ invoice, mode }: { invoice: SalesInvoiceDetails;
 
     <section className="print-payment-summary">
       <h3>{invoice.type === 'Repair' ? 'THANH TOÁN TOÀN PHIẾU' : 'THÔNG TIN THANH TOÁN'}</h3>
-      <dl><div><dt>Tạm tính:</dt><dd>{formatPrintMoney(stopped ? invoice.totalAmount : invoice.subtotal)} đ</dd></div><div><dt>Tiền chiết khấu:</dt><dd>{formatPrintMoney(stopped ? 0 : invoice.discountAmount)} đ</dd></div><div className="print-total"><dt>Tổng cộng:</dt><dd>{formatPrintMoney(invoice.totalAmount)} đ</dd></div>{stopped && invoice.refundedAmount > 0 && <div><dt>Đã hoàn:</dt><dd>{formatPrintMoney(invoice.refundedAmount)} đ</dd></div>}<div><dt>{stopped ? 'Thực thu' : 'Đã thu'}:</dt><dd>{formatPrintMoney(invoice.paidAmount)} đ</dd></div><div><dt>Còn phải thu:</dt><dd>{formatPrintMoney(invoice.outstandingAmount)} đ</dd></div></dl>
+      <dl><div className="print-total"><dt>Tổng cộng:</dt><dd>{formatPrintMoney(invoice.totalAmount)} đ</dd></div>{stopped && invoice.refundedAmount > 0 && <div><dt>Đã hoàn:</dt><dd>{formatPrintMoney(invoice.refundedAmount)} đ</dd></div>}<div><dt>{stopped ? 'Thực thu' : 'Đã thu'}:</dt><dd>{formatPrintMoney(invoice.paidAmount)} đ</dd></div><div><dt>Còn phải thu:</dt><dd>{formatPrintMoney(invoice.outstandingAmount)} đ</dd></div></dl>
     </section>
 
     {(invoice.type === 'Sale' || repairDocumentTitle === 'HOÁ ĐƠN SỬA CHỮA') && <>

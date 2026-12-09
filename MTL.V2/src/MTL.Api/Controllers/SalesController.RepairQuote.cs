@@ -102,7 +102,7 @@ public sealed partial class SalesController
                 Clean(machine.CustomerRequest) == Clean(input.CustomerRequest) &&
                 Clean(machine.SerialNumber) == Clean(input.SerialNumber) && Clean(machine.Accessories) == Clean(input.Accessories))
                 continue;
-            if ((!adjustment && (locked || machine.Status is RepairStatus.Delivered or RepairStatus.Returned)) || machine.Status is RepairStatus.Cancelled or RepairStatus.Stopped)
+            if (!adjustment && (locked || machine.Status is RepairStatus.Delivered or RepairStatus.Returned or RepairStatus.Cancelled or RepairStatus.Stopped))
                 return "Phiếu đã bàn giao, ghi sổ hoặc có hoàn tiền hay lịch thanh toán. Cần điều chỉnh riêng.";
             if (line == null) return "Không khớp dòng sửa chữa với máy. Vui lòng kiểm tra phiếu trước khi đổi giá.";
             changed = true;

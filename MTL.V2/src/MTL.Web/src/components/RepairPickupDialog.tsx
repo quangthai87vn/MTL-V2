@@ -1,6 +1,8 @@
+import { PaymentHistory } from './PaymentHistory'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Building2, X } from 'lucide-react'
+import { MoneyInput } from './InvoiceMoneyInput'
+import { Banknote, Building2, Plus, X } from 'lucide-react'
 import { repairStatusLabel } from './repairLabels'
 import { api } from '../lib/api'
 import type { PaymentAccount, SalesInvoiceDetails } from '../types'
@@ -14,13 +16,22 @@ export function awaitsPickup(status?: string) {
 type Props = {
   invoiceId: string
   onClose: () => void
-  onDetails: () => void
+  onDetails: (time:string) => void
   onDone: (message: string) => void
 }
 
 export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Props) {
   const client = useQueryClient()
-  const [method, setMethod] = useState<'Cash' | 'BankTransfer' | null>(null)
+  const [method, setMethod] = useState<'Cash' | 'BankTransfer' | 'Mixed' | null>(null)
+  const [mixedCash, setMixedCash] = useState(0)
+  const [openedAt]=useState(() => {
+    const now=new Date()
+    return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16)
+  })
+  const [pickupTime,setPickupTime]=useState(openedAt)
+  const [paidTime,setPaidTime]=useState(openedAt)
+  const [partial,setPartial]=useState('')
+  const [skip,setSkip]=useState(false)
   const [note, setNote] = useState('')
   const [accountId, setAccountId] = useState('')
   const details = useQuery({
@@ -39,33 +50,43 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   const ready = invoice?.type === 'Repair' && invoice.repairWorkflowEnabled && eligible.length > 0
   const ids = eligible.map(item => item.id).filter(id => selection === null || selection.includes(id))
   const finalPickup = ids.length > 0 && ids.length === remaining.length
-  const amount = finalPickup ? invoice?.outstandingAmount ?? 0 : 0
-  const banking = amount > 0 && method === 'BankTransfer'
+  const balance=invoice?.outstandingAmount ?? 0
+  const amount=finalPickup ? balance : skip || !balance ? 0 : Number(partial)
+  const collecting=balance>0 && (finalPickup || !skip)
+  const banking = collecting && (method === 'BankTransfer' || method === 'Mixed')
+  const cashAmount = method === 'Cash' ? amount : method === 'Mixed' ? mixedCash : 0
+  const transferAmount = banking ? amount - cashAmount : 0
+  const validSplit = method !== 'Mixed' || (Number.isSafeInteger(mixedCash) && mixedCash > 0 && transferAmount > 0)
   const accounts = useQuery({
     queryKey: ['sales-payment-accounts'],
     queryFn: () => api.get<PaymentAccount[]>('/api/sales/payment-accounts'),
     enabled: banking,
   })
   const active = accounts.data?.filter(a => a.isActive) ?? []
-  const valid = ready && ids.length > 0 && !details.isFetching && !details.isError && (amount === 0 ||
-    (amount > 0 && (method === 'Cash' || (banking && !accounts.isFetching && !accounts.isError && active.some(a => a.id === accountId)))))
+  const valid = !!pickupTime && new Date(pickupTime).getTime()<=Date.now() && ready && ids.length > 0 && !details.isFetching && !details.isError && (!collecting ||
+    (validSplit && amount > 0 && amount<=balance && Number.isSafeInteger(amount) && new Date(paidTime).getTime()<=Date.now() && (method === 'Cash' || (banking && !accounts.isFetching && !accounts.isError && active.some(a => a.id === accountId)))))
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
       if (!valid) throw new Error('Kiểm tra lại phiếu và phương thức nhận tiền.')
-      const now = new Date().toISOString()
+      const now = (pickupTime===openedAt ? new Date() : new Date(pickupTime)).toISOString()
+      const paidAtUtc = collecting ? (paidTime === openedAt ? new Date() : new Date(paidTime)).toISOString() : null
+      const payments = collecting ? [
+        { method: 'Cash', amount: cashAmount, paidAtUtc, paymentAccountId: null },
+        { method: 'BankTransfer', amount: transferAmount, paidAtUtc, paymentAccountId: accountId },
+      ].filter(payment => payment.amount > 0) : []
       await api.post(`/api/sales/${invoiceId}/repairs/deliver`, {
         productLines: finalPickup ? products.filter(line=>serials[line.id]?.trim()).map(line=>({
           salesInvoiceLineId:line.id, serialNumbers:(serials[line.id]??'').split(',').map(x=>x.trim()).filter(Boolean)
         })) : [],
         repairOrderIds: ids, concurrencyToken: invoice?.concurrencyToken,
         deliveredAtUtc: now,
-        payments: amount > 0 ? [{ method, amount, paidAtUtc: now, paymentAccountId: banking ? accountId : null, reference: null, notes: null }] : [],
+        payments,
         reason: note.trim() || 'Bàn giao thiết bị cho khách',
         ...(finalPickup ? { debtReason: null, paymentDueDateUtc: null } : {}),
       }, { idempotencyKey: crypto.randomUUID() })
       return `${invoice?.number} · Đã trả ${ids.length} máy · Còn ${remaining.length - ids.length} máy` +
-        (amount ? ` · Đã thu ${money.format(amount)} ${banking ? 'qua chuyển khoản' : 'tiền mặt'}` : ' · Không thu thêm')
+        (amount ? ` · Đã thu ${money.format(amount)} ${method === 'Mixed' ? '(tiền mặt + chuyển khoản)' : banking ? 'qua chuyển khoản' : 'tiền mặt'}` : ' · Không thu thêm')
     },
     onSuccess: message => {
       void client.invalidateQueries({ queryKey: ['sales-invoice', invoiceId] })
@@ -81,32 +102,54 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
     {details.isError ? <p role="alert">{details.error.message}</p> : !invoice || details.isFetching ? <p>Đang kiểm tra phiếu…</p> : <>
       <small>{invoice.number} · {invoice.customerPhone}</small>
       <strong>{invoice.customerName}</strong>
+      <div className="pickup-grid"><div>
       <fieldset disabled={submit.isPending}>
         <legend>Máy bàn giao lần này ({ids.length}/{remaining.length} máy còn lại)</legend>
         {machines.map((item, index) => <label key={item.id} style={{gridTemplateColumns:'auto 1fr', alignItems:'center'}}>
           <input type="checkbox" disabled={!awaitsPickup(item.status)} checked={ids.includes(item.id)}
             onChange={event=>{
               setSelection(event.target.checked ? [...ids, item.id] : ids.filter(id=>id!==item.id))
-              setMethod(null)
+              setSkip(false);setPartial('');setMixedCash(0);setMethod(null)
               setAccountId('')
             }}/>
           <span>{index+1}. {item.deviceModel} {item.serialNumber} · {repairStatusLabel(item.status)}</span>
         </label>)}
       </fieldset>
-      {!ready ? <p role="alert">Không có máy đủ điều kiện bàn giao.</p> : <>
         {finalPickup && products.map(line=><label key={line.id}>
           {line.quantity} × {line.productName}
-          <input placeholder="Serial nếu có, cách nhau bằng dấu phẩy" value={serials[line.id]??''}
+          <input disabled={submit.isPending} placeholder="Serial nếu có, cách nhau bằng dấu phẩy" value={serials[line.id]??''}
             onChange={e=>setSerials({...serials,[line.id]:e.target.value})}/>
         </label>)}
+        <label style={{display:'grid',gap:6,marginBlock:10}}>Ngày giờ trả máy
+          <input type="datetime-local" required value={pickupTime} disabled={submit.isPending} onChange={e=>setPickupTime(e.target.value)} style={{padding:10,border:'1px solid #ccd5e4',borderRadius:8}}/>
+          {new Date(pickupTime).getTime()>Date.now() && <small role="alert">Ngày trả máy không được ở tương lai.</small>}
+        </label>
+        <label className="pickup-note">Ghi chú bàn giao
+          <textarea aria-label="Ghi chú bàn giao" rows={3} maxLength={1000} value={note} onChange={e=>setNote(e.target.value)} disabled={submit.isPending}/>
+        </label>
+      </div><div>
         <div className="pickup-balance"><span>Tổng cộng <b>{money.format(invoice.totalAmount)}</b></span>
           <span>Đã ghi nhận <b>{money.format(invoice.paidAmount)}</b></span>
           <span>Còn phải thu cả phiếu <b>{money.format(invoice.outstandingAmount)}</b></span></div>
-        {!ids.length ? <p>Chọn máy cần bàn giao.</p> : !finalPickup ?
-          <p>Trả {ids.length} máy, còn {remaining.length - ids.length} máy tại cửa hàng. Số dư sẽ thu khi trả máy cuối cùng.</p> :
-          amount > 0 ? <fieldset disabled={submit.isPending}><legend>Khách thanh toán bằng</legend>
-          <div><button aria-pressed={method==='Cash'} onClick={()=>setMethod('Cash')}><Banknote size={20}/>Tiền mặt</button>
-            <button aria-pressed={banking} onClick={()=>setMethod('BankTransfer')}><Building2 size={20}/>Chuyển khoản</button></div>
+        {!!invoice.payments?.length && <PaymentHistory payments={invoice.payments}/>}
+        {!ready ? <p role="alert">Không có máy đủ điều kiện bàn giao.</p> : !ids.length ? <p>Chọn máy cần bàn giao.</p> : balance>0 ? <>
+          {!finalPickup&&<fieldset disabled={submit.isPending}>
+            <legend>Thanh toán lần này</legend>
+            <div><button aria-pressed={!skip} onClick={()=>setSkip(false)}>Thu tiền</button>
+              <button aria-pressed={skip} onClick={()=>setSkip(true)}>Chưa thu</button></div>
+            {!skip&&<label>Số tiền thu (₫)<input inputMode="numeric" placeholder="Nhập số tiền thực thu" value={partial?Number(partial).toLocaleString('vi-VN'):''}
+              onChange={e=>setPartial(e.target.value.replace(/[^0-9]/g,'').slice(0,15))}/></label>}
+            {amount>balance?<small role="alert">Số tiền vượt quá số dư của phiếu.</small>:<small>Còn phải thu sau lần này {money.format(balance-amount)}</small>}
+          </fieldset>}
+          {collecting&&<fieldset disabled={submit.isPending}><legend>Khách thanh toán bằng</legend>
+          <div className="pickup-methods"><button aria-pressed={method==='Cash'} onClick={()=>setMethod('Cash')}><Banknote size={20}/>Tiền mặt</button>
+            <button aria-pressed={method === 'BankTransfer'} onClick={()=>setMethod('BankTransfer')}><Building2 size={20}/>Chuyển khoản</button>
+            <button aria-pressed={method === 'Mixed'} onClick={()=>setMethod('Mixed')}><Plus size={18}/>Tiền mặt + chuyển khoản</button></div>
+          {method === 'Mixed' && <>
+            <label>Số tiền mặt<MoneyInput value={mixedCash} onChange={setMixedCash} ariaLabel="Số tiền mặt"/></label>
+            <p>Chuyển khoản tự tính <b>{money.format(Math.max(0, transferAmount))}</b></p>
+            {mixedCash >= amount && amount > 0 && <small role="alert">Số tiền mặt phải nhỏ hơn số tiền thu lần này.</small>}
+          </>}
           {banking && <label>Tài khoản nhận tiền
             <select value={accountId} onChange={e=>setAccountId(e.target.value)}>
               <option value="">Chọn tài khoản…</option>
@@ -114,17 +157,17 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
             </select>
             {accounts.isError ? accounts.error.message : accounts.isLoading ? 'Đang tải…' : !active.length ? 'Chưa có tài khoản đang hoạt động.' : 'Chỉ xác nhận khi đã nhận được tiền.'}
           </label>}
-        </fieldset> : <p>Đã thanh toán đủ, không thu thêm.</p>}
-        <details className="pickup-note"><summary>Ghi chú bàn giao</summary>
-          <textarea aria-label="Ghi chú bàn giao" rows={2} value={note} onChange={e=>setNote(e.target.value)} disabled={submit.isPending}/>
-        </details>
-
+          <label>Ngày giờ thanh toán<input type="datetime-local" required value={paidTime} onChange={e=>setPaidTime(e.target.value)}/></label>
+          {new Date(paidTime).getTime()>Date.now()&&<small role="alert">Ngày thanh toán không được ở tương lai.</small>}
+        </fieldset>}</> : <p>Đã thanh toán đủ, không thu thêm.</p>}
+      </div></div>
+      {ready&&<>
         <button className="primary-button" disabled={!valid || submit.isPending} onClick={()=>submit.mutate()}>
           {submit.isPending ? 'Đang xử lý…' : amount ? 'Xác nhận thu tiền và trả '+ids.length+' máy' : 'Xác nhận trả '+ids.length+' máy'}
         </button>
       </>}
     </>}
     {submit.error && <p role="alert">{submit.error.message}</p>}
-    {ready && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={onDetails}>Thu một phần hoặc ghi nợ</button>}
+    {ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails(pickupTime)}>Thu một phần hoặc ghi nợ</button>}
   </dialog>
 }

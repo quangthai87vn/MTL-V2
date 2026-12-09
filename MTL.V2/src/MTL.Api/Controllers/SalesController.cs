@@ -138,7 +138,7 @@ public sealed partial class SalesController(
 
     private static string? PublicChanges(string action, string? json)
     {
-        if (action is "Appointment" or "Archive" or "PaymentSource" or "RepairProductsAdded" or "RepairQuote" or "PostedAdjustment") return json ?? "{}";
+        if (action is "Appointment" or "Archive" or "PaymentSource" or "RepairProductsAdded" or "RepairQuote" or "PostedAdjustment" or "AdminRevision") return json ?? "{}";
         if (action is not ("Modified" or "Added" or "SoftDeleted") || string.IsNullOrWhiteSpace(json)) return null;
         try
         {
@@ -1390,7 +1390,7 @@ public sealed partial class SalesController(
         var deliveredAtUtc = (request.DeliveredAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
         var newPayments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
-        if (paymentState.SettledAmount + newPayments.Sum(item => item.Amount) > invoice.TotalAmount)
+        if (newPayments.Count > 0 && paymentState.SettledAmount + newPayments.Sum(item => item.Amount) > invoice.TotalAmount)
             return Conflict(new { message = "Khoản thu khi bàn giao vượt số tiền còn phải thu.", code = "payment_exceeds_outstanding" });
         if (newPayments.Count > 0)
         {
@@ -2136,6 +2136,11 @@ public sealed partial class SalesController(
         }
         if (invoice.Repairs.Count > 1)
             invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
+        if (User.IsInRole(SystemRoles.Administrator) && request.InvoiceDateUtc is {} revisedDate)
+        {
+            if (revisedDate > DateTimeOffset.UtcNow) return BadRequest(new { message = "Ngày lập không hợp lệ." });
+            invoice.InvoiceDateUtc = revisedDate.ToUniversalTime();
+        }
         invoice.ExpectedReturnAtUtc = request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc;
         invoice.Notes = Clean(request.Notes);
         invoice.PrintNotes = Clean(request.PrintNotes);
@@ -2361,8 +2366,10 @@ public sealed partial class SalesController(
             return Conflict(new { message = "Chỉ bàn giao máy đang chờ khách nhận.", code = "invalid_repair_transition" });
 
         var finalDelivery = selected.Count == pending.Count;
-        if (!finalDelivery && (request.Payments?.Count > 0 || request.PaymentDueDateUtc.HasValue || Clean(request.DebtReason) != null))
-            return BadRequest(new { message = "Chỉ thu tiền hoặc ghi nợ khi bàn giao máy cuối cùng." });
+        if (!finalDelivery && (request.PaymentDueDateUtc.HasValue || Clean(request.DebtReason) != null))
+            return BadRequest(new { message = "Chỉ ghi nợ khi bàn giao máy cuối cùng." });
+        if (request.Payments?.Any(x => x.PaidAtUtc > DateTimeOffset.UtcNow) == true)
+            return BadRequest(new { message = "Ngày thanh toán không được ở tương lai." });
         if (request.Reason?.Trim().Length > 1000 || request.Payments?.Any(p => p.Amount <= 0m) == true)
             return BadRequest(new { message = "Kiểm tra ghi chú bàn giao và số tiền thu." });
 
@@ -2370,7 +2377,7 @@ public sealed partial class SalesController(
         var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
         var payments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
         var paymentAmount = payments.Sum(item => item.Amount);
-        if (paymentState.SettledAmount + paymentAmount > netTotal)
+        if (paymentAmount > 0 && paymentState.SettledAmount + paymentAmount > netTotal)
             return BadRequest(new { message = "Khoản thu vượt số tiền còn phải thu của phiếu sửa chữa." });
         var remaining = netTotal - paymentState.SettledAmount - paymentAmount;
         if (finalDelivery)
@@ -2396,7 +2403,7 @@ public sealed partial class SalesController(
                     invoice.CustomerName,
                     invoice.Number,
                     FinancialBusinessSource.Repair,
-                    FinancialPaymentPurpose.ImmediatePayment,
+                    finalDelivery ? FinancialPaymentPurpose.ImmediatePayment : FinancialPaymentPurpose.Deposit,
                     payments.Select(ToFinancialDraft).ToList(),
                     $"{key}:payment",
                     HttpContext.TraceIdentifier),
@@ -2412,13 +2419,16 @@ public sealed partial class SalesController(
         invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
         invoice.ConcurrencyToken = Guid.NewGuid();
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
+        if (finalDelivery || paymentAmount > 0)
+        {
+            invoice.PaidAmount = paymentState.SettledAmount;
+            invoice.Status = ResolveStatus(netTotal, paymentState.SettledAmount);
+        }
         if (finalDelivery)
         {
             invoice.DeliveredAtUtc = deliveredAtUtc;
             invoice.PaymentDueDateUtc = remaining > 0m ? request.PaymentDueDateUtc?.ToUniversalTime() : null;
             invoice.DeliveryDebtReason = remaining > 0m ? Clean(request.DebtReason) : null;
-            invoice.PaidAmount = paymentState.SettledAmount;
-            invoice.Status = ResolveStatus(netTotal, paymentState.SettledAmount);
             await RecognizeRepairRevenueAsync(invoice, deliveredAtUtc, key, cancellationToken);
             if (netTotal > 0 && invoice.CustomerId.HasValue)
             {
@@ -4409,7 +4419,7 @@ public sealed partial class SalesController(
         var refundedAmount = corePaymentState?.Items.Where(item => item.IsRefund).Sum(item => item.Amount) ?? 0m;
         var paymentItems = corePaymentState is null
             ? invoice.Payments.OrderBy(x => x.PaidAtUtc)
-                .Select(x => new SalesPaymentItem(x.Id, x.Method, x.PaymentAccountId, x.PaymentAccount?.Name, x.Amount, x.PaidAtUtc, x.IsScheduled, x.Reference, x.Notes, false))
+                .Select(x => new SalesPaymentItem(x.Id, x.Method, x.PaymentAccountId, x.PaymentAccount?.Name, x.Amount, x.PaidAtUtc, x.IsScheduled, x.Reference, x.Notes, false) { BankName = x.PaymentAccount?.BankName })
                 .ToList()
             : corePaymentState.Items
                 .OrderBy(item => item.EffectiveAtUtc)
@@ -4423,7 +4433,7 @@ public sealed partial class SalesController(
                     item.IsScheduled,
                     item.Reference,
                     item.Notes,
-                    item.IsRefund))
+                    item.IsRefund) { BankName = item.BankName })
                 .ToList();
 
         return new SalesInvoiceDetails(
@@ -4543,7 +4553,10 @@ public sealed record SalesInvoiceLineItem(Guid Id, Guid? ProductId, string Sku, 
 {
     public string WarrantyPeriod { get; init; } = string.Empty;
 }
-public sealed record SalesPaymentItem(Guid Id, PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled, string? Reference, string? Notes, bool IsRefund = false);
+public sealed record SalesPaymentItem(Guid Id, PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled, string? Reference, string? Notes, bool IsRefund = false)
+{
+    public string? BankName { get; init; }
+}
 public sealed record RepairOrderItem(string DeviceModel, string? SerialNumber, string? Accessories, string DeviceCondition, string CustomerRequest, string? TechnicianAssessment, decimal EstimatedCost, DateTimeOffset? ExpectedReturnAtUtc, RepairStatus Status, string? Notes)
 {
     public Guid Id { get; init; }
@@ -4570,6 +4583,7 @@ public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string Cus
     public IReadOnlyList<CreateSalesDiscountRequest>? Discounts { get; init; }
     public Guid? InstallmentPaymentAccountId { get; init; }
     public string? AdjustmentReason { get; init; }
+    public decimal? ConfirmedExcess { get; init; }
     public Guid? RepairEditToken { get; init; }
     public decimal? ExpectedRepairTotal { get; init; }
     public IReadOnlyList<CreateRepairOrderRequest>? Repairs { get; init; }

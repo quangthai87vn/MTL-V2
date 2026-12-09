@@ -1,3 +1,5 @@
+import { PaymentHistory } from '../components/PaymentHistory'
+import type { SalesInvoiceDetails } from '../types'
 import type { CustomerLookup } from '../types'
 import {
   Banknote,
@@ -115,6 +117,7 @@ export function SalesPage() {
     if (panel?.mode==='menu') setPanel(null)
     setPickupRow(row)
   }
+  const [partialTime,setPartialTime]=useState('')
   const [receipt,setReceipt] = useState('')
   useEffect(()=>{
     if (!receipt) return
@@ -288,7 +291,8 @@ export function SalesPage() {
     setCreateType(null); setCopy('')
     setPreset(undefined)
     if (kind !== 'Repair') queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
-    setDocument({ id, view: kind === 'Repair' ? 'edit' : 'progress' })
+    setDocument(kind === 'Repair' ? {id,view:'edit'} : null)
+    if(kind==='Sale') setReceipt('Đã lưu hóa đơn bán hàng')
     if (printMode) setPrinting({ id, mode: printMode })
     refreshList()
   }
@@ -297,6 +301,7 @@ export function SalesPage() {
   const isAdministrator = user?.roles.includes('Administrator') ?? false
   const canManageInvoices = isAdministrator || hasPermission('sales.manage')
   function canEditInvoice(row: SalesInvoice) {
+    if(isAdministrator)return true
     return canManageInvoices && recordView !== 'archived' && (row.type === 'Repair'
       ? !['Stopped', 'Cancelled'].includes(row.repairStatus ?? '')
       : !['Cancelled', 'Returned'].includes(row.salesOrderStatus ?? ''))
@@ -400,7 +405,7 @@ export function SalesPage() {
             {invoicesQuery.isLoading && <tr><td colSpan={13} className="empty-cell">Đang tải hóa đơn…</td></tr>}
             {invoicesQuery.data?.items.map((invoice) => {
               const actual=invoice.paymentSources.filter(x=>!x.isScheduled)
-              const banking = bankingSummaries(actual)
+              const sourceNames = actual.length ? paymentMethodLabel(actual) : undefined
               const repair = invoice.type === 'Repair'
               const archived = recordView === 'archived'
               const locked = archived || (repair && ['Delivered', 'Returned', 'Stopped'].includes(invoice.repairStatus ?? ''))
@@ -413,7 +418,7 @@ export function SalesPage() {
                 ? (Date.parse(vnDate(new Date(now)))-Date.parse(vnDate(new Date(dueDate))))/86400000 : 0
               const overdue=days>0
               const label=invoice.paymentStatus==='Refunded'?'Đã hoàn tiền':closed?'Đã hủy':
-                invoice.totalAmount===0?(pending?'Chưa báo giá':'Miễn phí'):
+                invoice.paidAmount>invoice.totalAmount?'Thu dư '+currency.format(invoice.paidAmount-invoice.totalAmount):invoice.totalAmount===0?(pending?'Chưa báo giá':'Miễn phí'):
                 invoice.paidAmount<=0?'Chưa thanh toán':invoice.outstandingAmount>0?(pending?'Đã cọc':'Thu một phần'):
                 actual.length?paymentMethodLabel(actual):'Chưa xác định'
               const purpose = invoice.notes || invoice.repairDeviceModel || 'Bán sản phẩm'
@@ -450,7 +455,7 @@ export function SalesPage() {
               {show('total')&&<td className="ic-total">{currency.format(invoice.totalAmount)}{!show('paid')&&invoice.paidAmount>0&&invoice.outstandingAmount>0&&<small>Đã ghi nhận {currency.format(invoice.paidAmount)}</small>}</td>}
               {show('paid')&&<td className="ic-paid">{currency.format(invoice.paidAmount)}</td>}
               {show('debt')&&<td className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link late" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
-              {show('method')&&<td><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{label}</span><small>{banking.map(x=>x.bankName).join(', ')}</small>{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
+              {show('method')&&<td><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
               {show('creator')&&<td>{invoice.createdByName}</td>}
               {show('updated')&&<td title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}
@@ -478,14 +483,14 @@ export function SalesPage() {
     </section>
 
     {printing && <InvoicePrintDialog invoiceId={printing.id} autoPrintMode={printing.mode} onClose={() => setPrinting(null)} />}
-    {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog key={panel.row.id+panel.mode} invoiceId={panel.row.id}
+    {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:''} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
       onPickup={canDeliver && panel.mode!=='partial' ? startPickup : undefined}
       drawer={panel.mode} onChanged={refreshList} onClose={()=>setPanel(null)}
       onPrintQuick={()=>{setPrinting({id:panel.row.id});setPanel(null)}}
       onEditQuick={canEditInvoice(panel.row)?()=>{openInvoice(panel.row);setPanel(null)}:undefined}/>}
     {pickupRow && <RepairPickupDialog invoiceId={pickupRow.id}
       onClose={()=>{setPickupRow(null);refreshList()}}
-      onDetails={()=>{setDocument(null);inspect(pickupRow,'partial');setPickupRow(null)}}
+      onDetails={time=>{setPartialTime(time);setDocument(null);inspect(pickupRow,'partial');setPickupRow(null)}}
       onDone={message=>{setPickupRow(null);setDocument(null);setPanel(null);setReceipt(message);refreshList()}} />}
     {panel && !['view','collect','status','details','partial'].includes(panel.mode) && <dialog className={panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
       <header><strong>{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
@@ -517,14 +522,14 @@ export function SalesPage() {
       </>}
       {panel.mode==='method' && <>
         <p>{panel.row.paymentStatus==='Refunded'?'Đã hoàn tiền':panel.row.paidAmount>0?paymentMethodLabel(panel.row.paymentSources.filter(x=>!x.isScheduled)):panel.row.totalAmount>0?'Chưa thanh toán':'Chưa thu tiền'} · Đã ghi nhận {currency.format(panel.row.paidAmount)}</p>
-        {bankingSummaries(panel.row.paymentSources.filter(x=>!x.isScheduled)).map(b=><p key={b.key}>{b.bankName} · {b.name} {maskAccountNumber(b.accountNumber || '')} · {currency.format(b.amount)}</p>)}
+        <InvoiceSources id={panel.row.id}/>
         {isAdministrator && canEditInvoice(panel.row) && panel.row.paidAmount>0 && <SourceChange key={panel.row.id} id={panel.row.id} done={()=>{
           void queryClient.invalidateQueries({queryKey:['sales-invoice',panel.row.id]})
           refreshList()
           setPanel(null)
           setReceipt('Đã điều chỉnh nguồn tiền · '+panel.row.number)
         }} />}
-        <button onClick={()=>inspect(panel.row,'details')}>Chi tiết thanh toán</button>
+
       </>}
       {panel.mode==='date'&&<form onSubmit={e=>{e.preventDefault();if(confirm('Cập nhật lịch hẹn cho tất cả máy trên phiếu '+panel.row.number+'?'))appointment.mutate(panel.row)}}>
         <label>Hẹn trả máy · Giờ Việt Nam <input type="datetime-local" required value={due} onChange={e=>setDue(e.target.value)}/></label>
@@ -651,12 +656,11 @@ function processingTone(status?: RepairStatus): 'success' | 'danger' | 'warning'
 }
 
 function paymentMethodLabel(sources: SalesPaymentSource[]) {
-  const hasCash = sources.some((source) => source.method === 'Cash')
-  const hasBank = sources.some((source) => source.method === 'BankTransfer')
-  if (hasCash && hasBank) return 'Kết hợp'
-  if (hasCash) return 'Tiền mặt'
-  if (hasBank) return 'Chuyển khoản'
-  return 'Chưa xác định'
+  const banks = sources.filter(source => source.method === 'BankTransfer')
+    .map(source => source.bankName || source.paymentAccountName || 'Chuyển khoản')
+  const labels = [...new Set(banks)]
+  if (sources.some(source => source.method === 'Cash')) labels.push('Tiền mặt')
+  return labels.join(' + ') || 'Chưa xác định'
 }
 
 function paymentMethodTone(sources: SalesPaymentSource[]) {
@@ -668,24 +672,14 @@ function paymentMethodTone(sources: SalesPaymentSource[]) {
   return 'empty'
 }
 
-function bankingSummaries(sources: SalesPaymentSource[]) {
-  const summaries = new Map<string, { key: string; name: string; bankName: string; accountNumber?: string; amount: number }>()
-  for (const source of sources.filter((item) => item.method === 'BankTransfer')) {
-    const key = source.paymentAccountId || `${source.bankName || 'bank'}:${source.accountNumber || source.paymentAccountName || 'unknown'}`
-    const current = summaries.get(key)
-    if (current) {
-      current.amount += source.amount
-      continue
-    }
-    summaries.set(key, {
-      key,
-      name: source.paymentAccountName || 'Chưa chọn tài khoản',
-      bankName: source.bankName || 'Banking',
-      accountNumber: source.accountNumber,
-      amount: source.amount,
-    })
-  }
-  return [...summaries.values()]
+function InvoiceSources({id}: {id: string}) {
+  const details = useQuery({
+    queryKey: ['sales-invoice', id],
+    queryFn: () => api.get<SalesInvoiceDetails>('/api/sales/' + id),
+  })
+  if (details.isError) return <p role="alert">{details.error.message}</p>
+  if (!details.data) return <p>Đang tải lịch sử thanh toán…</p>
+  return <PaymentHistory payments={details.data.payments}/>
 }
 
 function maskAccountNumber(value: string) {
@@ -773,6 +767,14 @@ function eventDetails(event:InvoiceEvent){
   }
   try{
     const data=JSON.parse(event.changesJson||'{}')
+    if(event.action==='AdminRevision'){
+      const names:Record<string,string>={InvoiceDateUtc:'Ngày lập',ExpectedReturnAtUtc:'Dự kiến trả',DeliveredAtUtc:'Bàn giao',ReceivedAtUtc:'Tiếp nhận',RepairStartedAtUtc:'Bắt đầu sửa',CompletedAtUtc:'Hoàn thành',Notes:'Nội dung',PrintNotes:'Ghi chú in',Status:'Trạng thái',SalesOrderStatus:'Giao hàng',RepairStatus:'Sửa chữa'}
+      const changes=(a:Record<string,unknown>,b:Record<string,unknown>)=>Object.keys(names).filter(k=>a[k]!==b[k]).map(k=>{
+        const render=(v:unknown)=>v&&k.endsWith('Utc')?formatDateTime(String(v)):String(v??'—')
+        return names[k]+' · '+render(a[k])+' → '+render(b[k])
+      })
+      return ['Điều chỉnh quản trị',...changes(data.before,data.after),...data.before.machines.flatMap((m:Record<string,unknown>,i:number)=>changes(m,data.after.machines[i]).map(x=>'Máy '+(i+1)+' · '+x)),data.reason].join('\n')
+    }
     if(event.action==='PostedAdjustment'){
       const fields = Array.isArray(data.fields) ? data.fields.map((key:string)=>fieldLabels[key] || key) : []
       return ['Điều chỉnh hóa đơn đã ghi sổ',

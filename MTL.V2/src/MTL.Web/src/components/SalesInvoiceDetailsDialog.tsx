@@ -14,13 +14,14 @@ import { RepairJourney } from './RepairJourney'
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 
-export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEditQuick, deleting = false, compact, inline, invoiceId, onEdit, onDelete, deleteError, onClose, onChanged }: { onPickup?: (row:SalesInvoiceDetails)=>void; drawer?: string; onPrintQuick?:()=>void; onEditQuick?:()=>void; deleting?: boolean; compact?: boolean; inline?: { beforeChange: () => boolean; busy: (value: boolean) => void; actionsOpen: boolean; toggle: () => void; deleting: boolean }; invoiceId: string; onEdit?: () => void; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; onClose: () => void; onChanged: () => void }) {
+export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onPrintQuick, onEditQuick, deleting = false, compact, inline, invoiceId, onEdit, onDelete, deleteError, onClose, onChanged }: { onPickup?: (row:SalesInvoiceDetails)=>void; initialPickup?:string; drawer?: string; onPrintQuick?:()=>void; onEditQuick?:()=>void; deleting?: boolean; compact?: boolean; inline?: { beforeChange: () => boolean; busy: (value: boolean) => void; actionsOpen: boolean; toggle: () => void; deleting: boolean }; invoiceId: string; onEdit?: () => void; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; onClose: () => void; onChanged: () => void }) {
   const { hasPermission, user } = useAuth()
   const [referenceNow] = useState(() => Date.now())
   const [collectionMethod, setCollectionMethod] = useState<PaymentMethod>('Cash')
   const [collectionAccountId, setCollectionAccountId] = useState('')
   const [collectionAmount, setCollectionAmount] = useState(0)
-  const [collectionDate, setCollectionDate] = useState(() => toDateTimeLocal(new Date()))
+  const [pickupTime,setPickupTime]=useState(()=>initialPickup||toDateTimeLocal(new Date()))
+  const [collectionDate, setCollectionDate] = useState(() => initialPickup||toDateTimeLocal(new Date()))
   const [debtDueDate, setDebtDueDate] = useState('')
   const [debtReason, setDebtReason] = useState('')
   const [repairReason, setRepairReason] = useState('')
@@ -108,10 +109,11 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
         notes: null,
       } : null
       if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
+      if (action === 'deliverRepair' && (!pickupTime || new Date(pickupTime).getTime()>Date.now())) throw new Error('Kiểm tra ngày giờ trả máy.')
       if (action === 'deliverRepair' && !isRepairAwaitingPickup) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
       if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
         repairOrderIds: ready.map(machine=>machine.id), concurrencyToken: invoice?.concurrencyToken,
-        deliveredAtUtc: new Date().toISOString(),
+        deliveredAtUtc: new Date(pickupTime).toISOString(),
         payments: payment ? [payment] : [],
         paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
         debtReason: collectionRemaining > 0 ? debtReason.trim() || null : null,
@@ -334,6 +336,7 @@ export function SalesInvoiceDetailsDialog({ onPickup, drawer, onPrintQuick, onEd
           ? 'Bàn giao toàn bộ máy còn lại: '+ready.map(m=>m.deviceModel).join(' · ')
           : 'Danh sách máy đã thay đổi. Đóng phiếu và chọn lại máy bàn giao.'}</p>}
         {!quickPickup && invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup && !isRepairDelivered && !locked && <section className="sales-details-section repair-workflow-panel no-print">
+          <label className="repair-reason-field">Ngày giờ trả máy<input type="datetime-local" value={pickupTime} onChange={e=>setPickupTime(e.target.value)} /></label>
           {isRepairAwaitingPickup && <label className="repair-reason-field">Ghi chú bàn giao<textarea rows={2} value={repairReason} onChange={e => setRepairReason(e.target.value)} /></label>}
 
         </section>}

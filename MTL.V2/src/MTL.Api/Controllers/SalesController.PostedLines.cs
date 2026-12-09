@@ -10,10 +10,10 @@ namespace MTL.Api.Controllers;
 public sealed partial class SalesController
 {
     private async Task<string?> AdjustPostedLinesAsync(
-        SalesInvoice invoice, CreateSalesInvoiceRequest request, CancellationToken ct)
+        SalesInvoice invoice, CreateSalesInvoiceRequest request, CancellationToken ct, bool recognized)
     {
         const string repairSku = "DICH-VU-SUA-CHUA";
-        if (!User.IsInRole(SystemRoles.Administrator) || !IsRevenueEligible(invoice))
+        if (!User.IsInRole(SystemRoles.Administrator))
             return "Không có quyền điều chỉnh dòng hàng của hóa đơn này.";
 
         var old = invoice.Lines.Where(x => x.Sku != repairSku).ToDictionary(x => x.Id);
@@ -80,6 +80,13 @@ public sealed partial class SalesController
                 row.Line.UnitName = product.Unit;
             }
 
+            if (!recognized)
+            {
+                if (invoice.InventoryPostedAtUtc.HasValue || await db.SalesInventoryReservations.AnyAsync(x =>
+                    x.SalesInvoiceId == invoice.Id && x.ProductId == productId && x.Status == SalesReservationStatus.Active,ct))
+                    return "Cần đối soát hàng đã xuất hoặc đang giữ trước khi thay đổi số lượng.";
+                continue;
+            }
             var issued = -await db.StockMovements.Where(x => x.CompanyId == invoice.CompanyId &&
                 x.ProductId == productId && x.ReferenceType == nameof(SalesInvoice) && x.ReferenceId == invoice.Id &&
                 (x.Type == StockMovementType.Sale || x.Type == StockMovementType.ReturnIn))
