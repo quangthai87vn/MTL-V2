@@ -38,7 +38,7 @@ export function ChangePasswordPage() {
         <span className="eyebrow accent">BẢO MẬT TÀI KHOẢN</span>
         <h2>{user?.mustChangePassword ? 'Đổi mật khẩu lần đầu' : 'Đổi mật khẩu'}</h2>
         <p>{user?.mustChangePassword ? 'Hãy tạo mật khẩu riêng trước khi sử dụng hệ thống.' : 'Cập nhật mật khẩu định kỳ để bảo vệ tài khoản của bạn.'}</p>
-        {error && <div className="form-alert">{error}</div>}
+        {error && <div className="form-alert" role="alert">{error}</div>}
         <label><span>Mật khẩu hiện tại</span><input type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} required autoFocus /></label>
         <label><span>Mật khẩu mới</span><input type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required /></label>
         <label><span>Xác nhận mật khẩu mới</span><input type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required /></label>

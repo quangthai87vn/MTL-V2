@@ -104,7 +104,7 @@ export function CustomersPage() {
         <label className="search-box sales-search"><Search size={18} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="customer-filter-panel"><Settings2 size={16} /><span>Bộ lọc CRM</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
-        <span className="sales-total"><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</span>
+        <span className="sales-total" role="status"><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</span>
       </div>
       {showFilters && <div className="sales-filter-panel" id="customer-filter-panel">
         <div className="sales-filter-panel-head"><div><strong>Phân nhóm và tìm khách hàng</strong><span>Mặc định hiển thị hồ sơ mới tạo gần nhất. Có thể kết hợp nhiều điều kiện.</span></div>{activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}</div>

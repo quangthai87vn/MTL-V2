@@ -99,14 +99,14 @@ export function EmployeesPage() {
       <article className="panel"><span className="employee-summary-icon warning"><KeyRound size={20} /></span><div><small>Chờ đổi mật khẩu</small><strong>{pendingPasswordCount}</strong></div></article>
     </section>
 
-    <nav className="employee-tabs">
-      <button className={tab === 'employees' ? 'is-active' : ''} onClick={() => setTab('employees')}><Users size={17} /> Danh sách nhân viên</button>
-      {hasPermission('roles.manage') && <button className={tab === 'roles' ? 'is-active' : ''} onClick={() => setTab('roles')}><ShieldCheck size={17} /> Vai trò & phân quyền</button>}
+    <nav className="employee-tabs" aria-label="Quản lý nhân sự">
+      <button aria-pressed={tab === 'employees'} className={tab === 'employees' ? 'is-active' : ''} onClick={() => setTab('employees')}><Users size={17} /> Danh sách nhân viên</button>
+      {hasPermission('roles.manage') && <button aria-pressed={tab === 'roles'} className={tab === 'roles' ? 'is-active' : ''} onClick={() => setTab('roles')}><ShieldCheck size={17} /> Vai trò & phân quyền</button>}
     </nav>
 
     {tab === 'employees' ? <section className="panel table-panel">
       <div className="table-toolbar employee-toolbar">
-        <label className="search-box"><Search size={18} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên, email hoặc số điện thoại…" /></label>
+        <label className="search-box"><Search size={18} /><input aria-label="Tìm nhân viên" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tên, email hoặc số điện thoại…" /></label>
         <div className="employee-filters">
           <select value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)} aria-label="Lọc theo vai trò"><option value="all">Tất cả vai trò</option>{rolesQuery.data?.map((role) => <option key={role.id} value={role.name}>{displayRole(role.name)}</option>)}</select>
           <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as EmployeeStatusFilter)} aria-label="Lọc theo trạng thái"><option value="all">Tất cả trạng thái</option><option value="active">Đang hoạt động</option><option value="inactive">Đã vô hiệu</option><option value="locked">Tạm khóa đăng nhập</option><option value="password">Chờ đổi mật khẩu</option></select>

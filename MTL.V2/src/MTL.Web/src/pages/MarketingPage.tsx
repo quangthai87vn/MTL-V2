@@ -139,7 +139,7 @@ export function MarketingPage(){
       {tab!==5&&tab!==4&&tab!==1&&<div className="mk-actions">
         <select aria-label="Lọc chiến dịch" value={group} onChange={e=>setGroup(e.target.value)}><option value="">Tất cả chiến dịch</option>{groups.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select>
         <select value={status} aria-label="Lọc trạng thái" onChange={e=>setStatus(e.target.value)}><option value="">Mọi trạng thái</option>{['idea','planned','draft','review','archived'].map(k=><option key={k} value={k}>{labels[k]}</option>)}</select>
-        <input type="search" placeholder="Tìm nội dung đã lưu…" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <input type="search" aria-label="Tìm nội dung đã lưu" placeholder="Tìm nội dung đã lưu…" value={search} onChange={e=>setSearch(e.target.value)}/>
       </div>}
       {tab===0&&<><h2>Nội dung cập nhật gần đây</h2>{list(visible)}</>}
       {tab===1&&<><h2>Chiến dịch</h2>{list(groups)}</>}

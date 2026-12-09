@@ -11,6 +11,6 @@ const modules = {
 export function ModulePlaceholderPage({ module: key }: { module: keyof typeof modules }) {
   const module = modules[key]
   const Icon = module.icon
-  return <><PageHeader eyebrow={module.eyebrow} title={module.title} description={module.description} /><section className="panel roadmap-panel"><span className="roadmap-icon"><Icon size={28} /></span><div><span className="eyebrow accent">NỀN TẢNG ĐÃ SẴN SÀNG</span><h2>Module được triển khai ở giai đoạn giao dịch</h2><p>Mô hình dữ liệu và permission đã có trong backend. Phần quy trình nghiệp vụ sẽ được hoàn thiện sau khi chốt mẫu hóa đơn và cách tính tồn thực tế.</p><div className="feature-chips">{module.items.map((item) => <span key={item}>{item}</span>)}</div></div></section></>
+  return <><PageHeader eyebrow={module.eyebrow} title={module.title} description={module.description} /><section className="panel roadmap-panel"><span className="roadmap-icon"><Icon size={28} /></span><div><h2>Chức năng kho đang được phát triển</h2><p>Các nghiệp vụ dự kiến gồm</p><div className="feature-chips">{module.items.map((item) => <span key={item}>{item}</span>)}</div></div></section></>
 }
 

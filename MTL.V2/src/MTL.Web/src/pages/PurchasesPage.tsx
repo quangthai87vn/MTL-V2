@@ -60,7 +60,7 @@ export function PurchasesPage() {
 
     <section className="panel purchase-browser">
       <div className="purchase-toolbar">
-        <label className="search-box"><Search size={18} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Số phiếu, nhà cung cấp, hóa đơn hoặc hàng hóa…" /></label>
+        <label className="search-box"><Search size={18} /><input aria-label="Tìm phiếu nhập hàng" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Số phiếu, nhà cung cấp, hóa đơn hoặc hàng hóa…" /></label>
         <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Processed">Đã xử lý</option><option value="Cancelled">Đã hủy</option></select>
         <select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)}><option value="">Tất cả thanh toán</option><option value="unpaid">Chưa thanh toán</option><option value="partial">Thanh toán một phần</option><option value="paid">Đã thanh toán</option></select>
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu nhập</span>

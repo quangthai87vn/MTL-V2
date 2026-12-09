@@ -1387,6 +1387,18 @@ public sealed class FinancialServicesPostgresTests
             Assert.Equal(500_000m, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.CashAccountId).SumAsync(x => x.SignedAmount));
             Assert.Equal(0m, await db.FinancialLedgerEntries.Where(x => x.FinancialAccountId == seed.BankAccountId).SumAsync(x => x.SignedAmount));
             Assert.Equal(500_000m, await db.RevenueEvents.Where(x => x.SalesInvoiceId == created.Id).SumAsync(x => x.Amount));
+            var receipt = await db.FinancialPayments.SingleAsync(x => x.Number == $"DC-P-{bank.Id:N}");
+            var correction = new SalesController.SourceChange(receipt.Id, seed.CashAccountId, "Nhập sai số tiền", Guid.NewGuid(), 200_000m);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                db.ChangeTracker.Clear();
+                Assert.IsType<OkObjectResult>(await controller.ChangeSource(created.Id, correction, services.Adjustment, services.Payment, default));
+            }
+            Assert.Equal(deposit + 200_000m, await db.FinancialLedgerEntries.SumAsync(x => x.SignedAmount));
+            var corrected = await db.SalesInvoices.AsNoTracking().SingleAsync(x => x.Id == created.Id);
+            Assert.Equal(deposit + 200_000m, corrected.PaidAmount);
+            Assert.Equal(200_000m, corrected.TotalAmount - corrected.PaidAmount);
+
         }
     }
 

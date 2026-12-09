@@ -254,7 +254,7 @@ export function ProductsPage() {
         <div className="product-toolbar">
           <label className="search-box product-search">
             <Search size={19} />
-            <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…" />
+            <input aria-label="Tìm sản phẩm" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…" />
             {search && <button type="button" className="search-clear" onClick={() => { setSearch(''); setPage(1) }} aria-label="Xóa nội dung tìm kiếm"><X size={16} /></button>}
           </label>
 

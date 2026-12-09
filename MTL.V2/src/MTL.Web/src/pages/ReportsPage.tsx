@@ -136,8 +136,8 @@ export function ReportsPage() {
       <nav className="rp-tabs" aria-label="Nhóm báo cáo">{(Object.keys(sections) as Section[]).map(key=>
         (!admin&&(key==='finance'||key==='closing'))?null:
         <button key={key} aria-pressed={section===key} onClick={()=>{select(key);setShowFilters(true);if(key==='closing')applyPreset('today')}}>{sections[key]}</button>)}</nav>
-      {!valid&&<div className="form-alert">Kiểm tra lại ngày bắt đầu và kết thúc.</div>}
-      {error && <div className="form-alert">{error.message}</div>}
+      {!valid&&<div className="form-alert" role="alert">Kiểm tra lại ngày bắt đầu và kết thúc.</div>}
+      {error && <div className="form-alert" role="alert">{error.message}</div>}
 
       <section className="panel report-control-panel">
         <div className="report-control-top">

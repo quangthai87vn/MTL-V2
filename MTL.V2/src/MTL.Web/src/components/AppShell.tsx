@@ -48,7 +48,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${menuOpen ? 'is-open' : ''}`}>
+      <a className="skip-content" href="#workspace-content">Đến nội dung chính</a>
+      <aside id="workspace-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}>
         <div className="brand">
           <div className="brand-mark">MTL</div>
           <div>
@@ -92,7 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="app-main">
         <header className="topbar">
-          <button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-label="Mở menu">
+          <button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-controls="workspace-navigation" aria-expanded={menuOpen} aria-label="Mở menu">
             <Menu size={22} />
           </button>
           <div className="topbar-context">
@@ -100,7 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <strong>MỸ THO LAPTOP</strong>
           </div>
           <div className="profile-wrap">
-            <button className="profile-button" onClick={() => setProfileOpen((value) => !value)}>
+            <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen((value) => !value)}>
               <span className="avatar">{user?.fullName.slice(0, 1).toUpperCase()}</span>
               <span className="profile-copy">
                 <strong>{user?.fullName}</strong>
@@ -124,7 +125,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
-        <main className="page-content">{children}</main>
+        <main id="workspace-content" tabIndex={-1} className="page-content">{children}</main>
       </div>
     </div>
   )

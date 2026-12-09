@@ -62,7 +62,7 @@ internal sealed class PaymentAdjustmentService(
     }
 
     public async Task<Guid> CorrectSalesSourceAsync(FinancialCommandContext context, Guid invoiceId,
-        Guid paymentId, Guid targetId, string reason, IPaymentService payments, CancellationToken ct)
+        Guid paymentId, Guid targetId, string reason, IPaymentService payments, CancellationToken ct, decimal? correctedAmount = null)
     {
         if (db.Database.CurrentTransaction == null) throw new InvalidOperationException("Transaction required");
         await authorization.EnsureAllowedAsync(Permissions.SalesManage, ct);
@@ -75,7 +75,10 @@ internal sealed class PaymentAdjustmentService(
         var target = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == targetId &&
             x.CompanyId == context.CompanyId && x.IsActive && x.Currency == "VND" &&
             (x.AccountType == FinancialAccountType.Bank || x.AccountType == FinancialAccountType.Cash), ct);
-        if (target == null || source.FinancialAccountId == targetId || source.Currency != "VND" ||
+        var amount = correctedAmount ?? source.Amount;
+        if (amount <= 0 || (correctedAmount.HasValue && amount != decimal.Truncate(amount)))
+            throw new FinancialServiceException(FinancialErrorCodes.ValidationFailed, "Số tiền thực nhận phải là số nguyên dương.");
+        if (target == null || (source.FinancialAccountId == targetId && amount == source.Amount) || source.Currency != "VND" ||
             source.Kind != PaymentKind.Receipt || source.Direction != PaymentDirection.Inbound ||
             allocation.SalesInvoiceId != invoiceId || allocation.Amount != source.Amount ||
             allocation.Status != FinancialRecordStatus.Posted || allocation.ReversalOfAllocationId != null)
@@ -88,13 +91,22 @@ internal sealed class PaymentAdjustmentService(
         await periodGuard.EnsureOpenAndLockAsync(context.CompanyId, date, [source.FinancialAccountId, targetId], ct);
         var reverse = new ReversePaymentCommand(source.Id, $"DC-R-{source.Id:N}", source.PaidAtUtc, reason);
         await commandExecutor.ExecuteAsync(context, token => ReverseCoreAsync(context, reverse, token), ct);
+        // Round cumulative shares so individual machine amounts add up to the corrected attribution.
+        var details = new List<RepairAllocationRequest>();
+        decimal originalShare = 0, correctedShare = 0;
+        foreach (var detail in allocation.RepairDetails.OrderBy(x => x.RepairOrderId))
+        {
+            originalShare += detail.Amount;
+            var next = amount == source.Amount ? originalShare : decimal.Round(amount * originalShare / source.Amount);
+            if (next > correctedShare) details.Add(new(detail.RepairOrderId, next - correctedShare));
+            correctedShare = next;
+        }
         var replacement = new PostPaymentCommand($"DC-P-{source.Id:N}", source.Kind, source.Direction,
             source.BusinessSource, source.Purpose, target.AccountType == FinancialAccountType.Cash
                 ? FinancialPaymentMethod.Cash : FinancialPaymentMethod.BankTransfer,
             new(source.PartyKind, source.CustomerId, source.SupplierId, source.FinanceProviderId, source.CounterpartyName),
-            targetId, source.Amount, source.Currency, source.PaidAtUtc, Notes: reason,
-            SalesAllocations: [new(invoiceId, allocation.Amount, allocation.Purpose,
-                allocation.RepairDetails.Select(x => new RepairAllocationRequest(x.RepairOrderId, x.Amount)).ToArray())]);
+            targetId, amount, source.Currency, source.PaidAtUtc, Notes: reason,
+            SalesAllocations: [new(invoiceId, amount, allocation.Purpose, details)]);
         var result = await payments.PostAsync(context with { Scope = "sales-source-post" }, replacement, ct);
         return result.Value.PaymentId;
     }

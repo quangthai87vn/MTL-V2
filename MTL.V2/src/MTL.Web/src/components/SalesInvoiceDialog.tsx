@@ -997,7 +997,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
             </button>}
             {posted && saved && <div className="invoice-adjustment">
               {notesOnly ? <strong>Chỉ được sửa ghi chú</strong> : <>
-                <strong aria-live="polite">Tổng cũ {currency.format(saved.totalAmount)} · Tổng mới {currency.format(total)}</strong>
+                {total !== saved.totalAmount && <strong aria-live="polite">Tổng cũ {currency.format(saved.totalAmount)} · Tổng mới {currency.format(total)}</strong>}
                 {saved.paidAmount>total&&<strong style={{color:'#b42318'}}>Thu dư {currency.format(saved.paidAmount-total)} · Chưa hoàn tiền</strong>}
                 <label>Lý do điều chỉnh{moneyChanged ? ' *' : ''}
                   <textarea required={!!moneyChanged} value={adjustmentReason} onChange={event => setAdjustmentReason(event.target.value)} />

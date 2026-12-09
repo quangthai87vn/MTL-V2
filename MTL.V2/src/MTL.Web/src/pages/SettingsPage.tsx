@@ -62,10 +62,10 @@ export function SettingsPage() {
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
     <div className="settings-grid">
       <section className="panel settings-nav">
-        <button className={tab === 'woo' ? 'is-active' : ''} onClick={() => setTab('woo')}><Store /> WooCommerce</button>
-        <button className={tab === 'company' ? 'is-active' : ''} onClick={() => setTab('company')}><KeyRound /> Thông tin công ty</button>
-        <button className={tab === 'invoice' ? 'is-active' : ''} onClick={() => setTab('invoice')}><ReceiptText /> Hóa đơn</button>
-        {user?.roles.includes('Administrator') && <button className={tab === 'recovery' ? 'is-active' : ''} onClick={() => setTab('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
+        <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => setTab('woo')}><Store /> WooCommerce</button>
+        <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => setTab('company')}><KeyRound /> Thông tin công ty</button>
+        <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => setTab('invoice')}><ReceiptText /> Hóa đơn</button>
+        {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => setTab('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
       {tab === 'woo' ? <WooSettingsForm /> : tab === 'company' ? <CompanySettingsForm /> : tab === 'invoice' ? <InvoiceSettingsForm /> : <RecoverySettingsForm />}
     </div>

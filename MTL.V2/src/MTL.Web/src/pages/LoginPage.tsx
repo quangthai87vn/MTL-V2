@@ -47,15 +47,15 @@ export function LoginPage() {
           <h2>Đăng nhập hệ thống</h2>
           <p>Sử dụng tài khoản nhân viên được cấp bởi quản trị viên.</p>
 
-          {error && <div className="form-alert">{error}</div>}
+          {error && <div className="form-alert" role="alert">{error}</div>}
 
           <label>
             <span>Email</span>
-            <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="ten@mytholaptop.vn" required autoFocus />
+            <input type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="ten@mytholaptop.vn" required autoFocus />
           </label>
           <label>
             <span>Mật khẩu</span>
-            <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Tối thiểu 12 ký tự" required />
+            <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Tối thiểu 12 ký tự" required />
           </label>
           <label className="checkbox-label">
             <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />

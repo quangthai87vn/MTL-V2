@@ -19,7 +19,7 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class SalesController
 {
-    public sealed record SourceChange(Guid PaymentId, Guid AccountId, string Reason, Guid Key);
+    public sealed record SourceChange(Guid PaymentId, Guid AccountId, string Reason, Guid Key, decimal? Amount = null);
 
     private IQueryable<Payment> Receipts(Guid id)
     {
@@ -70,13 +70,22 @@ public sealed partial class SalesController
                 var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { id, actor, request })));
                 var context = new FinancialCommandContext(company, actor, "sales-source-reverse", key, hash, old.PaidAtUtc, key);
                 var replacement = await adjustments.CorrectSalesSourceAsync(context, id, old.Id, request.AccountId,
-                    request.Reason.Trim(), payments, ct);
+                    request.Reason.Trim(), payments, ct, request.Amount);
+                if (request.Amount.HasValue && request.Amount.Value != old.Amount)
+                {
+                    var invoice = await db.SalesInvoices.SingleAsync(x => x.Id == id && x.CompanyId == company, ct);
+                    var state = await financialPayments.GetSalesAsync(id, ct);
+                    invoice.PaidAmount = state.SettledAmount;
+                    if (invoice.Status is not (InvoiceStatus.Cancelled or InvoiceStatus.Refunded))
+                        invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+                    invoice.ConcurrencyToken = Guid.NewGuid();
+                }
                 var target = await db.PaymentAccounts.SingleAsync(x => x.Id == request.AccountId, ct);
                 db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog
                 {
                     CompanyId = company, UserId = actor, Action = "PaymentSource",
                     EntityType = nameof(SalesInvoice), EntityId = id.ToString(),
-                    ChangesJson = JsonSerializer.Serialize(new { actor, original = old.Id, replacement, amount = old.Amount,
+                    ChangesJson = JsonSerializer.Serialize(new { actor, original = old.Id, replacement, amount = old.Amount, newAmount = request.Amount ?? old.Amount,
                         fromId = old.FinancialAccountId, from = old.FinancialAccount.Name, toId = target.Id,
                         to = target.Name, reason = request.Reason.Trim() })
                 });
@@ -88,7 +97,7 @@ public sealed partial class SalesController
         }
         catch (FinancialServiceException ex)
         {
-            return Conflict(new { message = "Không thể đổi nguồn tiền. Kiểm tra quyền, kỳ chốt quỹ và khoản thu. " + ex.Message });
+            return Conflict(new { message = "Không thể điều chỉnh khoản thu. Kiểm tra quyền, kỳ chốt quỹ và khoản thu. " + ex.Message });
         }
     }
 }

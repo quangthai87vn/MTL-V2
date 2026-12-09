@@ -55,14 +55,13 @@ export function DashboardPage() {
         </article>
 
         <div className="dashboard-stat-list">
-          {stats.map(({ label, value, detail, alert }, index) => (
+          {stats.map(({ label, value, detail, alert }) => (
             <article className={alert ? 'dashboard-stat is-alert' : 'dashboard-stat'} key={label}>
               <div>
                 <span>{label}</span>
                 <small>{detail}</small>
               </div>
               <strong>{isLoading ? '—' : value}</strong>
-              <span className="dashboard-stat-index" aria-hidden="true">0{index + 1}</span>
             </article>
           ))}
         </div>
