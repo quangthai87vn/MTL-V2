@@ -199,10 +199,13 @@ public interface IPaymentAllocationService
         CancellationToken cancellationToken = default);
 }
 
+public sealed record CorrectedReceipt(Guid PaymentId, Guid AccountId, string Name, decimal Amount);
+public sealed record ReceiptPart(Guid AccountId, decimal Amount);
+
 public interface IPaymentAdjustmentService
 {
-    Task<Guid> CorrectSalesSourceAsync(FinancialCommandContext context, Guid invoiceId, Guid paymentId,
-        Guid targetId, string reason, IPaymentService payments, CancellationToken ct, decimal? correctedAmount = null);
+    Task<IReadOnlyList<CorrectedReceipt>> CorrectSalesSourceAsync(FinancialCommandContext context, Guid invoiceId, Guid paymentId,
+        IReadOnlyList<ReceiptPart> parts, string reason, IPaymentService payments, CancellationToken ct);
 
     Task<FinancialCommandExecution<PaymentPositionResult>> RefundAsync(
         FinancialCommandContext context,

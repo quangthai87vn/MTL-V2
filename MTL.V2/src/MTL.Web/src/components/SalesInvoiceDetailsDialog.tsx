@@ -299,9 +299,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
         <div><span className="eyebrow accent">{invoice?.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN BÁN HÀNG'}</span><h2>{invoice?.number ?? 'Đang tải…'}</h2>{invoice && <p>{dateTime.format(new Date(invoice.invoiceDateUtc))} · {invoice.customerName}</p>}</div>
         {(!onEdit || !canEdit) && <div className="sales-details-actions">
           {quickPickup && onPickup && invoice && <button className="primary-button" disabled={workflowMutation.isPending} onClick={()=>onPickup(invoice)}>Trả máy</button>}
-          {drawer && <button className="secondary-button" autoFocus disabled={workflowMutation.isPending} onClick={onPrintQuick}>In phiếu</button>}
+          {drawer && <button className="secondary-button invoice-print-action" autoFocus disabled={workflowMutation.isPending} onClick={onPrintQuick}>In phiếu</button>}
           {onEditQuick && canEdit && <button className="secondary-button" disabled={workflowMutation.isPending} onClick={onEditQuick}>Sửa</button>}
-          <button type="button" className="secondary-button no-print" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button>
+          <button type="button" className="secondary-button invoice-close-action no-print" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button>
         </div>}
       </div>
       {invoice && canEdit && onEdit && <InvoiceTabs editing={false} repair={invoice.type === 'Repair'} busy={workflowMutation.isPending} switchView={() => {

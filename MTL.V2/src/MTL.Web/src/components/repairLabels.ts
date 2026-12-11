@@ -4,10 +4,12 @@ export function repairStatusLabel(status?: RepairStatus) {
   if (status === 'Stopped') return 'Ngừng sửa · Chờ nhận'
   if (status === 'Received') return 'Đã tiếp nhận'
   if (status === 'Diagnosing') return 'Đang chẩn đoán'
-  if (status === 'Quoted' || status === 'AwaitingCustomerApproval') return 'Chờ khách duyệt báo giá'
+  if (status === 'Quoted') return 'Đã báo giá'
+  if (status === 'AwaitingCustomerApproval') return 'Chờ khách duyệt báo giá'
   if (status === 'Repairing' || status === 'InProgress') return 'Đang sửa chữa'
   if (status === 'AwaitingParts') return 'Chờ linh kiện'
-  if (status === 'RepairCompleted' || status === 'AwaitingPickup' || status === 'ReadyForReturn') return 'Sửa xong · Chờ khách nhận'
+  if (status === 'RepairCompleted') return 'Chờ xác nhận hoàn tất'
+  if (status === 'AwaitingPickup' || status === 'ReadyForReturn') return 'Sửa xong · Chờ khách nhận'
   if (status === 'Delivered' || status === 'Returned') return 'Đã trả máy'
   if (status === 'Cancelled') return 'Đã hủy'
   return 'Chưa xác định'
@@ -26,5 +28,5 @@ export function repairForm(machine: RepairOrder) {
 }
 
 export function stoppedRepair(machine: RepairOrder) {
-  return machine.status === 'Stopped' || machine.statusHistory?.some(event => event.toStatus === 'Stopped')
+  return machine.status === 'Stopped' || (machine.status === 'Returned' && machine.statusHistory?.some(event => event.toStatus === 'Stopped'))
 }

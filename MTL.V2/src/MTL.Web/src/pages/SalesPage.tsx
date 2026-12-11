@@ -1,3 +1,4 @@
+import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { PaymentHistory } from '../components/PaymentHistory'
 import type { SalesInvoiceDetails } from '../types'
 import type { CustomerLookup } from '../types'
@@ -492,7 +493,7 @@ export function SalesPage() {
       onClose={()=>{setPickupRow(null);refreshList()}}
       onDetails={time=>{setPartialTime(time);setDocument(null);inspect(pickupRow,'partial');setPickupRow(null)}}
       onDone={message=>{setPickupRow(null);setDocument(null);setPanel(null);setReceipt(message);refreshList()}} />}
-    {panel && !['view','collect','status','details','partial'].includes(panel.mode) && <dialog aria-labelledby="invoice-action-title" className={panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
+    {panel && !['view','collect','status','details','partial'].includes(panel.mode) && <dialog aria-labelledby="invoice-action-title" className={panel.mode==='method'?'ic-popup receipt-popup':panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
       {panel.mode==='menu' && <>
         {canPickup(panel.row) && <button className="pickup-link" onClick={()=>startPickup(panel.row)}>Trả máy</button>}
@@ -523,10 +524,12 @@ export function SalesPage() {
       {panel.mode==='method' && <>
         <p>{panel.row.paymentStatus==='Refunded'?'Đã hoàn tiền':panel.row.paidAmount>0?paymentMethodLabel(panel.row.paymentSources.filter(x=>!x.isScheduled)):panel.row.totalAmount>0?'Chưa thanh toán':'Chưa thu tiền'} · Đã ghi nhận {currency.format(panel.row.paidAmount)}</p>
         <InvoiceSources id={panel.row.id}/>
-        {isAdministrator && canEditInvoice(panel.row) && panel.row.paidAmount>0 && <SourceChange key={panel.row.id} id={panel.row.id} balance={panel.row.totalAmount-panel.row.paidAmount} done={()=>{
+        {isAdministrator && canEditInvoice(panel.row) && panel.row.paidAmount>0 && <SourceChange key={panel.row.id} id={panel.row.id} done={()=>{
           void queryClient.invalidateQueries({queryKey:['sales-invoice',panel.row.id]})
           refreshList()
           setPanel(null)
+          void queryClient.invalidateQueries({queryKey:['report-panel']})
+          void queryClient.invalidateQueries({queryKey:['revenue-report']})
           setReceipt('Đã điều chỉnh khoản thu · '+panel.row.number)
         }} />}
 
@@ -638,7 +641,8 @@ function processingLabel(status: RepairStatus | undefined) {
   if (status === 'Stopped') return 'Ngừng sửa · Chờ nhận'
   if (status === 'Received') return 'Đã tiếp nhận'
   if (status === 'Diagnosing') return 'Đang chẩn đoán'
-  if (status === 'Quoted' || status === 'AwaitingCustomerApproval') return 'Chờ duyệt báo giá'
+  if (status === 'Quoted') return 'Đã báo giá'
+  if (status === 'AwaitingCustomerApproval') return 'Chờ duyệt báo giá'
   if (status === 'Repairing' || status === 'InProgress') return 'Đang sửa chữa'
   if (status === 'AwaitingParts') return 'Chờ linh kiện'
   if (status === 'RepairCompleted') return 'Chờ xác nhận hoàn tất'
@@ -702,63 +706,113 @@ function paginationItems(current: number, total: number): Array<number | '…'> 
 }
 
 
-function SourceChange({id,balance,done}:{id:string,balance:number,done:()=>void}) {
-  const [open,setOpen]=useState(false)
-  const [payment,setPayment]=useState('')
-  const [account,setAccount]=useState('')
-  const [reason,setReason]=useState('')
-  const [amount,setAmount]=useState<string | null>(null)
-  const path='/api/sales/'+id+'/sources'
-  const {data,isLoading,isError}=useQuery({
-    queryKey:['sales-invoices','sources',id],enabled:open,
-    queryFn:()=>api.get<{
-      receipts:{id:string,amount:number,paidAtUtc:string,financialAccountId:string,name:string}[]
-      accounts:{id:string,name:string,bankName:string,accountNumber:string,cash:boolean}[]
-    }>(path)
+type ReceiptSources = {
+  invoiceVersion: string
+  totalAmount: number
+  paidAmount: number
+  receipts: { id: string; amount: number; paidAtUtc: string; financialAccountId: string; name: string; bankName: string }[]
+  accounts: { id: string; name: string; bankName: string; accountNumber: string; cash: boolean }[]
+}
+type ReceiptRow = { key: string; accountId: string; amount: number }
+
+function SourceChange({id, done}: {id: string; done: () => void}) {
+  const [open, setOpen] = useState(false)
+  const path = '/api/sales/' + id + '/sources'
+  const sources = useQuery({
+    queryKey: ['receipt-editor', id],
+    enabled: open,
+    gcTime: 0,
+    staleTime: Infinity,
+    queryFn: () => api.get<ReceiptSources>(path)
   })
-  const receipts=data?.receipts ?? []
-  const current=receipts.find(x=>x.id===payment) ?? (receipts.length===1 && !payment ? receipts[0] : undefined)
-  const targets=data?.accounts
-  const target=account || current?.financialAccountId
-  const corrected=Number(amount ?? current?.amount)
-  const maximum=balance+(current?.amount ?? 0)
-  const due=maximum-corrected
-  const amountError=!Number.isSafeInteger(corrected) || corrected<=0
-    ? 'Nhập số tiền nguyên lớn hơn 0 đồng.'
-    : due<0 ? 'Số tiền của lần thu này tối đa là '+currency.format(maximum)+'.' : ''
-  const change=useMutation({
-    mutationFn:()=>api.post(path,{paymentId:current?.id,accountId:target,amount:corrected,reason:reason.trim(),key:crypto.randomUUID()}),
-    onSuccess:done
+  if (!open) return <button className="pickup-link" onClick={() => setOpen(true)}>Điều chỉnh khoản thu</button>
+  if (sources.isError) return <p role="alert">{sources.error.message}</p>
+  if (!sources.data) return <p>Đang tải khoản thu…</p>
+  if (!sources.data.receipts.length) return <p>Không có khoản thu đủ điều kiện.</p>
+  return <ReceiptEditor sources={sources.data} path={path} done={done}/>
+}
+
+function ReceiptEditor({sources, path, done}: {sources: ReceiptSources; path: string; done: () => void}) {
+  const {receipts, accounts, invoiceVersion, paidAmount, totalAmount} = sources
+  const [edits, setEdits] = useState<Record<string, ReceiptRow[]>>({})
+  const [reason, setReason] = useState('')
+  const [key, setKey] = useState(() => crypto.randomUUID())
+  const groups = receipts.map(receipt => {
+    const original = {key: receipt.id, amount: receipt.amount, accountId: receipt.financialAccountId}
+    const rows = edits[receipt.id] ?? [original]
+    const changed = rows.length !== 1 || rows[0]?.accountId !== original.accountId || rows[0]?.amount !== original.amount
+    return {receipt, original, rows, changed}
   })
-  if(!open) return <button className="pickup-link" onClick={()=>setOpen(true)}>Điều chỉnh khoản thu</button>
-  if(isLoading) return <p>Đang tải khoản thu…</p>
-  if(isError) return <p role="alert">Không tải được khoản thu.</p>
-  if(!receipts.length) return <p>Không có khoản thu đủ điều kiện.</p>
-  return <form className="receipt-correction" onSubmit={e=>{e.preventDefault();if(!change.isPending)change.mutate()}}>
+  const modified = groups.filter(group => group.changed)
+  const changes = modified.map(({receipt, rows}) => ({
+    paymentId: receipt.id,
+    parts: rows.map(({accountId, amount}) => ({accountId, amount}))
+  }))
+  const paid = modified.reduce((sum, {receipt, rows}) =>
+    sum - receipt.amount + rows.reduce((subtotal, row) => subtotal + row.amount, 0), paidAmount)
+  const due = totalAmount - paid
+  const invalid = modified.some(({rows}) => rows.some(row => !Number.isSafeInteger(row.amount) ||
+    row.amount <= 0 || !accounts.some(account => account.id === row.accountId)))
+  const canSave = changes.length > 0 && !invalid && due >= 0 && paid >= 0 && Boolean(reason.trim())
+  const change = useMutation({
+    mutationFn: () => api.post(path, {changes, reason: reason.trim(), key, invoiceVersion}),
+    onSuccess: done
+  })
+  function update(id: string, rows: ReceiptRow[]) {
+    change.reset()
+    setKey(crypto.randomUUID())
+    setEdits(previous => ({...previous, [id]: rows}))
+  }
+  return <form className="receipt-correction" onSubmit={event => {
+    event.preventDefault()
+    if (!canSave || change.isPending) return
+    const removed = modified.filter(group => !group.rows.length).length
+    if (removed && !window.confirm('Xác nhận xóa ' + removed + ' khoản thu đã ghi nhận? Còn phải thu ' + currency.format(due))) return
+    change.mutate()
+  }}>
     <strong>Điều chỉnh khoản thu</strong>
-    <label>Khoản thu
-      <select required disabled={change.isPending} value={current?.id ?? ''} onChange={e=>{setPayment(e.target.value);setAccount('');setAmount(null)}}>
-        <option value="">Chọn khoản thu</option>
-        {receipts.map(x=><option key={x.id} value={x.id}>{formatDateTime(x.paidAtUtc)} · {x.name} · {currency.format(x.amount)}</option>)}
-      </select>
-    </label>
-    {current && <label>Số tiền thực nhận của lần thu này (₫)
-      <input required type="number" min="1" max={maximum} step="1" aria-invalid={Boolean(amountError)} aria-describedby={amountError ? 'receipt-amount-error' : undefined} disabled={change.isPending} value={amount ?? current.amount} onChange={e=>setAmount(e.target.value)}/>
-    </label>}
-    {current && amountError && <p id="receipt-amount-error" role="alert">{amountError}</p>}
-    {current && !amountError && <div className="receipt-balance" role="status"><span>Còn phải thu sau điều chỉnh</span><strong>{currency.format(due)}</strong></div>}
-    <label>Nguồn tiền đúng
-      <select required disabled={!current || change.isPending} value={target ?? ''} onChange={e=>setAccount(e.target.value)}>
-        <option value="">Chọn quỹ tiền mặt hoặc tài khoản nhận</option>
-        {targets?.map(x=><option key={x.id} value={x.id}>{x.cash?'Tiền mặt':x.bankName+' '+maskAccountNumber(x.accountNumber || '')} · {x.name}</option>)}
-      </select>
-    </label>
+    {groups.map(({receipt, original, rows, changed}) => {
+      const id = receipt.id
+      function patch(row: ReceiptRow, values: Partial<ReceiptRow>) {
+        update(id, rows.map(item => item.key === row.key ? {...item, ...values} : item))
+      }
+      return <fieldset key={id} disabled={change.isPending} className="receipt-group">
+        <legend>{formatDateTime(receipt.paidAtUtc)} · {receipt.bankName || receipt.name} · {currency.format(receipt.amount)}</legend>
+        {rows.map((row, index) => <div key={row.key} className="receipt-row">
+          <label>Nguồn tiền
+            <select required value={row.accountId} onChange={event => patch(row, {accountId: event.target.value})}>
+              <option value="">Chọn nguồn tiền</option>
+              {row.accountId && !accounts.some(x => x.id === row.accountId) && <option disabled value={row.accountId}>{receipt.name} (ngừng dùng)</option>}
+              {accounts.map(x => <option key={x.id} value={x.id}>{x.cash ? 'Tiền mặt' : x.bankName + ' ' + maskAccountNumber(x.accountNumber || '')} · {x.name}</option>)}
+            </select>
+          </label>
+          <label>Số tiền
+            <MoneyInput value={row.amount} onChange={amount => patch(row, {amount})} ariaLabel={'Số tiền dòng ' + (index + 1)}/>
+          </label>
+          <button type="button" className="receipt-remove" onClick={() => update(id, rows.filter(item => item.key !== row.key))}>Xóa</button>
+        </div>)}
+        {!rows.length && <p role="status">Khoản thu này sẽ được xóa khi lưu.</p>}
+        <div className="receipt-actions">
+          <button type="button" onClick={() => update(id, [...rows, {key: crypto.randomUUID(), accountId: '', amount: Math.max(0, due)}])}>
+            <Plus size={16}/> Thêm nguồn tiền
+          </button>
+          {changed && <button type="button" onClick={() => update(id, [original])}>Hoàn tác</button>}
+        </div>
+      </fieldset>
+    })}
+    <div className="receipt-balance" role="status">
+      <span>Đã thu sau điều chỉnh</span><strong>{currency.format(paid)}</strong>
+      <span>{due < 0 ? 'Vượt tổng hóa đơn' : 'Còn phải thu'}</span><strong>{currency.format(Math.abs(due))}</strong>
+    </div>
+    {invalid && <p role="alert">Chọn nguồn tiền đang hoạt động và nhập số tiền lớn hơn 0 cho từng dòng.</p>}
+    {due < 0 && <p role="alert">Giảm số tiền hoặc xóa dòng nhập thừa trước khi lưu.</p>}
     <label>Lý do điều chỉnh (bắt buộc)
-      <input required maxLength={500} disabled={change.isPending} placeholder="Ví dụ: Khách chuyển khoản, nhập nhầm tiền mặt" value={reason} onChange={e=>setReason(e.target.value)}/>
+      <input required maxLength={500} disabled={change.isPending} placeholder="Ví dụ: Nhập nhầm toàn bộ là tiền mặt" value={reason}
+        onChange={event => { setReason(event.target.value); setKey(crypto.randomUUID()); change.reset() }}/>
     </label>
     {change.error && <p role="alert">{change.error.message}</p>}
-    <button className="primary-button" disabled={change.isPending || !current || Boolean(amountError) || (corrected===current.amount && target===current.financialAccountId) || !targets?.some(x=>x.id===target) || !reason.trim()}>
-      {change.isPending?'Đang lưu…':'Xác nhận điều chỉnh'}
+    <button className="primary-button" disabled={change.isPending || !canSave}>
+      {change.isPending ? 'Đang lưu…' : 'Xác nhận điều chỉnh'}
     </button>
   </form>
 }
@@ -798,6 +852,10 @@ function eventDetails(event:InvoiceEvent){
     if(event.action==='RepairProductsAdded')return 'Thêm sản phẩm · '+data.Lines.map((x:{ProductName:string,Quantity:number,LineTotal:number})=>x.Quantity+' × '+x.ProductName+' · '+currency.format(x.LineTotal)).join(', ')
     if(event.action==='RepairQuote')return 'Tổng phiếu · '+currency.format(data.previous)+' → '+currency.format(data.total)
     if(event.action==='Archive')return 'Lưu trữ phiếu'
+    if(event.action==='PaymentSource' && Array.isArray(data.parts)){
+      const after = data.parts.map((part:{name:string;amount:number}) => part.name+' '+currency.format(part.amount)).join(' + ')
+      return 'Điều chỉnh khoản thu · '+data.from+' '+currency.format(data.amount)+' → '+(after || 'Đã xóa')+' · '+data.reason
+    }
     if(event.action==='PaymentSource' && data.newAmount!=null && data.newAmount!==data.amount)return 'Sửa khoản thu · '+currency.format(data.amount)+' → '+currency.format(data.newAmount)+' · '+data.from+' → '+data.to+' · '+data.reason
     if(event.action==='PaymentSource')return 'Đổi nguồn tiền · '+currency.format(data.amount)+' · '+data.from+' → '+data.to+' · '+data.reason
     if(event.action==='Appointment')return 'Đổi hẹn trả · '+value('ExpectedReturnAtUtc',data.previous)+' → '+value('ExpectedReturnAtUtc',data.due)

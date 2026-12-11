@@ -3948,6 +3948,8 @@ public sealed partial class SalesController(
         statuses.RemoveAll(status => status is RepairStatus.Delivered or RepairStatus.Returned);
         if (statuses.Count == 0) return RepairStatus.Delivered;
         if (statuses.All(status => status == RepairStatus.Stopped)) return RepairStatus.Stopped;
+        if (statuses[0] is RepairStatus.Quoted or RepairStatus.AwaitingParts or RepairStatus.RepairCompleted &&
+            statuses.All(status => status == statuses[0])) return statuses[0];
         if (statuses.Contains(RepairStatus.Stopped)) return RepairStatus.AwaitingPickup;
         if (statuses.Any(item => item is RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn)) return RepairStatus.AwaitingPickup;
         if (statuses.Any(item => item is RepairStatus.Repairing or RepairStatus.InProgress or RepairStatus.AwaitingParts or RepairStatus.RepairCompleted)) return RepairStatus.Repairing;

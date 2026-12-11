@@ -823,7 +823,14 @@ a { color: inherit; text-decoration: none; }
 .sales-editor-head { position: sticky; top: 0; z-index: 8; min-height: 92px; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; gap: 20px; background: #ffffffef; border-bottom: 1px solid #dce0e5; backdrop-filter: blur(12px); }
 .sales-editor-head h2 { margin: 4px 0 2px; font-size: 28px; letter-spacing: -.04em; }
 .sales-editor-head p { margin: 0; color: #777d87; font-size: 13px; }
-.sales-editor-head > div:last-child { display: flex; gap: 9px; }
+.sales-editor-head > div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+.sales-editor-head button, .sales-details-actions button { min-height: 44px; white-space: nowrap; }
+.secondary-button.invoice-print-action { background: #1664c0; border-color: #1664c0; color: white; }
+.secondary-button.invoice-print-action:hover { background: #114e99; border-color: #114e99; }
+.secondary-button.invoice-close-action { background: #c51f2e; border-color: #c51f2e; color: white; }
+.secondary-button.invoice-close-action:hover { background: #a41825; border-color: #a41825; }
+.sales-editor-head .invoice-save-action { background: #087556; border-color: #087556; box-shadow: none; }
+.sales-editor-head .invoice-save-action:hover { background: #065e45; border-color: #065e45; }
 .save-print-backdrop { z-index: 130; }
 .save-print-dialog { width: min(560px, 100%); }
 .save-print-dialog h3 { margin: 6px 0 8px; color: #252a32; font-size: 24px; letter-spacing: -.03em; }
@@ -2726,17 +2733,6 @@ dialog.client-history { margin:0 0 0 auto; width:min(100vw,max(530px,40vw)); max
 .invoice-history time { display:block; font-size:12px; color:#586981; margin-bottom:4px }
 .invoice-history p { white-space:pre-line; line-height:1.55; margin:6px 0 0 }
 
-.sales-editor .invoice-adjustment {
-  display: grid;
-  gap: 8px;
-  margin-block: 12px;
-  padding: 12px;
-  border: 1px solid #bdd6e7;
-  border-radius: 8px;
-  background: #f2f8fc;
-  color: #174563;
-}
-.sales-editor .invoice-adjustment textarea,
 .sales-editor .sales-cart-name input {
   display: block;
   box-sizing: border-box;
@@ -2759,6 +2755,7 @@ dialog.client-history { margin:0 0 0 auto; width:min(100vw,max(530px,40vw)); max
 .admin-revision :is(input,select,textarea) { padding:10px; border:1px solid #d0d9e6; border-radius:8px; width:100%; min-width:0; font:inherit; font-weight:400 }
 .admin-revision .wide { grid-column:1/-1 }
 .admin-revision strong { color:#bb1b27 }
+.admin-revision .stage-note { margin:0; padding:10px 12px; background:#f1f6fd; border-radius:8px; color:#21456c; font-size:14px; line-height:1.5 }
 
 dialog.pickup-box{width:min(860px,94vw);max-height:94dvh;overflow:auto}
 .pickup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:16px 0}
@@ -2815,3 +2812,22 @@ dialog.pickup-box{width:min(860px,94vw);max-height:94dvh;overflow:auto}
   .sidebar,.main-nav a,.primary-button,.secondary-button { transition:none }
 }
 @media print { .skip-content { display:none } }
+
+.ic-popup.receipt-popup { width:min(720px,96vw); max-height:92dvh; overflow:auto }
+.receipt-group { min-width:0; margin:0; padding:12px; border:1px solid var(--line); border-radius:10px }
+.receipt-group legend { max-width:100%; padding:0 6px; color:#475569; font-size:14px; overflow-wrap:anywhere }
+.receipt-row { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(150px,1fr) auto; gap:10px; align-items:end }
+.receipt-row + .receipt-row { margin-top:12px }
+.receipt-row .vnd-field { display:flex; align-items:center; gap:6px; min-width:0 }
+.receipt-row .money-input { font-weight:650; text-align:right; font-variant-numeric:tabular-nums }
+.receipt-actions,.receipt-actions button { display:flex; align-items:center; gap:6px }
+.receipt-actions { justify-content:space-between; margin-top:6px }
+.ic-popup .receipt-actions button { color:#1653a2; font-weight:600 }
+.ic-popup button.receipt-remove { color:#bc1627 }
+.receipt-popup .receipt-balance { display:grid; grid-template-columns:1fr auto; text-align:left }
+.receipt-popup .receipt-balance strong { text-align:right }
+@media (max-width:560px) {
+  .receipt-row { grid-template-columns:minmax(0,1fr) auto }
+  .receipt-row label:first-child { grid-column:1 / -1 }
+  .receipt-popup .receipt-balance { font-size:14px }
+}

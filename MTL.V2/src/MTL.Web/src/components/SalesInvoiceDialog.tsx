@@ -1,6 +1,5 @@
 import { PaymentHistory } from './PaymentHistory'
 import {AdminRevision} from './AdminRevision'
-import { MarketingLink } from '../components/MarketingLink'
 import { awaitsPickup } from './RepairPickupDialog'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { InvoiceTabs } from './InvoiceTabs'
@@ -25,6 +24,7 @@ import {
   Trash2,
   UserRoundCog,
   Wrench,
+  X,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -92,7 +92,6 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const { user, hasPermission } = useAuth()
   const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
-  const [adjustmentReason, setAdjustmentReason] = useState('')
   const client = useQueryClient()
   const [progressBusy, setProgressBusy] = useState(false)
   const [actionsOpen, setActionsOpen] = useState(showActions)
@@ -251,7 +250,6 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     const invoice = sourceQuery.data
     if (!invoice || invoiceSettingsQuery.isLoading || hydratedInvoiceId.current === invoice.id) return
     hydratedInvoiceId.current = invoice.id
-    setAdjustmentReason('')
     editToken.current = invoice.concurrencyToken
     const retainLines = !copyFrom && (invoice.type === 'Repair' || invoice.salesOrderStatus === 'Delivered')
     setInvoiceType(invoice.type)
@@ -367,21 +365,6 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const promotionDiscount = Math.min(subtotal, resolvedDiscounts.filter((item) => item.source !== 'Voucher').reduce((sum, item) => sum + item.amount, 0))
   const voucherDiscount = Math.min(subtotal - promotionDiscount, resolvedDiscounts.filter((item) => item.source === 'Voucher').reduce((sum, item) => sum + item.amount, 0))
   const total = Math.max(0, subtotal - promotionDiscount - voucherDiscount)
-  const moneyChanged = adjusting && saved && (
-    total !== saved.totalAmount || subtotal !== saved.subtotal ||
-    cart.length !== saved.lines.filter(line => saved.type !== 'Repair' || line.sku !== 'DICH-VU-SUA-CHUA').length ||
-    cart.some(line => {
-      const old = saved.lines.find(item => item.id === line.lineId)
-      return !old || old.quantity !== line.quantity || old.unitPrice !== line.unitPrice
-    }) ||
-    resolvedDiscounts.length !== saved.discounts.length ||
-    resolvedDiscounts.some(item => !saved.discounts.some(old => old.id === item.key && old.amount === item.amount)) ||
-    (saved.type === 'Repair' && repairDevices.some(device => {
-      const old = savedMachines.find(machine => machine.id === device.id)
-      return device.services.some((service, index) => service.amount !==
-        (old?.services?.find(item => item.id === service.serviceTypeId)?.amount ?? (index === 0 ? old?.estimatedCost : 0)))
-    }))
-  )
   const historicalActualPayments = useMemo(
     () => invoiceQuery.data?.payments.filter((payment) => !payment.isScheduled) ?? [],
     [invoiceQuery.data],
@@ -673,7 +656,6 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       customerNotes: customerNotes || null,
       invoiceDateUtc: posted && saved && invoiceDate === toDateTimeLocal(new Date(saved.invoiceDateUtc))
         ? saved.invoiceDateUtc : fromDateTimeLocal(invoiceDate),
-      adjustmentReason: adjusting ? adjustmentReason.trim() || null : undefined,
       lines: cart.map((line) => ({
         lineId: line.lineId,
         serialNumbers: adjusting ? line.serialText?.split(/[,;\n]/).map(value => value.trim()).filter(Boolean) : undefined,
@@ -765,7 +747,6 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     if (locked) return 'Bạn không thể chỉnh sửa phiếu này.'
     if (posted && (!saved || saved.concurrencyToken !== editToken.current || !editToken.current)) return 'Phiếu đã thay đổi. Hãy mở lại trước khi lưu.'
     if (notesOnly) return ''
-    if (moneyChanged && !adjustmentReason.trim()) return 'Hãy nhập lý do điều chỉnh số tiền.'
     if (posted && !adjusting && historicalActualTotal > total) return 'Tổng mới thấp hơn số đã thu. Hãy xử lý hoàn tiền trước.'
     if (invoiceType === 'Repair' && savedMachines.some(machine => !repairDevices.some(device => device.id === machine.id))) {
       return 'Danh sách máy đã thay đổi. Hãy mở lại phiếu trước khi lưu.'
@@ -919,19 +900,20 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     }} ref={editorForm} className="sales-editor" onSubmit={event => { if (progressBusy || reviewing || deleting || createMutation.isPending) event.preventDefault(); else submit(event) }} noValidate>
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
-        <div><button type="button" className="secondary-button" disabled={progressBusy || deleting} onClick={onClose}>Đóng</button>
+        <div>
           {administrator&&saved&&<button type="button" className="secondary-button" disabled={progressBusy||createMutation.isPending} onClick={()=>{
             if(dirty.current){window.alert('Hãy lưu các thay đổi đang nhập trước khi điều chỉnh trạng thái.');return}
             showRevision(true)
           }}>Điều chỉnh quản trị</button>}
-          {invoiceId && invoiceType === 'Repair' && <MarketingLink repair={invoiceId}/> }
           {invoiceId && pickupReady && <button type="button" className="primary-button" disabled={progressBusy || reviewing || createMutation.isPending} onClick={pickupFromEditor}>Trả máy</button>}
-          {invoiceId && onPrint && <button type="button" className="secondary-button" disabled={progressBusy || createMutation.isPending}
+          {invoiceId && onPrint && <button type="button" className="secondary-button invoice-print-action" disabled={progressBusy || createMutation.isPending}
             onClick={() => { if (!dirty.current || window.confirm('In bản đã lưu? Thay đổi chưa lưu sẽ không có trên phiếu in.')) onPrint() }}>
             <Printer size={18} /> In phiếu</button>}
-          {!invoiceId && <button type="button" className="secondary-button save-print-button" disabled={progressBusy || createMutation.isPending} onClick={() => setShowPrintChooser(true)}><Printer size={18} /> Lưu và in phiếu</button>}
+          {!invoiceId && <button type="button" className="secondary-button invoice-print-action save-print-button" disabled={progressBusy || createMutation.isPending} onClick={() => setShowPrintChooser(true)}><Printer size={18} /> Lưu và in phiếu</button>}
           {reviewing ? <button type="button" className="secondary-button" disabled={deleting || progressBusy} key="back-to-edit" onClick={event => { event.preventDefault(); toggleActions() }}>Quay lại chỉnh sửa</button>
-            : <button className="primary-button" disabled={locked || deleting || progressBusy || createMutation.isPending} onClick={() => { pendingPrintMode.current = undefined }}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : notesOnly ? 'Lưu ghi chú' : invoiceId ? 'Lưu thay đổi' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button>}</div>
+            : <button className="primary-button invoice-save-action" disabled={locked || deleting || progressBusy || createMutation.isPending} onClick={() => { pendingPrintMode.current = undefined }}><Save size={18} /> {createMutation.isPending ? 'Đang lưu…' : notesOnly ? 'Lưu ghi chú' : invoiceId ? 'Lưu thay đổi' : invoiceType === 'Repair' ? 'Lưu phiếu tiếp nhận' : 'Lưu hóa đơn'}</button>}
+          <button type="button" className="secondary-button invoice-close-action" disabled={progressBusy || deleting || createMutation.isPending} onClick={onClose}><X size={18} aria-hidden="true" />Đóng</button>
+        </div>
       </header>
       {invoiceType === 'Sale' && onOverview && <InvoiceTabs editing repair={false} busy={createMutation.isPending} switchView={showProgress} />}
 
@@ -995,15 +977,9 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
             {invoiceType === 'Repair' && invoiceId && !pickupReady && onOverview && <button type="button" className="secondary-button status-link" disabled={progressBusy || createMutation.isPending} onClick={showProgress}>
               {allHandedOver ? 'Xem thanh toán' : 'Xem phiếu và thanh toán'}
             </button>}
-            {posted && saved && <div className="invoice-adjustment">
-              {notesOnly ? <strong>Chỉ được sửa ghi chú</strong> : <>
-                {total !== saved.totalAmount && <strong aria-live="polite">Tổng cũ {currency.format(saved.totalAmount)} · Tổng mới {currency.format(total)}</strong>}
-                {saved.paidAmount>total&&<strong style={{color:'#b42318'}}>Thu dư {currency.format(saved.paidAmount-total)} · Chưa hoàn tiền</strong>}
-                <label>Lý do điều chỉnh{moneyChanged ? ' *' : ''}
-                  <textarea required={!!moneyChanged} value={adjustmentReason} onChange={event => setAdjustmentReason(event.target.value)} />
-                </label>
-              </>}
-              <small>Giữ nguyên các khoản đã thu. Đổi nguồn tiền trong chi tiết thanh toán.</small>
+            {notesOnly && <small>Chỉ được sửa ghi chú</small>}
+            {adjusting && saved && saved.paidAmount > total && <div className="form-alert" role="status">
+              Thu dư {currency.format(saved.paidAmount-total)} · Chưa hoàn tiền
             </div>}
             <div inert={locked} className="invoice-note-card invoice-notes-compact">
             <div className="invoice-notes-grid">
@@ -1120,7 +1096,11 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       </button>
     </footer>
   </dialog>}
-  {revision&&saved&&<AdminRevision invoice={saved} close={()=>showRevision(false)} done={updated=>{
+  {revision&&saved&&<AdminRevision invoice={saved} close={()=>showRevision(false)}
+    pickup={pickupReady ? () => { showRevision(false); pickupFromEditor() } : undefined}
+    cancelRepair={invoiceType === 'Repair' && actionAvailable && !deliveredIds.size ? () => { showRevision(false); setActionsOpen(true) } : undefined}
+    saleWorkflow={onOverview ? () => { showRevision(false); showProgress() } : undefined}
+    done={updated=>{
     hydratedInvoiceId.current=null
     dirty.current=false
     client.setQueryData(['sales-invoice',updated.id],updated)

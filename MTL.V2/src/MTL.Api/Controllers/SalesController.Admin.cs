@@ -14,7 +14,7 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class SalesController
 {
-    public record AdminRevision(Guid Token, string Reason, DateTimeOffset InvoiceDate, DateTimeOffset? Expected,
+    public record AdminRevision(Guid Token, string? Reason, DateTimeOffset InvoiceDate, DateTimeOffset? Expected,
         Guid? MachineId, string Stage, DateTimeOffset? Received, DateTimeOffset? Started,
         DateTimeOffset? Completed, DateTimeOffset? Delivered, string? Notes, string? PrintNotes);
 
@@ -23,10 +23,10 @@ public sealed partial class SalesController
     public async Task<ActionResult<SalesInvoiceDetails>> Revise(Guid id, AdminRevision input, CancellationToken ct)
     {
         if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
-        var reason = Clean(input.Reason);
+        var reason = Clean(input.Reason) ?? "Cập nhật phiếu qua Điều chỉnh quản trị";
         var key = GetFinancialIdempotencyKey();
-        if (reason is null || reason.Length > 400 || key is null || input.Notes?.Length > 2000 || input.PrintNotes?.Length > 2000)
-            return BadRequest(new { message = "Nhập lý do điều chỉnh (tối đa 400 ký tự) và kiểm tra ghi chú." });
+        if (reason.Length > 400 || key is null || input.Notes?.Length > 2000 || input.PrintNotes?.Length > 2000)
+            return BadRequest(new { message = "Kiểm tra mã yêu cầu và độ dài ghi chú." });
         var now = DateTimeOffset.UtcNow;
         if (input.InvoiceDate == default || input.InvoiceDate > now)
             return BadRequest(new { message = "Ngày lập không hợp lệ." });
@@ -70,14 +70,20 @@ public sealed partial class SalesController
         {
             var target = input.Stage switch {
                 "keep" => machine.Status, "received" => RepairStatus.Received,
-                "working" => RepairStatus.Repairing, "ready" => RepairStatus.AwaitingPickup,
+                "diagnosing" => RepairStatus.Diagnosing, "quoted" => RepairStatus.Quoted,
+                "approval" => RepairStatus.AwaitingCustomerApproval, "working" => RepairStatus.Repairing,
+                "parts" => RepairStatus.AwaitingParts, "completed" => RepairStatus.RepairCompleted,
+                "ready" => RepairStatus.AwaitingPickup, "stopped" => RepairStatus.Stopped,
                 _ => (RepairStatus?)null
             };
             if (target == null || input.Received == null) return BadRequest();
-            var started = input.Stage == "received" ? null : input.Started?.ToUniversalTime();
-            var completed = input.Stage is "received" or "working" ? null : input.Completed?.ToUniversalTime();
+            // A status correction preserves charges and receipts. Fee changes and refunds use StopRepair.
+            var beforeWork = input.Stage is "received" or "diagnosing" or "quoted" or "approval";
+            var finished = input.Stage is "completed" or "ready";
+            var started = beforeWork ? null : input.Started?.ToUniversalTime();
+            var completed = finished || !reopen ? input.Completed?.ToUniversalTime() : null;
             var delivered = !reopen && machine.DeliveredAtUtc.HasValue ? input.Delivered?.ToUniversalTime() : null;
-            if ((input.Stage == "working" && started == null) || (input.Stage == "ready" && completed == null) ||
+            if ((input.Stage == "working" && started == null) || (finished && completed == null) ||
                 (!reopen && machine.DeliveredAtUtc.HasValue && delivered == null) ||
                 input.Received > now || started > now || completed > now || delivered > now ||
                 started < input.Received || completed < (started ?? input.Received) ||
@@ -88,8 +94,12 @@ public sealed partial class SalesController
             machine.RepairStartedAtUtc = started;
             machine.CompletedAtUtc = completed;
             machine.DeliveredAtUtc = delivered;
-            if (input.Stage == "received")
-                machine.DiagnosedAtUtc = machine.QuotedAtUtc = machine.CustomerApprovedAtUtc = null;
+            if (beforeWork)
+            {
+                machine.CustomerApprovedAtUtc = null;
+                if (input.Stage == "received") machine.DiagnosedAtUtc = null;
+                machine.QuotedAtUtc = input.Stage is "quoted" or "approval" ? now : null;
+            }
             if (input.Stage == "working") machine.CustomerApprovedAtUtc = started;
             machine.UpdatedAtUtc = now;
             machine.ConcurrencyToken = Guid.NewGuid();

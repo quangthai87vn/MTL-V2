@@ -93,11 +93,6 @@ public sealed partial class SalesController
                 return Conflict(new { message = "Tổng tiền sau điều chỉnh chưa khớp. Kiểm tra đơn giá và giảm giá." });
             if (invoice.TotalAmount < state.SettledAmount && invoice.TotalAmount != previous && request.ConfirmedExcess != state.SettledAmount - invoice.TotalAmount)
                 return Conflict(new { message = $"Tổng mới thấp hơn tiền đã thu. Cần xử lý hoàn {state.SettledAmount-invoice.TotalAmount:N0} đ trước." });
-            var moneyChanged = previous != invoice.TotalAmount || db.ChangeTracker.Entries<SalesInvoiceLine>().Any(e =>
-                e.State is EntityState.Added or EntityState.Deleted || e.Property(x => x.Quantity).IsModified ||
-                e.Property(x => x.UnitPrice).IsModified || e.Property(x => x.DiscountAmount).IsModified);
-            if (moneyChanged && reason == null)
-                return BadRequest(new { message = "Hãy nhập lý do điều chỉnh số tiền." });
             if (previous != invoice.TotalAmount)
             {
                 invoice.PaidAmount = state.SettledAmount;
@@ -114,6 +109,10 @@ public sealed partial class SalesController
             if (db.ChangeTracker.Entries<SalesInvoiceLine>().Any(x => x.State != EntityState.Unchanged))
                 fields.Add("Sản phẩm và dịch vụ");
         }
+        if (admin && reason is null)
+            reason = previous != invoice.TotalAmount
+                ? $"Cập nhật giá trị hóa đơn {invoice.Number} từ {previous:0} đ thành {invoice.TotalAmount:0} đ"
+                : $"Cập nhật thông tin hóa đơn {invoice.Number}";
         invoice.Notes = Clean(request.Notes);
         invoice.PrintNotes = Clean(request.PrintNotes);
         invoice.ConcurrencyToken = Guid.NewGuid();
