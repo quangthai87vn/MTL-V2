@@ -61,6 +61,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
   const quickPickup = drawer!=='partial' && invoice?.type==='Repair' && ready.length > 0
   const repairDocumentTitle = stopped ? 'NGỪNG SỬA · CHỜ NHẬN' : invoiceRepairStatus === 'Cancelled' ? 'PHIẾU ĐÃ HỦY' : isRepairDelivered ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'
   const isAdministrator = user?.roles.includes('Administrator') ?? false
+  const allowSaleDelete = invoice?.type === 'Sale' && !invoice.payments.length && !invoice.paidAmount &&
+    ['Draft', 'Confirmed', 'AwaitingDelivery'].includes(invoice.salesOrderStatus ?? '') &&
+    (!invoice.archiveOnDelete || isAdministrator)
   const canEdit = invoice && (isAdministrator || hasPermission('sales.manage')) && (invoice.type === 'Repair'
     ? !stopped && invoiceRepairStatus !== 'Cancelled'
     : !['Cancelled', 'Returned'].includes(invoice.salesOrderStatus ?? ''))
@@ -109,7 +112,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
         notes: null,
       } : null
       if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
-      if (action === 'deliverRepair' && (!pickupTime || new Date(pickupTime).getTime()>Date.now())) throw new Error('Kiểm tra ngày giờ trả máy.')
+      if (action === 'deliverRepair' && !validPickupTime(pickupTime)) throw new Error('Kiểm tra ngày giờ trả máy.')
       if (action === 'deliverRepair' && !isRepairAwaitingPickup) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
       if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
         repairOrderIds: ready.map(machine=>machine.id), concurrencyToken: invoice?.concurrencyToken,
@@ -221,7 +224,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           : delivered ? saleReturn || <p>Bạn chưa có quyền trả hàng và hoàn tiền.</p>
           : invoice.paidAmount > 0 ? <p>Đơn chưa giao đã thu {currency.format(invoice.paidAmount)}. Cần xử lý hoàn tiền trước khi hủy.</p>
           : <fieldset disabled={busy}>{saleCancel}
-            {!invoice.payments.length && onDelete && <button type="button" className="secondary-button danger" onClick={() => onDelete(invoice)}>Xóa phiếu nhập nhầm</button>}
+            {allowSaleDelete && onDelete && <button type="button" className="secondary-button danger" onClick={() => onDelete(invoice)}>
+              {invoice.archiveOnDelete ? 'Hủy và lưu trữ phiếu nhập nhầm' : 'Xóa phiếu nhập nhầm'}
+            </button>}
           </fieldset>}
       </>}
     </dialog>
@@ -394,7 +399,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
 
         {invoice.isInstallment && <section className="installment-detail"><CalendarClock size={18} /><div><strong>Khoản tiền góp đã tự động lên lịch</strong><p>{invoice.installmentProvider || 'Chưa ghi đơn vị'}{invoice.installmentReference ? ` · Hồ sơ ${invoice.installmentReference}` : ''}{invoice.installmentPaymentAccountName ? ` · Tiền góp về ${invoice.installmentPaymentAccountName}` : ''}{nextScheduledPayment ? ` · ${dateTime.format(new Date(nextScheduledPayment.paidAtUtc))}` : ''}</p></div><b>{currency.format(scheduledAmount)}</b></section>}
           {!compact && deleteError && <div className="form-alert">{deleteError}</div>}
-          {invoice.type === 'Sale' && onDelete && <button type="button" className="secondary-button danger no-print invoice-delete" disabled={workflowMutation.isPending} onClick={() => onDelete(invoice)}>Xóa phiếu</button>}
+          {allowSaleDelete && onDelete && <button type="button" className="secondary-button danger no-print invoice-delete" disabled={workflowMutation.isPending || deleting} onClick={() => onDelete(invoice)}>{invoice.archiveOnDelete ? 'Hủy và lưu trữ phiếu' : 'Xóa phiếu'}</button>}
         </details>}
 
       </>}
@@ -425,6 +430,11 @@ function salesOrderStatusTone(status?: SalesOrderStatus): 'success' | 'danger' |
   if (status === 'Cancelled' || status === 'Returned') return 'danger'
   if (status === 'Confirmed' || status === 'AwaitingDelivery') return 'warning'
   return 'neutral'
+}
+
+function validPickupTime(value: string) {
+  const timestamp = new Date(value).getTime()
+  return Number.isFinite(timestamp) && timestamp <= Date.now()
 }
 
 function toDateTimeLocal(value: Date) {

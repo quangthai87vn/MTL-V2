@@ -298,6 +298,7 @@ export type SalesInvoiceDetails = SalesInvoice & {
   returnedAtUtc?: string
   inventoryPostedAtUtc?: string
   revenueRecognizedAtUtc?: string
+  archiveOnDelete?: boolean
   refundedAmount: number
   deliveryDebtReason?: string
   concurrencyToken: string

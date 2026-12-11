@@ -234,14 +234,12 @@ export function SalesPage() {
     if(wrap)wrap.scrollTop=0
   },[page,pageSize,quick,sort,asc,range,deferredSearch])
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.delete(`/api/sales/${id}`),
-    onSuccess: () => {
+    mutationFn: ({id, key}: {id: string; key: string}) => api.delete(`/api/sales/${id}`, {idempotencyKey: key}),
+    onSuccess: (_, {id}) => {
       setActionId('')
       setDocument(null)
-      void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
-      void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
-      void queryClient.invalidateQueries({ queryKey: ['customer-history'] })
-    void queryClient.invalidateQueries({ queryKey: ['customers'] })
+      void queryClient.invalidateQueries({ queryKey: ['sales-invoice', id] })
+      refreshList()
     },
   })
 
@@ -320,9 +318,12 @@ export function SalesPage() {
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
   }
 
-  function deleteInvoice(invoice: Pick<SalesInvoice, 'id' | 'number'>) {
-    if (!window.confirm(`Xác nhận xóa chứng từ ${invoice.number} nhập nhầm?`)) return
-    deleteMutation.mutate(invoice.id)
+  function deleteInvoice(invoice: SalesInvoiceDetails) {
+    const question = invoice.archiveOnDelete
+      ? `Hủy phiếu ${invoice.number} và chuyển vào Lưu trữ? Lịch sử doanh thu và kho sẽ được giữ nguyên.`
+      : `Xác nhận xóa chứng từ ${invoice.number} nhập nhầm?`
+    if (!window.confirm(question)) return
+    deleteMutation.mutate({id: invoice.id, key: crypto.randomUUID()})
   }
 
   return <>
@@ -340,7 +341,7 @@ export function SalesPage() {
       </>}
     />
 
-    {(summaryQuery.isError || invoicesQuery.isError || filterOptionsQuery.isError || deleteMutation.isError) && <div className="form-alert">{(summaryQuery.error ?? invoicesQuery.error ?? filterOptionsQuery.error ?? deleteMutation.error)?.message}</div>}
+    {(summaryQuery.isError || invoicesQuery.isError || filterOptionsQuery.isError) && <div className="form-alert">{(summaryQuery.error ?? invoicesQuery.error ?? filterOptionsQuery.error)?.message}</div>}
 
     {receipt && <div role="status" className="pickup-receipt">{receipt}</div>}
     <section className="invoice-metrics">
@@ -590,7 +591,7 @@ export function SalesPage() {
     {actionId && <SalesInvoiceDetailsDialog compact invoiceId={actionId}
       deleting={deleteMutation.isPending}
       onClose={() => { setActionId(''); deleteMutation.reset() }} onChanged={refreshList}
-      onDelete={deleteInvoice} deleteError={deleteMutation.error?.message} />}
+      onDelete={canManageInvoices ? deleteInvoice : undefined} deleteError={deleteMutation.error?.message} />}
     {activeInvoice?.view === 'progress' && <SalesInvoiceDetailsDialog invoiceId={activeInvoice.id} onPickup={canDeliver ? startPickup : undefined}
 
       onEdit={canManageInvoices && recordView !== 'archived' ? () => setDocument({ id: activeInvoice.id, view: 'edit' }) : undefined}

@@ -340,7 +340,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
         ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
         : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
     })) : [newRepairDevice()])
-  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom])
+  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator])
 
   useEffect(() => {
     if (!invoiceSettingsQuery.data || invoiceId) return
@@ -991,16 +991,18 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
           {!posted && !invoiceId && invoiceType==='Repair' && paymentSection}
         </aside>
         <main className="sales-editor-main">
-          {invoiceType === 'Sale' && invoiceQuery.data && !notesOnly && onDelete && <section className="sales-section repair-stop">
+          {invoiceType === 'Sale' && invoiceQuery.data && !notesOnly && onDelete &&
+            ['Draft', 'Confirmed', 'AwaitingDelivery'].includes(invoiceQuery.data.salesOrderStatus ?? '') &&
+            (!invoiceQuery.data.archiveOnDelete || administrator) && <section className="sales-section repair-stop">
             <button type="button" className="invoice-action-toggle" aria-expanded={actionsOpen} disabled={deleting}
-              onClick={toggleActions}><Trash2 size={16} /> Xóa hóa đơn</button>
+              onClick={toggleActions}><Trash2 size={16} /> {invoiceQuery.data.archiveOnDelete ? 'Hủy và lưu trữ hóa đơn' : 'Xóa hóa đơn'}</button>
             {actionsOpen && <div className="invoice-action-body">
               <p>Hóa đơn {invoiceQuery.data.number} · {invoiceQuery.data.customerName} · <b>{currency.format(invoiceQuery.data.totalAmount)}</b></p>
               {deleteError && <div className="form-alert" role="alert">{deleteError}</div>}
               {invoiceQuery.data.payments.length || invoiceQuery.data.paidAmount > 0
                 ? <p>Đã có giao dịch hoặc lịch thanh toán. Mở Giao hàng & thanh toán để kiểm tra nghiệp vụ trả hàng.</p>
                 : <button type="button" className="secondary-button danger" disabled={deleting}
-                    onClick={() => onDelete(invoiceQuery.data!)}>Xóa hóa đơn nhập nhầm</button>}
+                    onClick={() => onDelete(invoiceQuery.data!)}>{invoiceQuery.data.archiveOnDelete ? 'Hủy và lưu trữ phiếu nhập nhầm' : 'Xóa hóa đơn nhập nhầm'}</button>}
             </div>}
           </section>}
 

@@ -910,6 +910,91 @@ public sealed class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public Task ReopenedUnpaidSale_CanCancelWithoutReversingAgain() => VerifyReopenedSaleAsync(false);
+
+    [PostgresFact]
+    public Task ReopenedUnpaidSale_DeleteCancelsAndArchivesWithoutRestockingAgain() => VerifyReopenedSaleAsync(true);
+
+    private static async Task VerifyReopenedSaleAsync(bool delete)
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId, Sku = "REOPEN-CANCEL", Name = "RAM",
+            StockQuantity = 2m, TrackInventory = true, SalePrice = 1_000_000m, CostPrice = 700_000m,
+            Availability = ProductAvailability.InStock, Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new TestLegacyFinancialWriteGuard(), CreateCoreGateway(db, seed, services.Payment), services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = "reopen-create";
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
+            (await controller.Create(NewSaleRequest(seed, product.Id, SalesOrderStatus.AwaitingDelivery,
+                SalesSettlementMode.PayLater, []), default)).Result).Value);
+        var id = created.Id;
+        controller.Request.Headers["Idempotency-Key"] = "reopen-deliver";
+        var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await controller.Deliver(id,
+            new DeliverSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), null, [], EffectiveAtUtc.AddDays(7),
+                "Duyệt công nợ"), default)).Result).Value);
+        Assert.IsType<ConflictObjectResult>(await controller.Delete(id, default));
+        db.ChangeTracker.Clear();
+        controller.Request.Headers["Idempotency-Key"] = "reopen-correction";
+        var revision = new SalesController.AdminRevision(delivered.ConcurrencyToken, "Giao nhầm", EffectiveAtUtc,
+            null, null, "pending", null, null, null, null, null, null);
+        var reopened = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Revise(id, revision, default)).Result).Value);
+        Assert.True(reopened.ArchiveOnDelete);
+        var cancel = new CancelSalesInvoiceRequest(null, "Nhập nhầm phiếu");
+        controller.Request.Headers["Idempotency-Key"] = "reopen-blocked";
+        if (delete)
+        {
+            controller.HttpContext.User = PermissionPrincipal(Permissions.SalesManage);
+            Assert.IsType<ForbidResult>(await controller.Delete(id, default));
+            controller.HttpContext.User = AdministratorPrincipal();
+        }
+        else
+        {
+            // A matched pair must not hide a later, still active posting.
+            var extra = await services.Revenue.RecognizeAsync(
+                CommandContext(seed, "revenue-recognition", "extra-revenue", EffectiveAtUtc, '2'),
+                new RecognizeRevenueCommand(id, null, 100_000m, EffectiveAtUtc));
+            db.ChangeTracker.Clear();
+            Assert.IsType<ConflictObjectResult>((await controller.Cancel(id, cancel, default)).Result);
+            db.ChangeTracker.Clear();
+            Assert.IsType<ConflictObjectResult>(await controller.Delete(id, default));
+            db.ChangeTracker.Clear();
+            await services.Revenue.ReverseAsync(
+                CommandContext(seed, "revenue-reversal", "reverse-extra", EffectiveAtUtc, '3'),
+                new ReverseRevenueCommand(extra.Value.RevenueEventId, EffectiveAtUtc, "Đảo phần ghi nhận bổ sung"));
+        }
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = "reopen-remove";
+            if (delete) Assert.IsType<NoContentResult>(await controller.Delete(id, default));
+            else Assert.IsType<OkObjectResult>((await controller.Cancel(id, cancel, default)).Result);
+        }
+        db.ChangeTracker.Clear();
+        var result = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.GetById(id, default)).Result).Value);
+        Assert.Equal(SalesOrderStatus.Cancelled, result.SalesOrderStatus);
+        Assert.Equal(0m, result.OutstandingAmount);
+        Assert.Equal(delete ? 1 : 0, await db.AuditLogs.CountAsync(x => x.EntityId == id.ToString() && x.Action == "Archive"));
+        Assert.Equal(1, await db.SalesStatusHistories.CountAsync(x => x.SalesInvoiceId == id && x.ToStatus == SalesOrderStatus.Cancelled));
+        Assert.Equal(2m, (await db.Products.SingleAsync(x => x.Id == product.Id)).StockQuantity);
+        Assert.Equal(2, await db.StockMovements.CountAsync(x => x.ReferenceId == id));
+        Assert.Equal(0m, await db.StockMovements.Where(x => x.ReferenceId == id).SumAsync(x => x.Quantity));
+        Assert.Equal(delete ? 2 : 4, await db.RevenueEvents.CountAsync(x => x.SalesInvoiceId == id));
+        Assert.False(await db.FinancialPayments.AnyAsync(x => x.SalesAllocations.Any(a => a.SalesInvoiceId == id)));
+    }
+
+    [PostgresFact]
     public async Task SalesWorkflow_CancelPaidPendingOrder_IsBlockedUntilRefund()
     {
         var seed = await ResetDatabaseAsync();
