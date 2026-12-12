@@ -162,6 +162,26 @@ public sealed class CustomerManagementTests
         Assert.Equal(clientId, Assert.IsType<CustomerFilterOptions>(options.Value).GoogleContactsClientId);
     }
 
+    [Fact]
+    public async Task Branding_OnlyReturnsTheCurrentCompanyLogo()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var company = await scope.Db.Companies.SingleAsync(c => c.Id == scope.CurrentUser.CompanyId);
+        company.LogoDataUrl = "data:image/png;base64,dGVzdA==";
+        await scope.Db.SaveChangesAsync();
+
+        var settings = new SettingsController(scope.Db, scope.CurrentUser);
+        var result = Assert.IsType<OkObjectResult>(await settings.GetBranding(default));
+        var field = Assert.Single(System.Text.Json.JsonSerializer.SerializeToElement(result.Value).EnumerateObject());
+        Assert.Equal("LogoDataUrl", field.Name);
+        Assert.Equal(company.LogoDataUrl, field.Value.GetString());
+
+        var other = new SettingsController(scope.Db, new TestCurrentUser(Guid.NewGuid(), Guid.NewGuid()));
+        Assert.IsType<NotFoundResult>(await other.GetBranding(default));
+    }
+
     private sealed class TestCurrentUser(Guid companyId, Guid userId) : ICurrentUser
     {
         public Guid? UserId { get; } = userId;

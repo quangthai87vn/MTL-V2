@@ -1,3 +1,5 @@
+import { AppearanceSettings } from '../components/AppearanceSettings'
+import { Palette } from 'lucide-react'
 import { GoogleContactsSettings } from '../components/GoogleContactsSettings'
 import { ContactRound, AlertTriangle, Building2, CalendarClock, CheckCircle2, DatabaseBackup, ExternalLink, ImagePlus, KeyRound, ReceiptText, RefreshCw, RotateCcw, Save, ShieldCheck, Store, Upload, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -57,7 +59,8 @@ type RecoveryStatus = {
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'recovery'>('woo')
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'appearance' | 'recovery'>(() =>
+    new URLSearchParams(location.search).get('tab') === 'google' ? 'google' : 'woo')
   const { user } = useAuth()
   const [dirty, setDirty] = useState(false)
   function switchSection(next: typeof tab) {
@@ -88,11 +91,12 @@ export function SettingsPage() {
       <section className="panel settings-nav">
         <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
+        <button aria-pressed={tab === 'appearance'} className={tab === 'appearance' ? 'is-active' : ''} onClick={() => switchSection('appearance')}><Palette /> Giao diện</button>
         <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => switchSection('invoice')}><ReceiptText /> Hóa đơn</button>
         <button aria-pressed={tab === 'google'} className={tab === 'google' ? 'is-active' : ''} onClick={() => switchSection('google')}><ContactRound /> Danh bạ Google</button>
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
+      {tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }
@@ -268,6 +272,7 @@ function WooSettingsForm({onSaved}: {onSaved: () => void}) {
 }
 
 function CompanySettingsForm({onSaved}: {onSaved: () => void}) {
+  const { user } = useAuth()
   const queryClient = useQueryClient()
   const fileRef = useRef<HTMLInputElement>(null)
   const query = useQuery({ queryKey: ['company-settings'], queryFn: () => api.get<CompanySettings>('/api/settings/company') })
@@ -278,7 +283,14 @@ function CompanySettingsForm({onSaved}: {onSaved: () => void}) {
   /* eslint-enable react-hooks/set-state-in-effect */
   const mutation = useMutation({
     mutationFn: () => api.put<CompanySettings>('/api/settings/company', draft),
-    onSuccess: (saved) => { onSaved(); setDraft(saved); void queryClient.invalidateQueries({ queryKey: ['company-settings'] }) },
+    onSuccess: async (saved) => {
+      onSaved()
+      setDraft(saved)
+      const key = ['branding', user?.companyId]
+      await queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData(key, { logoDataUrl: saved.logoDataUrl })
+      void queryClient.invalidateQueries({ queryKey: ['company-settings'] })
+    },
   })
   function change(field: keyof CompanySettings, value: string) { setDraft((current) => ({ ...current, [field]: value })) }
   function uploadLogo(event: ChangeEvent<HTMLInputElement>) {
@@ -307,10 +319,10 @@ function CompanySettingsForm({onSaved}: {onSaved: () => void}) {
       <aside className="company-logo-card">
         <span>Logo công ty</span>
         <div className="company-logo-preview">{draft.logoDataUrl ? <img src={draft.logoDataUrl} alt="Logo công ty" /> : <ImagePlus size={38} />}</div>
-        <input ref={fileRef} type="file" accept="image/*" onChange={uploadLogo} hidden />
-        <button type="button" className="secondary-button" onClick={() => fileRef.current?.click()}><Upload size={17} /> Chọn logo</button>
+        <input ref={fileRef} type="file" accept="image/*" onChange={uploadLogo} disabled={query.isLoading} hidden />
+        <button type="button" className="secondary-button" disabled={query.isLoading} onClick={() => fileRef.current?.click()}><Upload size={17} /> Chọn logo</button>
         {draft.logoDataUrl && <button type="button" className="text-button danger" onClick={() => setDraft((current) => ({ ...current, logoDataUrl: undefined }))}>Xóa logo</button>}
-        <small>PNG/JPG/WebP, tối đa 2 MB.</small>
+        <small>PNG/JPG/WebP, tối đa 2 MB. Logo cũng hiển thị ở menu và trên tab trình duyệt sau khi đăng nhập.</small>
       </aside>
     </div>
     <div className="modal-actions"><button className="primary-button" disabled={mutation.isPending || query.isLoading}><Save size={17} /> {mutation.isPending ? 'Đang lưu…' : 'Lưu thông tin công ty'}</button></div>

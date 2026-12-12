@@ -1,9 +1,11 @@
+import { useResultMotion } from '../lib/useResultMotion'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { ActivityButtons, CustomerActivityDialog, type Activity } from '../components/CustomerActivity'
 import { CustomerContactsDialog } from '../components/CustomerContactsDialog'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ContactRound, Download, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudUpload, ContactRound, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useState } from 'react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
 import { PageHeader } from '../components/PageHeader'
@@ -14,7 +16,7 @@ import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 export function CustomersPage() {
   const [search, setSearch] = useState('')
-  const deferredSearch = useDeferredValue(search.trim())
+  const deferredSearch = useDebouncedSearch(search.trim())
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
   const [sort, setSort] = useState('newest')
@@ -35,7 +37,7 @@ export function CustomersPage() {
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
   const canManage = hasPermission('customers.manage')
-  const filterOptionsQuery = useQuery({ queryKey: ['customer-filter-options'], queryFn: () => api.get<CustomerFilterOptions>('/api/customers/filter-options') })
+  const filterOptionsQuery = useQuery({ queryKey: ['customer-filter-options'], staleTime: 0, queryFn: () => api.get<CustomerFilterOptions>('/api/customers/filter-options') })
   const canReadTrades = hasPermission('tradeins.read')
   const filters = new URLSearchParams()
   if (deferredSearch) filters.set('search', deferredSearch)
@@ -46,14 +48,16 @@ export function CustomersPage() {
   if (lastPurchaseFrom) filters.set('lastPurchaseFrom', lastPurchaseFrom)
   if (lastPurchaseTo) filters.set('lastPurchaseTo', lastPurchaseTo)
   if (updatedByUserId) filters.set('updatedByUserId', updatedByUserId)
-  const query = useQuery({
+  const query = useQuery<PagedResult<Customer>>({
     queryKey: ['customers', filters.toString(), page, pageSize, sort],
-    queryFn: () => {
+    placeholderData: (previous) => previous,
+    enabled: search.trim() === deferredSearch,
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams(filters)
       params.set('page', String(page))
       params.set('pageSize', String(pageSize))
       params.set('sort', sort)
-      return api.get<PagedResult<Customer>>(`/api/customers?${params}`)
+      return api.get<PagedResult<Customer>>(`/api/customers?${params}`, signal)
     },
   })
   const deleteMutation = useMutation({
@@ -65,6 +69,8 @@ export function CustomersPage() {
     },
   })
 
+  const resultsRef = useResultMotion(query.dataUpdatedAt)
+  const searching = search.trim() !== deferredSearch || query.isFetching
   const total = query.data?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
@@ -104,16 +110,16 @@ export function CustomersPage() {
 
   return <>
     <PageHeader eyebrow="CRM" title="Khách hàng" description="Theo dõi mua hàng, sửa chữa và thu hàng. Chọn loại giao dịch để xem phiếu." actions={canManage && <>
-      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><Download size={17} /> Tải danh bạ</button>
+      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> Đồng bộ danh bạ</button>
       <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button></>} />
     {notice && <div className="form-success customer-save-notice"><CheckCircle2 size={18} /> {notice}</div>}
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
       <div className="sales-toolbar customer-filter-toolbar">
-        <label className="search-box sales-search"><Search size={18} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
+        <label className="search-box sales-search">{searching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="customer-filter-panel"><Settings2 size={16} /><span>Bộ lọc CRM</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
-        <span className="sales-total" role="status"><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</span>
+        <span className="sales-total" role="status">{searching ? 'Đang tìm khách hàng…' : <><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</>}</span>
       </div>
       {showFilters && <div className="sales-filter-panel" id="customer-filter-panel">
         <div className="sales-filter-panel-head"><div><strong>Phân nhóm và tìm khách hàng</strong><span>Mặc định hiển thị hồ sơ mới tạo gần nhất. Có thể kết hợp nhiều điều kiện.</span></div>{activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}</div>
@@ -130,7 +136,7 @@ export function CustomersPage() {
           <label className="sales-filter-field"><span>Lần mua đến ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseTo} onChange={(event) => { setLastPurchaseTo(event.target.value); setPage(1) }} /></label>
         </div>
       </div>}
-      <div className="data-table-wrap customer-table-wrap"><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Giao dịch</th><th>Địa chỉ</th><th>CCCD</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
+      <div className="data-table-wrap customer-table-wrap" aria-busy={searching} inert={search.trim() !== deferredSearch || query.isPlaceholderData}><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Giao dịch</th><th>Địa chỉ</th><th>CCCD</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody ref={resultsRef}>
         {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
         {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}
         {query.data?.items.map((customer) => <tr key={customer.id} className={canManage ? 'customer-row-clickable' : undefined} onClick={() => openEditor(customer.id)} onKeyDown={(event) => { if (canManage && event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEditor(customer.id) } }} tabIndex={canManage ? 0 : undefined}>
@@ -155,7 +161,8 @@ export function CustomersPage() {
     {showCreate && <CustomerEditorDialog onClose={() => setShowCreate(false)} onSaved={(customer) => customerSaved(customer, true)} />}
     {editCustomerId && <CustomerEditorDialog customerId={editCustomerId} onClose={() => setEditCustomerId(null)} onSaved={(customer) => customerSaved(customer, false)} />}
     {activity && <CustomerActivityDialog initial={activity} onInvoiceOpen={setSelectedInvoiceId} onClose={() => setActivity(null)} />}
-    {canManage && contacts !== null && <CustomerContactsDialog source={contacts} clientId={filterOptionsQuery.data?.googleContactsClientId} onClose={() => setContacts(null)} />}
+    {canManage && contacts !== null && <CustomerContactsDialog source={contacts} clientId={filterOptionsQuery.data?.googleContactsClientId}
+      loadingSettings={filterOptionsQuery.isFetching} settingsError={filterOptionsQuery.isError} onClose={() => setContacts(null)} />}
     {selectedInvoiceId && <SalesInvoiceDetailsDialog invoiceId={selectedInvoiceId} onClose={() => setSelectedInvoiceId(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['customers'] }); void queryClient.invalidateQueries({ queryKey: ['customer-history'] }) }} />}
   </>
 }

@@ -1,7 +1,9 @@
+import { useResultMotion } from '../lib/useResultMotion'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useState } from 'react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
@@ -12,7 +14,7 @@ import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from 
 
 export function TradeInsPage() {
   const [search, setSearch] = useState('')
-  const deferredSearch = useDeferredValue(search.trim())
+  const deferredSearch = useDebouncedSearch(search.trim())
   const [status, setStatus] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -24,15 +26,17 @@ export function TradeInsPage() {
   const summaryQuery = useQuery({ queryKey: ['trade-ins-summary'], queryFn: () => api.get<TradeInSummary>('/api/trade-ins/summary') })
   const listQuery = useQuery({
     queryKey: ['trade-ins', deferredSearch, status, from, to, page],
-    queryFn: () => {
+    enabled: search.trim() === deferredSearch,
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: String(page), pageSize: '50' })
       if (deferredSearch) params.set('search', deferredSearch)
       if (status) params.set('status', status)
       if (from) params.set('from', from)
       if (to) params.set('to', to)
-      return api.get<PagedResult<TradeInReceipt>>(`/api/trade-ins?${params}`)
+      return api.get<PagedResult<TradeInReceipt>>(`/api/trade-ins?${params}`, signal)
     },
   })
+  const resultsRef = useResultMotion(listQuery.dataUpdatedAt)
   const deleteMutation = useMutation({ mutationFn: (id: string) => api.delete(`/api/trade-ins/${id}`), onSuccess: () => refresh() })
 
   function refresh() {
@@ -64,7 +68,7 @@ export function TradeInsPage() {
 
     <section className="panel tradein-browser">
       <div className="tradein-toolbar">
-        <label className="search-box"><Search size={18} /><input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
+        <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
         <select value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
         <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
         <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
@@ -73,7 +77,7 @@ export function TradeInsPage() {
       <div className="data-table-wrap">
         <table className="data-table record-table tradein-table">
           <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th className="money-head">Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
-          <tbody>
+          <tbody ref={resultsRef}>
             {listQuery.isLoading && <tr><td colSpan={9} className="empty-cell">Đang tải phiếu thu…</td></tr>}
             {listQuery.data?.items.map((receipt) => <tr key={receipt.id} className={`tradein-row is-${receipt.status.toLowerCase()}`} onClick={() => setEditId(receipt.id)}>
               <td data-label="Ngày thu">{dateFormat.format(new Date(receipt.receivedAtUtc))}</td>

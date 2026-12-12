@@ -22,12 +22,12 @@ export function GoogleContactsSettings({ onSaved }: { onSaved: () => void }) {
   })
   return <form className="panel settings-form google-contact-settings" onSubmit={e => { e.preventDefault(); save.mutate() }}>
     <div className="panel-heading"><div><h2>Danh bạ Google</h2>
-      <p>Lưu từng liên hệ theo mẫu MTL Nguyễn Văn An. Có thể tải VCF mà không cần kết nối Google.</p></div>
+      <p>Lưu từng khách hàng hoặc đồng bộ hàng loạt theo mẫu MTL Nguyễn Văn An. Có thể tải VCF mà không cần kết nối Google.</p></div>
       <ContactRound size={28} /></div>
     <ol>
       <li>Bật <a href="https://console.cloud.google.com/apis/library/people.googleapis.com" target="_blank" rel="noreferrer">People API</a> và thiết lập màn hình đồng ý OAuth.</li>
       <li>Tạo <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noreferrer">OAuth Client ID</a> loại ứng dụng web. Thêm <b>{location.origin}</b> vào Authorized JavaScript origins.</li>
-      <li>Nhập mã công khai bên dưới. Người lưu sẽ tự chọn tài khoản Google trên trang Khách hàng.</li>
+      <li>Nhập mã công khai bên dưới. Sau khi lưu, vào <b>Khách hàng → Đồng bộ danh bạ</b>, chọn tài khoản và kiểm tra trùng trước khi xác nhận.</li>
     </ol>
     <label>Client ID của Google
       <input type="text" autoComplete="off" maxLength={256} disabled={!query.data || save.isPending}

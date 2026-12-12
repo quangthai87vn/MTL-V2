@@ -93,7 +93,7 @@ function getApiErrorMessage(data: unknown, status: number) {
 }
 
 export const api = {
-  get: <T>(path: string) => apiFetch<T>(path),
+  get: <T>(path: string, signal?: AbortSignal) => apiFetch<T>(path, { signal }),
   post: <T>(path: string, body?: unknown, options?: ApiMutationOptions) =>
     apiFetch<T>(path, { method: 'POST', headers: mutationHeaders(options), body: body === undefined ? undefined : JSON.stringify(body) }),
   put: <T>(path: string, body: unknown, options?: ApiMutationOptions) =>

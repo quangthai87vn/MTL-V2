@@ -1,3 +1,4 @@
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
 import { MarketingLink } from '../components/MarketingLink'
 import {
@@ -27,7 +28,7 @@ import {
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { QuickProductDialog, type QuickField, type QuickTarget } from '../components/QuickProductDialog'
-import { useEffect, useDeferredValue, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { ProductEditorDialog } from '../components/ProductEditorDialog'
@@ -42,7 +43,7 @@ type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 
 export function ProductsPage() {
   const [search, setSearch] = useState('')
-  const deferredSearch = useDeferredValue(search.trim())
+  const deferredSearch = useDebouncedSearch(search.trim())
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('mtl-products-view')
     return saved==='card' || (!saved && window.innerWidth<768) ? 'card' : 'grid'
@@ -77,7 +78,8 @@ export function ProductsPage() {
   }, [saveNotice])
   const query = useQuery({
     queryKey: ['products', deferredSearch, stock, status, syncState, category, brand, warning, sort, page, pageSize],
-    queryFn: () => {
+    enabled: search.trim() === deferredSearch,
+    queryFn: ({ signal }) => {
       const parameters = new URLSearchParams({ page: String(page), pageSize: String(pageSize), stock, sort })
       if (deferredSearch) parameters.set('search', deferredSearch)
       if (status) parameters.set('status', status)
@@ -86,7 +88,7 @@ export function ProductsPage() {
       if (category.startsWith('name:')) parameters.set('category', category.slice(5))
       if (brand) parameters.set('brand', brand)
       if (warning !== 'all') parameters.set('warning', warning)
-      return api.get<PagedResult<Product>>(`/api/products?${parameters.toString()}`)
+      return api.get<PagedResult<Product>>(`/api/products?${parameters.toString()}`, signal)
     },
     placeholderData: (previous) => previous,
   })
@@ -255,7 +257,7 @@ export function ProductsPage() {
         </div>
         <div className="product-toolbar">
           <label className="search-box product-search">
-            <Search size={19} />
+            {search.trim() !== deferredSearch || query.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={19} />}
             <input aria-label="Tìm sản phẩm" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…" />
             {search && <button type="button" className="search-clear" onClick={() => { setSearch(''); setPage(1) }} aria-label="Xóa nội dung tìm kiếm"><X size={16} /></button>}
           </label>
@@ -288,11 +290,13 @@ export function ProductsPage() {
 
         {hasPermission('products.manage') && selectedIds.size > 0 && <BulkActionBar count={selectedIds.size} pending={bulkMutation.isPending} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />}
 
-        {viewMode === 'grid'
-          ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onMore={setMore} />
-          : <ProductCards onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
+        <div className="product-results" key={JSON.stringify([viewMode, page, pageSize, deferredSearch, stock, status, syncState, category, brand, warning, sort])}>
+          {viewMode === 'grid'
+            ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onMore={setMore} />
+            : <ProductCards onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
 
-        {!query.isLoading && query.data?.items.length === 0 && viewMode === 'grid' && <EmptyProducts onResetFilters={resetFilters} />}
+          {!query.isLoading && query.data?.items.length === 0 && viewMode === 'grid' && <EmptyProducts onResetFilters={resetFilters} />}
+        </div>
 
         <div className="pagination-bar">
           <div className="pagination-summary">
@@ -338,7 +342,7 @@ function FilterSelect({ label, value, onChange, children }: { label: string; val
 
 function ProductTable({ onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onTogglePage, onEdit, onMore }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onTogglePage: (products: Product[]) => void; onEdit: (id: string) => void; onMore: (product: Product) => void }) {
   const allSelected = products.length > 0 && products.every((product) => selectedIds.has(product.id))
-  return <div className="data-table-wrap product-table-wrap"><table className="data-table product-table wordpress-product-table"><thead><tr><th className="select-column"><input type="checkbox" checked={allSelected} disabled={!canEdit || products.length === 0} onChange={() => onTogglePage(products)} aria-label="Chọn tất cả sản phẩm trang này" /></th><th>Tên sản phẩm</th><th>SKU</th><th>Tồn kho</th><th>Giá</th><th>Danh mục</th><th>Thẻ</th><th>Thương hiệu</th><th>Xuất bản</th><th>Đồng bộ</th><th /></tr></thead><tbody>
+  return <table className="data-table product-table wordpress-product-table"><thead><tr><th className="select-column"><input type="checkbox" checked={allSelected} disabled={!canEdit || products.length === 0} onChange={() => onTogglePage(products)} aria-label="Chọn tất cả sản phẩm trang này" /></th><th>Tên sản phẩm</th><th>SKU</th><th>Tồn kho</th><th>Giá</th><th>Danh mục</th><th>Thẻ</th><th>Thương hiệu</th><th>Xuất bản</th><th>Đồng bộ</th><th>Thao tác</th></tr></thead><tbody>
     {isLoading && <tr><td colSpan={11} className="empty-cell"><RefreshCw className="spin" /> Đang tải dữ liệu…</td></tr>}
     {!isLoading && products.map((product) => {
       const outOfStock = product.availability === 'OutOfStock'
@@ -346,18 +350,18 @@ function ProductTable({ onQuick, products, isLoading, canPush, canEdit, selected
       return <tr key={product.id} className={`product-row${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}`}>
         <td className="select-column"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={!canEdit} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /></td>
         <td><div className="product-cell"><ProductThumbnail product={product} canEdit={canEdit} onEdit={onEdit} /><span className="product-identity"><button type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit}>{product.name}</button><small>{product.slug ? `/${product.slug}` : 'Chưa có đường dẫn'}</small><ProductWarnings product={product} /></span></div></td>
-        <td className="product-sku">{product.sku || '—'}</td>
-        <td><button className="catalog-edit" disabled={!canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
-        <td><button className="catalog-edit sale-price" disabled={!canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
-        <td><ProductTaxonomy values={product.categoryNames?.length ? product.categoryNames : product.categoryName ? [product.categoryName] : []} empty="Chưa phân loại" /></td>
-        <td><ProductTaxonomy values={(product.tags ?? []).map((tag) => tag.name)} empty="—" compact /></td>
-        <td>{product.brand || '—'}</td>
-        <td><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
-        <td><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge></td>
+        <td data-label="SKU" className="product-sku">{product.sku || '—'}</td>
+        <td data-label="Tồn kho"><button className="catalog-edit" disabled={!canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
+        <td data-label="Giá"><button className="catalog-edit sale-price" disabled={!canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
+        <td data-label="Danh mục"><ProductTaxonomy values={product.categoryNames?.length ? product.categoryNames : product.categoryName ? [product.categoryName] : []} empty="Chưa phân loại" /></td>
+        <td data-label="Thẻ"><ProductTaxonomy values={(product.tags ?? []).map((tag) => tag.name)} empty="—" compact /></td>
+        <td data-label="Thương hiệu">{product.brand || '—'}</td>
+        <td data-label="Xuất bản"><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
+        <td data-label="Đồng bộ"><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge></td>
         <td><div className="product-row-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
       </tr>
     })}
-  </tbody></table></div>
+  </tbody></table>
 }
 
 function ProductTaxonomy({ values, empty, compact = false }: { values: string[]; empty: string; compact?: boolean }) {

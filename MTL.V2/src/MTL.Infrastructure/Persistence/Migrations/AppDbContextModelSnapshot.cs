@@ -93,6 +93,10 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CompanyId", "OccurredAtUtc");
 
+                    b.HasIndex("CompanyId", "Action", "EntityId", "OccurredAtUtc", "Id")
+                        .HasDatabaseName("IX_AuditLogs_SalesInvoiceActivity")
+                        .HasFilter("\"EntityType\" = 'SalesInvoice'");
+
                     b.ToTable("AuditLogs");
                 });
 
@@ -689,6 +693,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CompanyId", "Code")
                         .IsUnique();
+
+                    b.HasIndex("CompanyId", "Phone")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("CompanyId", "LegacySource", "LegacyId")
                         .IsUnique()
@@ -3784,6 +3791,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("InstallmentPaymentAccountId");
+
+                    b.HasIndex("CompanyId", "CustomerId")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.HasIndex("CompanyId", "Number")
                         .IsUnique();

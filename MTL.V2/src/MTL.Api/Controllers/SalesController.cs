@@ -445,7 +445,22 @@ public sealed partial class SalesController(
         else if (string.Equals(repairProgress, "returned", StringComparison.OrdinalIgnoreCase) || string.Equals(repairProgress, "processed", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned);
 
+        // Both the totals and the paged projection need the same matches. Run the
+        // multi-table search once and let PostgreSQL reuse the IDs via = ANY.
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            // Bound the ID buffer. For very broad searches keep the full SQL predicate
+            // so totals and paging still cover every matching invoice.
+            const int idBufferLimit = 16_384;
+            var matchingIds = await query.Select(x => x.Id).Take(idBufferLimit + 1).ToArrayAsync(cancellationToken);
+            if (matchingIds.Length <= idBufferLimit)
+                query = db.SalesInvoices.AsNoTracking().Where(x => matchingIds.Contains(x.Id));
+        }
+
         var (total, totals) = await GetSalesTotalsAsync(query, useFinancialCore, cancellationToken);
+        if (total == 0)
+            return Ok(new PagedResult<SalesInvoiceListItem>([], total, page, pageSize) { Totals = totals });
+
         var amounts = CoreBalances();
         System.Linq.Expressions.Expression<Func<SalesInvoice, decimal>> debt = useFinancialCore
             ? x => amounts.Where(b => b.Id == x.Id).Select(b => b.TotalAmount > b.Settled ? b.TotalAmount - b.Settled : 0m).FirstOrDefault()

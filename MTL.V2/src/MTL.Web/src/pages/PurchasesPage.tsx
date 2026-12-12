@@ -1,7 +1,9 @@
+import { useResultMotion } from '../lib/useResultMotion'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
 import { Boxes, CalendarDays, CircleDollarSign, Clock3, FileInput, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useState } from 'react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { PurchaseInvoiceDialog } from '../components/PurchaseInvoiceDialog'
@@ -13,7 +15,7 @@ import type { PagedResult, PurchaseInvoice, PurchaseStatus, PurchaseSummary } fr
 
 export function PurchasesPage() {
   const [search, setSearch] = useState('')
-  const deferredSearch = useDeferredValue(search.trim())
+  const deferredSearch = useDebouncedSearch(search.trim())
   const [status, setStatus] = useState('')
   const [paymentStatus, setPaymentStatus] = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -24,14 +26,16 @@ export function PurchasesPage() {
   const summaryQuery = useQuery({ queryKey: ['purchases-summary'], queryFn: () => api.get<PurchaseSummary>('/api/purchases/summary') })
   const listQuery = useQuery({
     queryKey: ['purchases', deferredSearch, status, paymentStatus],
-    queryFn: () => {
+    enabled: search.trim() === deferredSearch,
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: '1', pageSize: '100' })
       if (deferredSearch) params.set('search', deferredSearch)
       if (status) params.set('status', status)
       if (paymentStatus) params.set('paymentStatus', paymentStatus)
-      return api.get<PagedResult<PurchaseInvoice>>(`/api/purchases?${params}`)
+      return api.get<PagedResult<PurchaseInvoice>>(`/api/purchases?${params}`, signal)
     },
   })
+  const resultsRef = useResultMotion(listQuery.dataUpdatedAt)
   const deleteMutation = useMutation({ mutationFn: (id: string) => api.delete(`/api/purchases/${id}`), onSuccess: () => refresh() })
 
   function refresh() {
@@ -59,7 +63,7 @@ export function PurchasesPage() {
 
     <section className="panel purchase-browser">
       <div className="purchase-toolbar">
-        <label className="search-box"><Search size={18} /><input aria-label="Tìm phiếu nhập hàng" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Số phiếu, nhà cung cấp, hóa đơn hoặc hàng hóa…" /></label>
+        <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu nhập hàng" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Số phiếu, nhà cung cấp, hóa đơn hoặc hàng hóa…" /></label>
         <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Processed">Đã xử lý</option><option value="Cancelled">Đã hủy</option></select>
         <select value={paymentStatus} onChange={(e) => setPaymentStatus(e.target.value)}><option value="">Tất cả thanh toán</option><option value="unpaid">Chưa thanh toán</option><option value="partial">Thanh toán một phần</option><option value="paid">Đã thanh toán</option></select>
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu nhập</span>
@@ -67,7 +71,7 @@ export function PurchasesPage() {
       <div className="data-table-wrap">
         <table className="data-table record-table purchase-table">
           <thead><tr><th>Phiếu nhập</th><th>Nhà cung cấp</th><th>Chứng từ NCC</th><th>Ngày nhận</th><th>Hàng hóa</th><th>Trạng thái</th><th className="money-head">Tổng tiền</th><th className="money-head">Đã trả</th><th className="money-head">Còn nợ</th><th>Thao tác</th></tr></thead>
-          <tbody>
+          <tbody ref={resultsRef}>
             {listQuery.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải phiếu nhập…</td></tr>}
             {listQuery.data?.items.map((invoice) => <tr key={invoice.id} className={`purchase-row is-${invoice.status.toLowerCase()}`} onClick={() => setEditId(invoice.id)}>
               <td data-label="Phiếu nhập"><strong>{invoice.number}</strong><small><Truck size={13} /> {invoice.warehouseReceiptNumber || 'Chưa có số nhập kho'}</small></td>

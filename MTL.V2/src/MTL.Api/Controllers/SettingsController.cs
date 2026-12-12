@@ -11,6 +11,19 @@ namespace MTL.Api.Controllers;
 [Route("api/settings")]
 public sealed class SettingsController(AppDbContext db, ICurrentUser currentUser) : ControllerBase
 {
+    [Authorize]
+    [HttpGet("branding")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetBranding(CancellationToken cancellationToken)
+    {
+        var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
+        var brand = await db.Companies.AsNoTracking()
+            .Where(c => c.Id == companyId && !c.IsDeleted)
+            .Select(c => new { c.LogoDataUrl })
+            .SingleOrDefaultAsync(cancellationToken);
+        return brand is null ? NotFound() : Ok(brand);
+    }
+
     [Authorize(Policy = Permissions.SettingsManage)]
     [HttpGet("company")]
     public async Task<ActionResult<CompanySettingsItem>> GetCompany(CancellationToken cancellationToken)

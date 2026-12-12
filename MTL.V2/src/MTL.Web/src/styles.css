@@ -191,17 +191,23 @@ a { color: inherit; text-decoration: none; }
 .product-filter-grid { grid-template-columns: repeat(4, minmax(170px, 1fr)); }
 @keyframes product-filter-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
-.product-table-wrap { min-height: 260px; }
-.wordpress-product-table { min-width: 1540px; table-layout: auto; }
-.wordpress-product-table th:nth-child(2) { min-width: 410px; }
-.wordpress-product-table th:nth-child(3) { min-width: 125px; }
-.wordpress-product-table th:nth-child(4) { min-width: 125px; }
-.wordpress-product-table th:nth-child(5) { min-width: 135px; }
-.wordpress-product-table th:nth-child(6) { min-width: 190px; }
-.wordpress-product-table th:nth-child(7) { min-width: 170px; }
-.wordpress-product-table th:nth-child(8) { min-width: 120px; }
-.wordpress-product-table th:nth-child(9) { min-width: 155px; }
-.wordpress-product-table th:nth-child(10) { min-width: 120px; }
+.product-results { min-width: 0; overflow: auto; }
+.wordpress-product-table { min-width: 1300px; table-layout: fixed; }
+.wordpress-product-table th:nth-child(3) { width: 8%; }
+.wordpress-product-table th:nth-child(4) { width: 119px; }
+.wordpress-product-table th:nth-child(5) { width: 142px; }
+.wordpress-product-table th:nth-child(6) { width: 10%; }
+.wordpress-product-table th:nth-child(7) { width: 9%; }
+.wordpress-product-table th:nth-child(8) { width: 8%; }
+.wordpress-product-table th:nth-child(9) { width: 116px; }
+.wordpress-product-table th:nth-child(10) { width: 110px; }
+.wordpress-product-table th:last-child { width: 162px; }
+.wordpress-product-table :is(th,td) { padding-inline: 9px; white-space: normal; overflow-wrap: anywhere; }
+.wordpress-product-table .product-cell { min-width: 0; }
+.wordpress-product-table .product-identity > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.wordpress-product-table .product-identity > small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.wordpress-product-table .catalog-date { display: flex; }
+.wordpress-product-table .status-badge { white-space: normal; }
 .product-table th { padding-top: 12px; padding-bottom: 12px; }
 .product-table td { height: 74px; padding-top: 10px; padding-bottom: 10px; }
 .product-row { transition: background .15s ease; }

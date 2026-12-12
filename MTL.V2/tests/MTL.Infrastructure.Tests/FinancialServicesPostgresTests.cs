@@ -122,6 +122,46 @@ public sealed class FinancialServicesPostgresTests
     private static readonly DateTimeOffset EffectiveAtUtc = new(2026, 12, 2, 2, 0, 0, TimeSpan.Zero);
 
     [PostgresFact]
+    public async Task InvoiceSearch_MatchesPhoneNameAndNotes_AndPreservesFilteredTotals()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var services = CreateServices(db, seed);
+        var controller = new SalesController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new TestLegacyFinancialWriteGuard(), CreateCoreGateway(db, seed, services.Payment), services.Revenue);
+        var invoice = await db.SalesInvoices.SingleAsync();
+        invoice.CustomerName = "Nguyễn Minh An";
+        invoice.CustomerPhone = "0901234567";
+        invoice.Notes = "Thay pin laptop";
+        await db.SaveChangesAsync();
+
+        async Task<PagedResult<SalesInvoiceListItem>> Search(string? search, int page = 1, string quick = "all")
+        {
+            var action = await controller.GetAll(search, null, null, null, null, null, null, null, null,
+                page: page, pageSize: 1, recordView: "active", quick: quick);
+            return Assert.IsType<PagedResult<SalesInvoiceListItem>>(Assert.IsType<OkObjectResult>(action.Result).Value);
+        }
+
+        var baseline = await Search(null);
+        Assert.Single(baseline.Items);
+        foreach (var term in new[] { "090123", "minh an", "thay pin" })
+        {
+            var result = await Search(term);
+            Assert.Equal(invoice.Id, Assert.Single(result.Items).Id);
+            Assert.Equal(1, result.Total);
+            Assert.Equal(baseline.Totals, result.Totals);
+        }
+
+        var next = await Search("090123", page: 2);
+        Assert.Empty(next.Items);
+        Assert.Equal(1, next.Total);
+        Assert.Equal(baseline.Totals, next.Totals);
+        Assert.Equal(0, (await Search("unmatched-xyz")).Total);
+        var otherType = invoice.Type == SalesInvoiceType.Sale ? "repair" : "sale";
+        Assert.Equal(0, (await Search("minh an", quick: otherType)).Total);
+    }
+
+    [PostgresFact]
     public async Task InvoiceQuickFiltersAndAppointment_RespectDatesAndVersion()
     {
         var seed = await ResetDatabaseAsync();

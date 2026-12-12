@@ -1,3 +1,4 @@
+import { useResultMotion } from '../lib/useResultMotion'
 import { formatDateTime } from '../lib/displayFormat'
 import {
   CheckCircle2,
@@ -65,6 +66,7 @@ export function EmployeesPage() {
   }
 
   const employees = useMemo(() => employeesQuery.data ?? [], [employeesQuery.data])
+  const resultsRef = useResultMotion(JSON.stringify([search, statusFilter, roleFilter]))
   const filteredEmployees = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase('vi-VN')
     return employees.filter((employee) => {
@@ -115,7 +117,7 @@ export function EmployeesPage() {
         </div>
       </div>
       {(employeesQuery.isError || statusMutation.isError) && <div className="inline-table-alert">{(statusMutation.error ?? employeesQuery.error)?.message}</div>}
-      <div className="data-table-wrap"><table className="data-table record-table"><thead><tr><th>Nhân viên</th><th>Điện thoại</th><th>Vai trò</th><th>Lần đăng nhập</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
+      <div className="data-table-wrap"><table className="data-table record-table"><thead><tr><th>Nhân viên</th><th>Điện thoại</th><th>Vai trò</th><th>Lần đăng nhập</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody ref={resultsRef}>
         {filteredEmployees.map((employee) => {
           const locked = isLockedOut(employee)
           const isSelf = employee.id === user?.id

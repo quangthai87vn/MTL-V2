@@ -183,6 +183,8 @@ public sealed class AppDbContext(
             ConfigureMoney(entity);
             entity.Property(x => x.LegacySource).HasMaxLength(50);
             entity.Property(x => x.LegacyId).HasMaxLength(150);
+            entity.HasIndex(x => new { x.CompanyId, x.CustomerId })
+                .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(x => new { x.CompanyId, x.LegacySource, x.LegacyId })
                 .IsUnique()
                 .HasFilter("\"LegacySource\" IS NOT NULL AND \"LegacyId\" IS NOT NULL AND \"IsDeleted\" = false");
@@ -193,6 +195,8 @@ public sealed class AppDbContext(
             entity.Property(x => x.CitizenId).HasMaxLength(30);
             entity.Property(x => x.LegacySource).HasMaxLength(50);
             entity.Property(x => x.LegacyId).HasMaxLength(150);
+            entity.HasIndex(x => new { x.CompanyId, x.Phone })
+                .HasFilter("\"IsDeleted\" = false");
             entity.HasIndex(x => new { x.CompanyId, x.CitizenId })
                 .HasFilter("\"CitizenId\" IS NOT NULL AND \"IsDeleted\" = false");
             entity.HasIndex(x => new { x.CompanyId, x.LegacySource, x.LegacyId })
@@ -468,6 +472,9 @@ public sealed class AppDbContext(
         {
             entity.HasKey(x => x.Id);
             entity.HasIndex(x => new { x.CompanyId, x.OccurredAtUtc });
+            entity.HasIndex(x => new { x.CompanyId, x.Action, x.EntityId, x.OccurredAtUtc, x.Id })
+                .HasDatabaseName("IX_AuditLogs_SalesInvoiceActivity")
+                .HasFilter("\"EntityType\" = 'SalesInvoice'");
             entity.Property(x => x.Action).HasMaxLength(50);
             entity.Property(x => x.EntityType).HasMaxLength(200);
         });

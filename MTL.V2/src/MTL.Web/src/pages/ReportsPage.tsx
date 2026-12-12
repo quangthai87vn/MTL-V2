@@ -68,11 +68,11 @@ export function ReportsPage() {
   const size=25
   const title=sections[section]+' · '+fromDate.split('-').reverse().join('/')+' – '+toDate.split('-').reverse().join('/')
   const panelQuery=useQuery({queryKey:['report-panel',section,...scope,fromDate,toDate],
-    queryFn:()=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate),
+    queryFn:({signal})=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate, signal),
     enabled:!overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true})
   const reportQuery = useQuery({
     queryKey: ['revenue-report', ...scope, filter,page],
-    queryFn: () => api.get<RevenueReport>(`/api/reports/revenue?${filter}&page=${page}&pageSize=${size}`),
+    queryFn: ({ signal }) => api.get<RevenueReport>(`/api/reports/revenue?${filter}&page=${page}&pageSize=${size}`, signal),
     enabled: overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true,
   })
 

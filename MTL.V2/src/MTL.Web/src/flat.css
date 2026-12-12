@@ -298,3 +298,70 @@
   .invoice-index.phone-cards .ic-purpose { display:block }
   .record-table .person-cell { min-width:0; overflow-wrap:anywhere }
 }
+
+/* Keep the catalog header and pagination in view while the results scroll. */
+@media screen and (min-width:768px) {
+  .page-content:has(> .product-browser) {
+    display:flex; flex-direction:column; height:calc(100dvh - 56px); min-height:0; padding-bottom:14px;
+  }
+  .page-content:has(> .product-browser) > :not(.product-browser) { flex:none }
+  .product-browser { display:flex; flex-direction:column; flex:1; min-height:0; overflow:auto }
+  .product-browser > :not(.product-results) { flex:none }
+  .product-browser .product-results { container:catalog / inline-size; flex:1; min-height:135px; scroll-padding-top:48px }
+  .product-results thead th { position:sticky; top:0; z-index:3 }
+  .product-browser .product-card-grid { grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr)) }
+  .product-browser .product-card-media { max-height:clamp(150px,calc(100dvh - 580px),380px); grid-template-rows:minmax(0,1fr) }
+  .product-card-media > img { min-height:0 }
+  .product-results .product-row-actions .icon-button { width:32px; flex:none }
+  @container catalog (max-width:1479px) {
+    .product-results .product-table, .product-table :is(tbody,thead) { display:block; min-width:0 }
+    .product-results .product-table .product-row { background:white }
+    .product-results .product-table .product-row:hover { background:#f3f7fc }
+    .product-table thead { position:sticky; top:0; z-index:3; background:#f6f8fb }
+    .product-table thead tr, .product-table .product-row {
+      display:grid; align-items:center;
+      grid-template-columns:38px repeat(2,minmax(0,1fr)) 105px 126px 111px 154px;
+      border-bottom:1px solid var(--line); padding-block:5px;
+    }
+    .product-results .product-table tr > :is(th,td) { width:auto; height:auto; min-width:0; padding:5px 7px; border:0 }
+    .product-results .product-table thead th { position:static }
+    .product-table thead th:is(:nth-child(3),:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(10)) { display:none }
+    .product-table tr > :nth-child(2) { grid-column:2/4 }
+    .product-table .product-row > :nth-child(3) { grid-area:2/2 }
+    .product-table .product-row > :nth-child(8) { grid-area:2/3 }
+    .product-table .product-row > :nth-child(6) { grid-area:2/4 }
+    .product-table .product-row > :nth-child(7) { grid-area:2/5/3/7 }
+    .product-table .product-row > :nth-child(10) { grid-area:2/7; text-align:right }
+    .product-table .product-row > :nth-child(3)::before { content:'SKU '; color:var(--muted) }
+    .product-table .product-row > :nth-child(8) { color:var(--muted); font-size:12px }
+  }
+  .product-browser .catalog-shortcuts nav { flex:1; min-width:0; overflow-x:auto; flex-wrap:nowrap }
+  .product-browser .catalog-shortcuts button { white-space:nowrap }
+  .product-browser .product-filter-panel { max-height:30dvh; overflow:auto }
+  .product-browser .pagination-bar { min-height:56px }
+  .customer-table-panel .customer-table :is(td,th) { padding-inline:10px }
+  .customer-table-panel .customer-table td:nth-last-child(2) { min-width:140px }
+}
+@media screen and (max-width:767px) {
+  .product-browser .product-results { overflow:visible }
+  .product-browser .product-table .product-row { background:white }
+  .product-browser .product-table, .product-browser .product-table :is(thead,tbody,tr,td) {
+    display:block; width:100%; min-width:0; height:auto;
+  }
+  .product-table thead th:not(.select-column) { display:none }
+  .product-table thead .select-column { display:flex; align-items:center; gap:6px; width:100% }
+  .product-table thead .select-column::after { content:'Chọn cả trang' }
+  .product-browser .product-table .product-row {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding:12px; border-bottom:1px solid var(--line);
+  }
+  .product-browser .product-table .product-row td { border:0; padding:0; align-self:center }
+  .product-row td[data-label]::before { content:attr(data-label); display:block; font-size:12px; color:var(--muted); margin-bottom:3px }
+  .product-row td:nth-child(2),.product-row td:nth-child(3) { grid-column:1/-1 }
+  .product-browser .product-row .select-column { order:1; text-align:left !important; box-shadow:none }
+  .product-row td:last-child { order:2 }
+  .product-browser .product-row-actions { flex-wrap:wrap }
+  .product-browser .catalog-shortcuts label { flex-wrap:wrap; max-width:100% }
+  .product-browser .catalog-shortcuts .sales-filter { min-width:0; max-width:100% }
+  .product-browser .pagination { flex-wrap:wrap; max-width:100% }
+  .product-browser .product-card-grid { grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)) }
+}

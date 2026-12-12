@@ -1,3 +1,4 @@
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { PaymentHistory } from './PaymentHistory'
 import { RepairModelHistory } from './RepairModelHistory'
 import { useRepairHistory } from './useRepairHistory'
@@ -29,7 +30,7 @@ import {
   X,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CustomerEditorDialog } from './CustomerEditorDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
@@ -164,7 +165,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
 
   const [repairDevices, setRepairDevices] = useState<RepairDeviceDraft[]>([newRepairDevice()])
   const [initialStatus, setRepairStatus] = useState<RepairStatus>('Received')
-  const deferredCustomerPhone = useDeferredValue(customerPhone.replace(/\D/g, ''))
+  const typedPhone = customerPhone.replace(/\D/g, '')
+  const settledPhone = useDebouncedSearch(typedPhone)
 
   const sourceId = invoiceId || copyFrom
   const sourceQuery = useQuery({ queryKey: ['sales-invoice', sourceId], queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${sourceId}`), enabled: Boolean(sourceId) })
@@ -210,20 +212,22 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const promotionsQuery = useQuery({ queryKey: ['sales-promotions'], queryFn: () => api.get<Promotion[]>('/api/sales/promotions') })
   const serviceTypesQuery = useQuery({ queryKey: ['sales-service-types'], queryFn: () => api.get<ServiceType[]>('/api/sales/service-types') })
   const invoiceSettingsQuery = useQuery({ queryKey: ['invoice-settings'], queryFn: () => api.get<InvoiceSettings>('/api/settings/invoice') })
+  const settledProduct = useDebouncedSearch(productSearch.trim())
+  const waitingForProduct = settledProduct !== productSearch.trim()
   const productQuery = useQuery({
-    queryKey: ['sales-product-search', productSearch],
-    queryFn: () => api.get<{ items: Product[] }>(`/api/products?search=${encodeURIComponent(productSearch.trim())}&stock=in_stock&status=Active&pageSize=12`),
-    enabled: productSearch.trim().length >= 2,
+    queryKey: ['sales-product-search', settledProduct],
+    queryFn: ({ signal }) => api.get<{ items: Product[] }>(`/api/products?search=${encodeURIComponent(settledProduct)}&stock=in_stock&status=Active&pageSize=12`, signal),
+    enabled: !waitingForProduct && settledProduct.length >= 2,
   })
   const customerSuggestionsQuery = useQuery({
-    queryKey: ['sales-customer-suggestions', deferredCustomerPhone],
-    queryFn: () => api.get<PagedResult<Customer>>(`/api/customers?search=${encodeURIComponent(deferredCustomerPhone)}&page=1&pageSize=8`),
-    enabled: customerSuggestionOpen && deferredCustomerPhone.length >= 3 && !customerHistory,
+    queryKey: ['sales-customer-suggestions', typedPhone],
+    queryFn: ({ signal }) => api.get<PagedResult<Customer>>(`/api/customers?search=${encodeURIComponent(typedPhone)}&page=1&pageSize=8`, signal),
+    enabled: typedPhone === settledPhone && customerSuggestionOpen && typedPhone.length >= 3 && !customerHistory,
   })
   const savedCustomerHistoryQuery = useQuery({
-    queryKey: ['sales-customer-history', customerId, deferredCustomerPhone],
-    queryFn: () => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(deferredCustomerPhone)}&customerId=${encodeURIComponent(customerId ?? '')}`),
-    enabled: Boolean(invoiceId && customerId && deferredCustomerPhone.length >= 8 && !customerHistory),
+    queryKey: ['sales-customer-history', customerId, typedPhone],
+    queryFn: () => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(typedPhone)}&customerId=${encodeURIComponent(customerId ?? '')}`),
+    enabled: Boolean(invoiceId && customerId && typedPhone.length >= 8 && !customerHistory),
     retry: false,
   })
   const selectedCustomerHistory = customerHistory ?? savedCustomerHistoryQuery.data ?? null
@@ -427,10 +431,11 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     return cart.map((line) => line.name.trim()).filter(Boolean).join(' + ')
   }, [cart, invoiceType, repairDevices, serviceTypesQuery.data])
   const invoicePurpose = posted ? notes.trim() : notes.trim() || suggestedNotes
-  const customerSuggestions = customerSuggestionsQuery.data?.items ?? []
-  const exactCustomers = customerSuggestions.filter((customer) => normalizePhone(customer.phone ?? '') === deferredCustomerPhone)
+  const findingCustomers = typedPhone !== settledPhone || customerSuggestionsQuery.isFetching
+  const customerSuggestions = findingCustomers ? [] : customerSuggestionsQuery.data?.items ?? []
+  const exactCustomers = customerSuggestions.filter((customer) => normalizePhone(customer.phone ?? '') === typedPhone)
   const exactCustomer = exactCustomers.length === 1 ? exactCustomers[0] : undefined
-  const canCreateCustomer = deferredCustomerPhone.length >= 8 && !customerId && exactCustomers.length === 0 && !customerSuggestionsQuery.isFetching
+  const canCreateCustomer = typedPhone.length >= 8 && !customerId && exactCustomers.length === 0 && !findingCustomers && !customerSuggestionsQuery.isError
 
   const voucherMutation = useMutation({
     mutationFn: () => api.get<VoucherValidation>(`/api/sales/vouchers/validate?code=${encodeURIComponent(voucherCode.trim())}&subtotal=${subtotal}`),
@@ -813,9 +818,9 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <button type="button" className="primary-button" disabled={!manualLineName.trim()} onClick={addManualLine}><Plus size={16} /> Thêm vào hóa đơn</button>
     </div>}
     {productSearch.trim().length >= 2 && <div className="sale-product-results">
-      {productQuery.isLoading && <p>Đang tìm sản phẩm…</p>}
-      {productQuery.data?.items.map((product) => <button type="button" key={product.id} onClick={() => addProduct(product)}><span className="sale-result-image">{product.primaryImageUrl ? <img src={product.primaryImageUrl} alt="" /> : <PackagePlus size={19} />}</span><span><strong>{product.name}</strong><small>{product.stockQuantity.toLocaleString('vi-VN')} sản phẩm · {product.sku}</small></span><b>{currency.format(product.salePrice)}</b><Plus size={17} /></button>)}
-      {!productQuery.isLoading && productQuery.data?.items.length === 0 && <p>Không tìm thấy sản phẩm còn hàng.</p>}
+      {(waitingForProduct || productQuery.isFetching) && <p role="status"><span className="search-spinner" aria-hidden="true" /> Đang tìm sản phẩm…</p>}
+      {!waitingForProduct && productQuery.data?.items.map((product) => <button type="button" key={product.id} onClick={() => addProduct(product)}><span className="sale-result-image">{product.primaryImageUrl ? <img src={product.primaryImageUrl} alt="" /> : <PackagePlus size={19} />}</span><span><strong>{product.name}</strong><small>{product.stockQuantity.toLocaleString('vi-VN')} sản phẩm · {product.sku}</small></span><b>{currency.format(product.salePrice)}</b><Plus size={17} /></button>)}
+      {!waitingForProduct && !productQuery.isFetching && productQuery.data?.items.length === 0 && <p>Không tìm thấy sản phẩm còn hàng.</p>}
     </div>}
     <div className="sales-cart">
       {cart.length === 0 && <div className="sales-cart-empty"><PackagePlus size={28} /><span>Chưa chọn sản phẩm</span></div>}
@@ -936,10 +941,11 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
             <div inert={fieldsLocked} className="invoice-customer-block">
               <div className="customer-lookup-row">
                 <label><span>Số điện thoại khách hàng *</span><div className="customer-phone-field"><Phone size={17} /><input type="tel" inputMode="numeric" value={customerPhone} onFocus={() => setCustomerSuggestionOpen(true)} onBlur={() => window.setTimeout(() => setCustomerSuggestionOpen(false), 150)} onChange={(event) => { setCustomerPhone(normalizePhone(event.target.value)); setCustomerId(undefined); setCustomerHistory(null); setCustomerEmail(''); setCustomerAddress(''); setCustomerNotes(''); setCustomerSuggestionOpen(true); lookupMutation.reset() }} placeholder="Gõ từ 3 số để tìm khách hàng…" autoComplete="off" required />
-                  {customerSuggestionOpen && deferredCustomerPhone.length >= 3 && <div className="customer-phone-suggestions">
-                    {customerSuggestionsQuery.isFetching && <p>Đang lọc khách hàng…</p>}
+                  {customerSuggestionOpen && typedPhone.length >= 3 && <div className="customer-phone-suggestions">
+                    {customerSuggestionsQuery.isError && !findingCustomers && <p role="alert">Không tải được gợi ý. Vui lòng bấm Tra cứu.</p>}
+                    {findingCustomers && <p role="status"><span className="search-spinner" aria-hidden="true" /> Đang lọc khách hàng…</p>}
                     {customerSuggestions.map((customer) => <button type="button" key={customer.id} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}><span className="suggestion-avatar">{customer.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{customer.fullName}</strong><small>{customer.phone} · {customer.code}</small></span><b>{currency.format(customer.totalSpent)}</b></button>)}
-                    {!customerSuggestionsQuery.isFetching && customerSuggestions.length === 0 && <p>Chưa có khách hàng khớp số điện thoại này.</p>}
+                    {customerSuggestionsQuery.isSuccess && !findingCustomers && customerSuggestions.length === 0 && <p>Chưa có khách hàng khớp số điện thoại này.</p>}
                   </div>}
                 </div></label>
                 <button type="button" className="secondary-button" disabled={customerPhone.replace(/\D/g, '').length < 8 || lookupMutation.isPending} onClick={() => exactCustomer ? selectCustomer(exactCustomer) : lookupMutation.mutate({ phone: customerPhone })}><Search size={16} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button>

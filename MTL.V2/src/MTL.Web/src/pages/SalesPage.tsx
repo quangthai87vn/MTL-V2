@@ -1,3 +1,5 @@
+import { useResultMotion } from '../lib/useResultMotion'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime } from '../lib/displayFormat'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { PaymentHistory } from '../components/PaymentHistory'
@@ -23,7 +25,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useDeferredValue, useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { RepairPickupDialog, awaitsPickup } from '../components/RepairPickupDialog'
@@ -159,7 +161,7 @@ export function SalesPage() {
     setPanel({row,mode})
   }
   const [search, setSearch] = useState(saved.search||'')
-  const deferredSearch = useDeferredValue(search.trim())
+  const deferredSearch = useDebouncedSearch(search.trim())
   const [type, setType] = useState(saved.type || (saved.quick==='sale'?'Sale':saved.quick==='repair'?'Repair':''))
   const [serviceTypeId, setServiceTypeId] = useState(saved.serviceTypeId || '')
   const [repairProgress, setRepairProgress] = useState(saved.repairProgress || '')
@@ -231,9 +233,11 @@ export function SalesPage() {
   const summaryQuery = useQuery({ queryKey: ['sales-summary'], queryFn: () => api.get<SalesSummary>('/api/sales/summary') })
   const serviceTypesQuery = useQuery({ queryKey: ['sales-service-types'], queryFn: () => api.get<ServiceType[]>('/api/sales/service-types') })
   const filterOptionsQuery = useQuery({ queryKey: ['sales-filter-options'], queryFn: () => api.get<SalesFilterOptions>('/api/sales/filter-options') })
+  const waitingForSearch = search.trim() !== deferredSearch
   const invoicesQuery = useQuery({
     queryKey: ['sales-invoices', sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
-    queryFn: () => {
+    enabled: !waitingForSearch,
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ recordView, page: String(page), pageSize: String(pageSize) })
       params.set('quick',quick)
       params.set('sort',sort)
@@ -252,9 +256,8 @@ export function SalesPage() {
       if (paymentMethod) params.set('paymentMethod', paymentMethod)
       if (createdByUserId) params.set('createdByUserId', createdByUserId)
       if (paymentAccountId) params.set('paymentAccountId', paymentAccountId)
-      return api.get<PagedResult<SalesInvoice> & {totals?: {totalAmount:number;paidAmount:number;outstandingAmount:number}}>(`/api/sales?${params.toString()}`)
+      return api.get<PagedResult<SalesInvoice> & {totals?: {totalAmount:number;paidAmount:number;outstandingAmount:number}}>(`/api/sales?${params.toString()}`, signal)
     },
-    placeholderData: (previous) => previous,
   })
   useEffect(()=>{
     const wrap=document.querySelector('.invoice-index .sales-table-wrap')
@@ -270,9 +273,12 @@ export function SalesPage() {
     },
   })
 
+  const resultsRef = useResultMotion(invoicesQuery.dataUpdatedAt)
   const summary = summaryQuery.data
-  const totals = invoicesQuery.data?.totals
-  if (small && compact && invoicesQuery.data?.items.some(row=>Math.max(row.totalAmount,row.paidAmount,row.outstandingAmount)>=1_000_000_000)) {
+  const loadingList = waitingForSearch || invoicesQuery.isLoading
+  const invoices = waitingForSearch ? undefined : invoicesQuery.data
+  const totals = invoices?.totals
+  if (small && compact && invoices?.items.some(row=>Math.max(row.totalAmount,row.paidAmount,row.outstandingAmount)>=1_000_000_000)) {
     widths.total=widths.paid=widths.debt=120
   }
   const groups = counts.data
@@ -281,7 +287,7 @@ export function SalesPage() {
     groups.workingMachines && groups.workingMachines+' đang sửa',
     groups.waitingMachines && groups.waitingMachines+' chờ nhận'
   ].filter(Boolean).join(' · ')
-  const total = invoicesQuery.data?.total ?? 0
+  const total = invoices?.total ?? 0
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
@@ -417,7 +423,7 @@ export function SalesPage() {
         </div>
       </div>
       <div className="sales-toolbar">
-        <label className="search-box sales-search"><Search size={21} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm…" /></label>
+        <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm…" /></label>
         <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
         <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
         <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
@@ -427,7 +433,7 @@ export function SalesPage() {
         <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
-        <span className="sales-total"><strong>{invoicesQuery.data?.total ?? 0}</strong> hóa đơn</span>
+        <span className="sales-total" role="status">{loadingList ? 'Đang tìm hóa đơn…' : invoices && <><strong>{total.toLocaleString('vi-VN')}</strong> hóa đơn</>}</span>
       </div>
       {filters.length>0 && <div className="applied-filters">{filters.map(({value,label,clear},i)=>
         <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
@@ -463,7 +469,7 @@ export function SalesPage() {
         </div>
       </div>}
 
-      <div className="data-table-wrap sales-table-wrap" role="region" aria-label="Danh sách hóa đơn" tabIndex={0}>
+      <div className="data-table-wrap sales-table-wrap" aria-busy={loadingList} role="region" aria-label="Danh sách hóa đơn" tabIndex={0}>
         <table className="data-table sales-table" style={{minWidth:(small?266:282)+Object.keys(columns).reduce((size,k)=>size+(show(k)?widths[k]??(small?(compact?136:180):240):0),0)}}>
           <colgroup><col style={{width:112}}/><col style={{width:small?154:170}}/>{Object.keys(columns).map(k=>show(k)&&<col key={k} style={{width:widths[k]}}/>)}</colgroup>
           <thead><tr>
@@ -471,9 +477,9 @@ export function SalesPage() {
             <th className="ic-number" aria-sort={sort==='date' ? (asc ? 'ascending' : 'descending') : undefined}>{heading('date','Hóa đơn')}</th>
             {Object.entries(columns).map(([key,title])=>show(key)&&<th aria-sort={sort===key ? (asc ? 'ascending' : 'descending') : undefined} className={'ic-'+key} key={key}>{['total','debt','updated'].includes(key)?heading(key,title):title}</th>)}
           </tr></thead>
-          <tbody>
-            {invoicesQuery.isLoading && <tr><td colSpan={13} className="empty-cell">Đang tải hóa đơn…</td></tr>}
-            {invoicesQuery.data?.items.map((invoice) => {
+          <tbody ref={resultsRef}>
+            {loadingList && <tr><td colSpan={13} className="empty-cell"><span className="search-spinner" aria-hidden="true" /> Đang tải hóa đơn…</td></tr>}
+            {invoices?.items.map((invoice) => {
               const actual=invoice.paymentSources.filter(x=>!x.isScheduled)
               const sourceNames = actual.length ? paymentMethodLabel(actual) : undefined
               const repair = invoice.type === 'Repair'
@@ -536,7 +542,7 @@ export function SalesPage() {
               {show('creator')&&<td className="ic-creator">{invoice.createdByName}</td>}
               {show('updated')&&<td className="ic-updated" title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}
-            {!invoicesQuery.isLoading && invoicesQuery.data?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
+            {invoices?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -546,7 +552,7 @@ export function SalesPage() {
         <span>Đã thu <b className="invoice-money">{currency.format(totals.paidAmount)}</b></span>
         <span>Còn nợ <b className="invoice-money">{currency.format(totals.outstandingAmount)}</b></span>
       </div>}
-      <div className="pagination-bar">
+      <div className="pagination-bar" style={{ visibility: invoices ? undefined : 'hidden' }}>
         <div className="pagination-summary">
           <span>Hiển thị <strong>{firstItem}–{lastItem}</strong> trên <strong>{total.toLocaleString('vi-VN')}</strong></span>
           <label><span>Mỗi trang</span><select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1) }}><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label>

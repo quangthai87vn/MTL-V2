@@ -17,7 +17,10 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { Link, NavLink } from 'react-router-dom'
+import { BrandMark } from './BrandMark'
+import { PageActivity } from './PageActivity'
+import { ThemeToggle } from './AppearanceSettings'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { ReleaseInfo } from './ReleaseInfo'
 
@@ -46,6 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const { user, logout, hasPermission } = useAuth()
+  const { pathname } = useLocation()
   const navKey = 'navigation-hidden:'+user?.companyId+':'+user?.id
   const [hidden, setHidden] = useState(()=>{
     try { return localStorage.getItem(navKey)==='true' } catch { return false }
@@ -62,7 +66,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <a className="skip-content" href="#workspace-content">Đến nội dung chính</a>
       <aside id="workspace-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark">MTL</div>
+          <BrandMark companyId={user?.companyId} />
           <div>
             <strong>MỸ THO LAPTOP</strong>
             <span>Business OS</span>
@@ -115,6 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="topbar-label">Không gian làm việc</span>
             <strong>MỸ THO LAPTOP</strong>
           </div>
+          <ThemeToggle />
           <div className="profile-wrap">
             <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen((value) => !value)}>
               <span className="avatar">{user?.fullName.slice(0, 1).toUpperCase()}</span>
@@ -141,7 +146,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
-        <main id="workspace-content" tabIndex={-1} className="page-content">{children}</main>
+        <PageActivity />
+        <main key={pathname} id="workspace-content" tabIndex={-1} className="page-content">{children}</main>
       </div>
     </div>
   )

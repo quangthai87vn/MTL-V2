@@ -6,6 +6,7 @@ import { AuthProvider } from './auth/AuthProvider'
 import { App } from './App'
 import './styles.css'
 import './flat.css'
+import './appearance.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
