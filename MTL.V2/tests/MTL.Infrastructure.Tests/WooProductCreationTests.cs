@@ -287,7 +287,7 @@ public sealed class WooProductCreationTests
                 Assert.True(request.Headers.CacheControl?.NoCache);
                 reads++;
                 if (!recovered || reads == 1) return Json(HttpStatusCode.OK, WooProduct(product));
-                return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = "outofstock", date_created_gmt = expected });
+                return Json(HttpStatusCode.OK, WooProduct(product, "outofstock", expected));
             }
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             if (request.Method == HttpMethod.Post)
@@ -314,6 +314,71 @@ public sealed class WooProductCreationTests
         Assert.Equal(expected, saved.PublishedAtUtc);
         Assert.Equal(ProductAvailability.OutOfStock, saved.Availability);
         Assert.Equal(recovered ? ProductSyncState.Synced : ProductSyncState.Failed, saved.SyncState);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LinkedEdit_ClearsOptionalFieldsAndChecksStoredDataInsteadOfPutEcho(bool stale)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Laptop & phụ kiện");
+        product.RegularPrice = product.SalePrice = 12500000;
+        product.Brand = "Acer";
+        product.Description = "<p>Acer\r\nLaptop</p>";
+        product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
+            Product = product, WooProductId = RemoteProductId };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var writes = 0;
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/products/brands"))
+                return Json(HttpStatusCode.OK, new[] { new { id = 21, name = "Acer" } });
+            if (request.Method == HttpMethod.Put)
+            {
+                writes++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var data = body.RootElement;
+                Assert.Equal("12500000", data.GetProperty("regular_price").GetString());
+                Assert.Equal("", data.GetProperty("sale_price").GetString());
+                Assert.Equal("", data.GetProperty("short_description").GetString());
+                Assert.Empty(data.GetProperty("categories").EnumerateArray());
+                Assert.Empty(data.GetProperty("images").EnumerateArray());
+                Assert.Equal(21, data.GetProperty("brands")[0].GetProperty("id").GetInt32());
+                return Json(HttpStatusCode.OK, new { id = RemoteProductId, regular_price = "12500000" });
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Contains("short_description", request.RequestUri.Query);
+            return Json(HttpStatusCode.OK, new
+            {
+                id = RemoteProductId, name = "Laptop &amp; phụ kiện", status = "draft",
+                catalog_visibility = "visible", stock_status = "instock", regular_price = "12500000.00",
+                sale_price = stale ? "9000000" : "", price = stale ? "9000000" : "12500000",
+                short_description = stale ? "Cũ" : "", description = "<p>Acer\nLaptop</p>",
+                brands = new[] { new { id = 21, name = "Acer" } },
+                images = stale ? new[] { new { id = 9 } } : []
+            });
+        });
+        var service = scope.CreateService(handler);
+        if (stale)
+        {
+            var error = await Assert.ThrowsAsync<WooCommerceRequestException>(() => service.PushAsync(product, syncBrand: true));
+            Assert.Equal("woo_fields_mismatch", error.ErrorCode);
+            Assert.Contains("giá khuyến mãi", error.Message);
+            Assert.Contains("mô tả ngắn", error.Message);
+            Assert.Contains("ảnh sản phẩm", error.Message);
+            Assert.DoesNotContain("tên sản phẩm", error.Message);
+        }
+        else await service.PushAsync(product, syncBrand: true);
+        Assert.Equal(1, writes);
+        scope.Db.ChangeTracker.Clear();
+        var saved = await scope.Db.Products.Include(x => x.Images).SingleAsync(x => x.Id == product.Id);
+        Assert.Equal(stale ? ProductSyncState.Failed : ProductSyncState.Synced, saved.SyncState);
+        Assert.Equal(12500000, saved.SalePrice);
+        Assert.Empty(saved.Images);
     }
 
     [Fact]
@@ -367,10 +432,12 @@ public sealed class WooProductCreationTests
         Assert.DoesNotContain("key ring", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static object WooProduct(Product product) => new
+    private static object WooProduct(Product product, string stockStatus = "instock", DateTimeOffset? published = null) => new
     {
         id = RemoteProductId,
         name = product.Name,
+        regular_price = "0",
+        price = "0",
         status = "draft",
         catalog_visibility = product.CatalogVisibility switch
         {
@@ -379,10 +446,10 @@ public sealed class WooProductCreationTests
             ProductCatalogVisibility.Hidden => "hidden",
             _ => "visible"
         },
-        date_created_gmt = DateTimeOffset.UtcNow,
+        date_created_gmt = published ?? DateTimeOffset.UtcNow,
         permalink = $"https://example.test/product/{RemoteProductId}",
         manage_stock = false,
-        stock_status = "instock",
+        stock_status = stockStatus,
         categories = Array.Empty<object>(),
         images = Array.Empty<object>(),
         tags = ProductTagCollection.Deserialize(product.TagsJson).Select(tag => new

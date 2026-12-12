@@ -395,6 +395,7 @@ public sealed class ProductsController(
             return Conflict(new { message = "SKU đã tồn tại." });
         }
 
+        var syncBrand = product.Brand != request.Brand || request.SyncBrand;
         product.Sku = normalizedSku;
         product.Name = request.Name.Trim();
         product.Slug = await BuildUniqueSlugAsync(request.Slug, request.Name, product.Id, cancellationToken);
@@ -431,7 +432,9 @@ public sealed class ProductsController(
             return ProductConflict(currentProduct);
         }
 
-        var syncResult = await PushOrMarkFailedAsync(product, cancellationToken);
+        var syncResult = await PushOrMarkFailedAsync(product, cancellationToken, syncBrand);
+        if (syncResult.Product.ConcurrencyToken != product.ConcurrencyToken)
+            return ProductConflict(syncResult.Product);
         return Ok(ToDetails(syncResult.Product, syncResult.Warning));
     }
 
@@ -706,11 +709,12 @@ public sealed class ProductsController(
 
     private async Task<(Product Product, string? Warning)> PushOrMarkFailedAsync(
         Product product,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool syncBrand = false)
     {
         try
         {
-            await wooSync.PushAsync(product, cancellationToken);
+            await wooSync.PushAsync(product, cancellationToken, syncBrand);
             db.ChangeTracker.Clear();
             return (await LoadProductGraphAsync(product.Id, cancellationToken), null);
         }
@@ -724,7 +728,8 @@ public sealed class ProductsController(
             db.ChangeTracker.Clear();
 
             var persistedProduct = await LoadProductGraphAsync(product.Id, cancellationToken);
-            persistedProduct.SyncState = ProductSyncState.Failed;
+            if (persistedProduct.ConcurrencyToken == product.ConcurrencyToken)
+                persistedProduct.SyncState = ProductSyncState.Failed;
 
             var connection = await db.WooCommerceConnections.SingleOrDefaultAsync(cancellationToken);
             if (connection is not null)
@@ -869,7 +874,8 @@ public sealed record SaveProductRequest(
     ProductCatalogVisibility CatalogVisibility = ProductCatalogVisibility.Visible,
     IReadOnlyList<ProductTag>? Tags = null,
     string? Slug = null,
-    DateTimeOffset? PublishedAtUtc = null);
+    DateTimeOffset? PublishedAtUtc = null,
+    bool SyncBrand = false);
 
 public sealed record SaveProductImageRequest(
     long? WooMediaId,

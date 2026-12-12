@@ -57,6 +57,44 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
+    [Authorize(Policy = Permissions.SalesRead)]
+    [HttpGet("{id:guid}/repair-history")]
+    public async Task<ActionResult<IReadOnlyList<CustomerRepairVisit>>> GetRepairHistory(
+        Guid id, CancellationToken cancellationToken, [FromQuery] Guid? excludeInvoiceId = null)
+    {
+        if (!await db.Customers.AnyAsync(customer => customer.Id == id, cancellationToken))
+            return NotFound();
+
+        // One row per device, independent of the paginated purchase history.
+        var visits = await db.RepairOrders.AsNoTracking()
+            .Where(r => r.SalesInvoice.CustomerId == id && r.SalesInvoice.Type == SalesInvoiceType.Repair &&
+                r.SalesInvoiceId != excludeInvoiceId && r.SalesInvoice.Status != InvoiceStatus.Cancelled &&
+                r.SalesInvoice.Status != InvoiceStatus.Draft && r.SalesInvoice.RepairStatus != RepairStatus.Cancelled &&
+                r.Status != RepairStatus.Cancelled && r.DeviceModel.Trim() != "" && r.DeviceModel.Trim() != "Thiết bị sửa chữa")
+            // Migrated APP.MTL rows were backfilled with the import timestamp, not the visit time.
+            .Select(r => new {
+                Repair = r,
+                ReceivedAtUtc = r.SalesInvoice.LegacySource == "APP.MTL" && r.ReceivedAtUtc == r.CreatedAtUtc
+                    ? r.SalesInvoice.InvoiceDateUtc : r.ReceivedAtUtc
+            })
+            .OrderByDescending(x => x.ReceivedAtUtc)
+            .ThenByDescending(x => x.Repair.SalesInvoice.Number).ThenBy(x => x.Repair.Id)
+            .Select(x => new CustomerRepairVisit(
+                x.Repair.Id, x.Repair.DeviceModel.Trim(), x.Repair.SerialNumber, x.Repair.SalesInvoice.Number,
+                x.Repair.SalesInvoice.InvoiceDateUtc, x.Repair.SalesInvoiceId, x.ReceivedAtUtc,
+                x.Repair.Status, x.Repair.Status == RepairStatus.Stopped ||
+                    (x.Repair.Status == RepairStatus.Returned && x.Repair.StatusHistory.Any(h => h.ToStatus == RepairStatus.Stopped)),
+                x.Repair.CustomerRequest, x.Repair.TechnicianAssessment,
+                // Legacy single-device bills store the repair work in the invoice notes.
+                !x.Repair.ServiceTypes.Any() && !x.Repair.SalesInvoice.Repairs.Any(other => other.Id != x.Repair.Id)
+                    ? x.Repair.SalesInvoice.Notes : null,
+                x.Repair.ServiceTypes.OrderBy(s => s.ServiceType.DisplayOrder).ThenBy(s => s.ServiceType.Name)
+                    .Select(s => new CustomerRepairService(s.ServiceType.Name, s.Notes)).ToList()))
+            .ToListAsync(cancellationToken);
+        return Ok(visits);
+    }
+
+    [Authorize(Policy = Permissions.CustomersRead)]
     [HttpGet("{id:guid}/history")]
     public async Task<ActionResult<CustomerLookupResult>> GetHistory(Guid id, CancellationToken cancellationToken, [FromQuery] int offset = 0)
     {
@@ -378,6 +416,14 @@ public sealed record CustomerLookupResult(
     decimal TotalSpent,
     DateTimeOffset? LastPurchaseAtUtc,
     IReadOnlyList<CustomerInvoiceHistoryItem> Invoices);
+
+public sealed record CustomerRepairService(string Name, string? Notes);
+
+public sealed record CustomerRepairVisit(
+    Guid RepairId, string DeviceModel, string? SerialNumber, string InvoiceNumber, DateTimeOffset InvoiceDateUtc,
+    Guid InvoiceId, DateTimeOffset ReceivedAtUtc,
+    RepairStatus Status, bool Stopped, string CustomerRequest, string? TechnicianAssessment,
+    string? InvoiceNotes, IReadOnlyList<CustomerRepairService> Services);
 
 public sealed record CustomerInvoiceHistoryItem(
     Guid Id,

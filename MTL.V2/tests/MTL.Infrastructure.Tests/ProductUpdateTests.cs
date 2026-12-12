@@ -227,7 +227,7 @@ public sealed class ProductUpdateTests
         public Task PushAsync(Guid productId, CancellationToken cancellationToken = default) =>
             throw Failure();
 
-        public Task PushAsync(Product product, CancellationToken cancellationToken = default) =>
+        public Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false) =>
             throw Failure();
 
         public Task DeleteAsync(Guid productId, bool force = false, CancellationToken cancellationToken = default) =>

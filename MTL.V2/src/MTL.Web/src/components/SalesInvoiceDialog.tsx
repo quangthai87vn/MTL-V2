@@ -1,4 +1,6 @@
 import { PaymentHistory } from './PaymentHistory'
+import { RepairModelHistory } from './RepairModelHistory'
+import { useRepairHistory } from './useRepairHistory'
 import {AdminRevision} from './AdminRevision'
 import { awaitsPickup } from './RepairPickupDialog'
 import { MoneyInput } from './InvoiceMoneyInput'
@@ -225,6 +227,10 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     retry: false,
   })
   const selectedCustomerHistory = customerHistory ?? savedCustomerHistoryQuery.data ?? null
+  const historyCustomerId = invoiceType === 'Repair' && !repairLocked && !fieldsLocked &&
+    hasPermission('customers.read') && hasPermission('sales.read') && repairDevices.some(device => !device.id)
+    ? customerId : undefined
+  const repairHistory = useRepairHistory(historyCustomerId, invoiceId)
 
   const lookupMutation = useMutation({
     mutationFn: ({ phone, selectedCustomerId }: { phone: string; selectedCustomerId?: string }) => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(phone)}${selectedCustomerId ? `&customerId=${encodeURIComponent(selectedCustomerId)}` : ''}`),
@@ -922,7 +928,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       {createMutation.isError && <div className="form-alert sales-editor-alert">{createMutation.error.message}</div>}
 
       <div ref={actionPanel} className="sales-editor-layout invoice-workspace" onClickCapture={event => {
-        if (event.target instanceof Element && event.target.closest('button:not(.status-link)') && !event.target.closest('.purchase-log, .orders-toggle, .inline-repair-progress, .repair-stop')) dirty.current = true
+        if (event.target instanceof Element && event.target.closest('button:not(.status-link)') && !event.target.closest('.purchase-log, .orders-toggle, .inline-repair-progress, .repair-stop, .model-expand, .model-history-hint, .model-history, .past-repair-dialog')) dirty.current = true
       }}>
         <aside className="sales-editor-summary" inert={reviewing}>
           <div className="sales-summary-card">
@@ -1028,9 +1034,11 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
                 <header><div><span className="repair-device-number">Máy {index + 1}</span><strong>{device.deviceModel.trim() || 'Chưa nhập model'}</strong>{delivered && <small>Đã trả máy</small>}</div>{!device.id && repairDevices.length > 1 && <button type="button" className="icon-button danger" onClick={() => setRepairDevices((current) => current.filter((item) => item.key !== device.key))} aria-label={`Xóa máy ${index + 1}`}><Trash2 size={17} /></button>}</header>
                 <fieldset disabled={!adjusting && (delivered || repairLocked)} inert={!adjusting && delivered} style={{ display: 'contents' }}>
                 <div className="sales-form-grid repair-device-fields">
-                  <label><span>Model máy *</span><input value={device.deviceModel} onChange={(event) => updateRepairDevice(device.key, { deviceModel: event.target.value })} placeholder="Ví dụ: Dell Latitude 7420" required /></label>
+                  <label><span>Model máy *</span><input value={device.deviceModel} onChange={(event) => updateRepairDevice(device.key, { deviceModel: event.target.value })} placeholder="Ví dụ: Dell Latitude 7420" autoComplete="off" required /></label>
                   <label><span>Phụ kiện nhận kèm</span><input value={device.accessories} onChange={(event) => updateRepairDevice(device.key, { accessories: event.target.value })} placeholder="Sạc, túi, chuột…" /></label>
                   <label><span>Tình trạng</span><input value={device.deviceCondition} onChange={(event) => updateRepairDevice(device.key, { deviceCondition: event.target.value })} placeholder="Có thể để trống" /></label>
+                  {historyCustomerId && !device.id && <RepairModelHistory key={historyCustomerId} customerId={historyCustomerId} history={repairHistory}
+                    model={device.deviceModel} onSelect={deviceModel => updateRepairDevice(device.key, { deviceModel })} />}
                   <label className="repair-customer-request"><span>Yêu cầu sửa chữa</span><input value={device.customerRequest} onChange={(event) => updateRepairDevice(device.key, { customerRequest: event.target.value })} placeholder="Ví dụ: Máy không lên nguồn, cần kiểm tra và báo giá" /></label>
                 </div>
                 <div className="repair-service-types">

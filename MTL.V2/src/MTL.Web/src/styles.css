@@ -418,7 +418,7 @@ a { color: inherit; text-decoration: none; }
 .product-editor-head { position: sticky; top: 0; z-index: 5; min-height: 100px; padding: 19px 22px; display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; background: #fffffffa; border-bottom: 1px solid var(--line); backdrop-filter: blur(12px); }
 .product-editor-head h2 { margin: 5px 0 4px; font-size: 24px; line-height: 1.15; letter-spacing: -.035em; }
 .product-editor-head p { margin: 0; color: var(--muted); font-size: 13px; }
-.editor-alert { margin: 16px 20px 0; }
+.wordpress-editor-head .editor-alert { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 .product-editor-grid { padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .product-editor-main, .product-editor-side { display: grid; gap: 15px; }
 .product-editor-side { position: sticky; top: 118px; }
@@ -505,14 +505,25 @@ a { color: inherit; text-decoration: none; }
 .editor-new-note { padding: 13px; display: flex; align-items: flex-start; gap: 9px; color: #5e4a15; background: #fff8df; border: 1px solid #ecdda9; border-radius: 10px; font-size: 12px; line-height: 1.45; }
 .editor-new-note svg { flex: 0 0 auto; }
 
-.product-editor-backdrop { padding: 0; align-items: stretch; background: #101319b8; }
-.product-editor-modal.wordpress-editor { width: 100%; max-height: 100vh; min-height: 100vh; border: 0; border-radius: 0; background: #f1f2f4; }
-.wordpress-editor-head { min-height: 82px; padding: 15px 24px; align-items: center; }
-.wordpress-editor-head h2 { margin-top: 4px; font-size: 25px; }
+html:has(.product-editor-modal), body:has(.product-editor-modal) { overflow: hidden; }
+.product-editor-backdrop { padding: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); overflow: hidden; background: #101319b8; }
+.product-editor-modal.wordpress-editor { width: 100%; height: 100%; max-height: 100dvh; min-height: 0; border: 0; border-radius: 0; background: #f1f2f4; overscroll-behavior: contain; scroll-padding-top: 100px; }
+.wordpress-editor-head { min-height: 82px; padding: 15px 24px; align-items: center; flex-wrap: wrap; gap: 10px; }
+.wordpress-editor-head h2 { margin: 0; font-size: clamp(28px, 2vw, 34px); font-weight: 800; color: #bd1521; }
+.editor-head-actions .editor-close { color: #bd1521; border-color: #e7a3a8; }
+.editor-head-actions .editor-close:hover { background: #fff1f2; }
+.product-price-field { min-width: 0; }
+.product-price-input { position: relative; }
+.product-price-input input, .product-price-input > span { font-size: 16px; font-weight: 750; color: #c91620; font-variant-numeric: tabular-nums; }
+.product-price-input input { text-align: right; padding-right: 30px; }
+.product-price-input input::placeholder { font-size: 13px; font-weight: 400; color: #606875; }
+.product-price-input > span { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .editor-head-actions { display: flex; align-items: center; gap: 9px; }
 .wordpress-editor-grid { width: 100%; padding: 18px 22px 44px; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; }
 .wordpress-editor .product-editor-main { gap: 16px; }
-.wordpress-editor-side { top: 100px; }
+.wordpress-editor-side { position: static; }
+.wordpress-editor-grid .product-editor-main { grid-template-columns: minmax(0, 1fr); }
+.wordpress-editor-grid > *, .wordpress-editor-grid .editor-section { min-width: 0; }
 .editor-title-block { padding: 0 1px; }
 .wordpress-title-input { width: 100%; min-height: 52px; padding: 8px 13px; color: #1f232b; background: white; border: 1px solid #cfd3da; border-radius: 7px; outline: 0; font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
 .wordpress-title-input:focus { border-color: #e24b52; box-shadow: 0 0 0 3px #e3242b12; }
@@ -1829,7 +1840,19 @@ a { color: inherit; text-decoration: none; }
   .bulk-action-bar { align-items: stretch; flex-direction: column; }
   .bulk-buttons { justify-content: flex-start; }
   .product-editor-head { min-height: 88px; padding: 16px; }
-  .product-editor-head h2 { font-size: 20px; }
+  .product-editor-head h2 { font-size: 24px; }
+  .wordpress-editor-head .editor-head-actions { flex-wrap: wrap; gap: 6px; }
+  .wordpress-editor-head .editor-head-actions > * { padding-inline: 10px; font-size: 13px; }
+  .wordpress-editor-head .editor-head-actions svg { display: none; }
+  .product-editor-modal.wordpress-editor { scroll-padding-top: 140px; }
+  .wordpress-editor-grid { padding-inline: 12px; }
+  .wordpress-editor-grid .product-editor-side { grid-template-columns: minmax(0, 1fr); }
+  .wordpress-editor-grid .wp-side-card, .wordpress-editor-grid .editor-field { min-width: 0; }
+  .product-permalink { flex-wrap: wrap; }
+  .product-permalink-prefix { flex: 1 0 60%; }
+  .product-permalink input { flex: 1 1 55%; min-width: 0; }
+  .publish-setting-row { grid-template-columns: 20px minmax(0, 1fr); }
+  .publish-setting-row :is(input, select) { grid-column: 1 / -1; min-width: 0; }
   .product-editor-grid { padding: 11px; }
   .product-editor-side { grid-template-columns: 1fr; }
   .product-editor-side .publish-card { grid-row: auto; }
@@ -1838,7 +1861,7 @@ a { color: inherit; text-decoration: none; }
   .editor-form-grid, .editor-form-grid.three { grid-template-columns: 1fr; }
   .product-data-layout { display: block; }
   .product-data-tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); }
-  .product-data-tabs button { min-width: 155px; box-shadow: none !important; }
+  .product-data-tabs button { min-width: 0; padding-inline: 8px; box-shadow: none !important; }
   .product-data-tabs button.is-active { border-bottom: 3px solid var(--red); }
   .product-data-content { padding: 14px; }
   .rich-editor-head { align-items: stretch; flex-direction: column; padding: 12px 12px 0; }

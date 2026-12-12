@@ -13,6 +13,77 @@ namespace MTL.Infrastructure.Tests;
 public sealed class SalesCustomerSelectionTests
 {
     [Fact]
+    public async Task RepairHistory_SeparatesDevicesAndCustomersAndIncludesLegacyWork()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        await using var transaction = await scope.Db.Database.BeginTransactionAsync();
+        var company = scope.CurrentUser.CompanyId!.Value;
+        var key = Guid.NewGuid().ToString("N")[..8];
+        var customer = new Customer { CompanyId = company, Code = $"A{key}", FullName = "Khách A", Phone = "0900000000" };
+        var other = new Customer { CompanyId = company, Code = $"B{key}", FullName = "Khách B", Phone = customer.Phone };
+        scope.Db.Customers.AddRange(customer, other);
+        var service = new ServiceType { CompanyId = company, Code = key, Name = "Vệ sinh" };
+        scope.Db.ServiceTypes.Add(service);
+        await scope.Db.SaveChangesAsync();
+
+        SalesInvoice Repair(int day, string model)
+        {
+            var invoice = new SalesInvoice
+            {
+                CompanyId = company, Number = $"SC{key}-{day}", CustomerId = customer.Id, CustomerName = customer.FullName,
+                Type = SalesInvoiceType.Repair, Status = InvoiceStatus.Paid, RepairStatus = RepairStatus.Delivered,
+                InvoiceDateUtc = new DateTimeOffset(2026, 1, day, 0, 0, 0, TimeSpan.Zero),
+                Repairs = [new RepairOrder { CompanyId = company, DeviceModel = model, Status = RepairStatus.Delivered }]
+            };
+            invoice.Repairs.Single().ReceivedAtUtc = invoice.InvoiceDateUtc.AddHours(2);
+            scope.Db.SalesInvoices.Add(invoice);
+            return invoice;
+        }
+        var legacy = Repair(1, "DELL 5467");
+        legacy.LegacySource = "APP.MTL";
+        legacy.Notes = "Thay bàn phím";
+        var multi = Repair(2, "Dell 5467");
+        multi.Notes = "Nội dung chung của hai máy";
+        multi.Repairs.Single().ServiceTypes.Add(new RepairOrderServiceType
+            { CompanyId = company, ServiceTypeId = service.Id, Notes = "Thay keo tản nhiệt" });
+        multi.Repairs.Add(new RepairOrder { CompanyId = company, DeviceModel = "HP", Status = RepairStatus.Returned,
+            CustomerRequest = "Kiểm tra quạt", ReceivedAtUtc = multi.InvoiceDateUtc.AddDays(1) });
+        Repair(3, "Khác hồ sơ").CustomerId = other.Id;
+        Repair(4, "Đã hủy").Status = InvoiceStatus.Cancelled;
+        Repair(5, "Máy bị hủy").Repairs.Single().Status = RepairStatus.Cancelled;
+        var current = Repair(6, "Phiếu đang nhập");
+        Repair(7, "Thiết bị sửa chữa");
+        await scope.Db.SaveChangesAsync();
+        await scope.Db.RepairOrders.Where(r => r.SalesInvoiceId == legacy.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.ReceivedAtUtc, r => r.CreatedAtUtc));
+        scope.Db.ChangeTracker.Clear();
+
+        var controller = new CustomersController(scope.Db, scope.CurrentUser);
+        var result = await controller.GetRepairHistory(customer.Id, CancellationToken.None, current.Id);
+        var visits = Assert.IsAssignableFrom<IReadOnlyList<CustomerRepairVisit>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Equal(3, visits.Count);
+        Assert.Equal("Thay bàn phím", visits[^1].InvoiceNotes);
+        Assert.Equal(legacy.Id, visits[^1].InvoiceId);
+        Assert.Equal(legacy.InvoiceDateUtc, visits[^1].ReceivedAtUtc);
+        Assert.Equal("HP", visits[0].DeviceModel);
+        Assert.Equal(multi.Id, visits[0].InvoiceId);
+        Assert.Equal(multi.InvoiceDateUtc.AddDays(1), visits[0].ReceivedAtUtc);
+        var dell = Assert.Single(visits, visit => visit.DeviceModel == "Dell 5467");
+        Assert.Equal(new CustomerRepairService("Vệ sinh", "Thay keo tản nhiệt"), Assert.Single(dell.Services));
+        var hp = Assert.Single(visits, visit => visit.DeviceModel == "HP");
+        Assert.Empty(hp.Services);
+        Assert.Null(hp.InvoiceNotes);
+        Assert.Equal("Kiểm tra quạt", hp.CustomerRequest);
+        var nextVisit = await controller.GetRepairHistory(customer.Id, CancellationToken.None);
+        var updated = Assert.IsAssignableFrom<IReadOnlyList<CustomerRepairVisit>>(Assert.IsType<OkObjectResult>(nextVisit.Result).Value);
+        Assert.Equal(4, updated.Count);
+        Assert.Equal("Phiếu đang nhập", updated[0].DeviceModel);
+        Assert.IsType<NotFoundResult>((await controller.GetRepairHistory(Guid.NewGuid(), CancellationToken.None)).Result);
+    }
+
+    [Fact]
     public async Task Create_WithDuplicatePhone_UsesExplicitlySelectedCustomer()
     {
         var fixture = await TestFixture.CreateAsync();

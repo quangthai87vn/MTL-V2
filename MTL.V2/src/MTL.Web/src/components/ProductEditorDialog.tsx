@@ -74,6 +74,8 @@ export function ProductEditorDialog({ duplicate, productId, filterOptions, onClo
     enabled: Boolean(productId),
     staleTime: 0,
     refetchOnMount: 'always',
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 
   if (productId && (query.isLoading || query.isFetching)) {
@@ -93,6 +95,8 @@ export function ProductEditorDialog({ duplicate, productId, filterOptions, onClo
 
 function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted }: { product: ProductDetails; filterOptions?: ProductFilterOptions; onClose: () => void; onSaved: (product: ProductDetails, wasEditing: boolean) => void; onDeleted: () => void }) {
   const isEditing = Boolean(product.id)
+  const queryClient = useQueryClient()
+  const [persisted, setPersisted] = useState(product)
   const initialCategoryIds = product.wooCategoryIds.length > 0
     ? product.wooCategoryIds
     : product.wooCategoryId ? [product.wooCategoryId] : []
@@ -123,6 +127,19 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
     setSaving(true)
     setError('')
     const form = new FormData(event.currentTarget)
+    const regularPrice = nullableNumber(form.get('regularPrice'))
+    const discount = nullableNumber(form.get('salePrice'))
+    if (regularPrice === null || (discount !== null && discount >= regularPrice)) {
+      setDataTab('general')
+      setError(regularPrice === null ? 'Nhập giá thông thường. Nếu sản phẩm miễn phí, nhập 0.' :
+        'Giá khuyến mãi phải thấp hơn giá thông thường. Để trống nếu không giảm giá.')
+      setSaving(false)
+      return
+    }
+    const brand = String(form.get('brand') ?? '').trim() || null
+    const submittedTags = mergeTags(tagInput.split(','))
+    setTags(submittedTags)
+    setTagInput('')
     const categoryIds = [...selectedCategoryIds]
     const primaryCategory = filterOptions?.categories.find((item) => item.wooCategoryId === categoryIds[0])
     const payload = {
@@ -130,14 +147,15 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
       slug: String(form.get('slug') ?? '').trim() || createSeoSlug(String(form.get('name') ?? '')),
       publishedAtUtc: product.publishedAtUtc && publishedAt === toDateTimeLocal(product.publishedAtUtc)
         ? product.publishedAtUtc : publishedAt ? new Date(publishedAt).toISOString() : null,
-      brand: String(form.get('brand') ?? '').trim() || null,
+      brand,
+      syncBrand: brand !== (product.brand ?? null),
       categoryName: primaryCategory?.name ?? null,
       wooCategoryId: primaryCategory?.wooCategoryId ?? null,
       wooCategoryIds: categoryIds,
       shortDescription,
       description,
-      regularPrice: nullableNumber(form.get('regularPrice')),
-      salePrice: Number(form.get('salePrice')) || 0,
+      regularPrice,
+      salePrice: discount ?? regularPrice,
       costPrice: Number(form.get('costPrice')) || 0,
       stockQuantity: Number(form.get('stockQuantity')) || 0,
       unit: String(form.get('unit') ?? '').trim() || 'Cái',
@@ -145,11 +163,11 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
       availability: String(form.get('availability')),
       catalogVisibility: String(form.get('catalogVisibility')),
       status: String(form.get('status')),
-      tags,
+      tags: submittedTags,
       primaryImageUrl: images[0]?.url ?? null,
       images: images.map((image, position) => ({ ...image, position })),
       sku: String(form.get('sku') ?? '').trim() || null,
-      concurrencyToken: isEditing ? product.concurrencyToken : null,
+      concurrencyToken: isEditing ? persisted.concurrencyToken : null,
       clientRequestId: isEditing ? null : clientRequestId,
     }
 
@@ -160,7 +178,7 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
           savedProduct = await api.put<ProductDetails>(`/api/products/${product.id}`, payload)
         } catch (reason) {
           const currentProduct = getCurrentProductFromConflict(reason)
-          if (!currentProduct || !sameEditableProduct(product, currentProduct)) throw reason
+          if (!currentProduct || !sameEditableProduct(persisted, currentProduct)) throw reason
           savedProduct = await api.put<ProductDetails>(`/api/products/${product.id}`, {
             ...payload,
             concurrencyToken: currentProduct.concurrencyToken,
@@ -168,6 +186,13 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
         }
       } else {
         savedProduct = await api.post<ProductDetails>('/api/products', payload)
+      }
+      if (isEditing && (savedProduct.syncWarning || savedProduct.syncState !== 'Synced')) {
+        setPersisted(savedProduct)
+        setError(`Đã lưu tại MTL. ${savedProduct.syncWarning || 'Chưa xác nhận được dữ liệu trên WooCommerce.'}`)
+        void queryClient.invalidateQueries({ queryKey: ['products'] })
+        void queryClient.invalidateQueries({ queryKey: ['product-filter-options'] })
+        return
       }
       onSaved(savedProduct, isEditing)
     } catch (reason) {
@@ -200,17 +225,17 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
     })
   }
 
-  function addTags(values: string[]) {
-    const normalized = values.map((value) => value.trim()).filter(Boolean)
-    if (normalized.length === 0) return
-    setTags((current) => {
-      const byName = new Map(current.map((tag) => [tag.name.toLocaleLowerCase('vi'), tag]))
-      normalized.forEach((name) => {
-        const key = name.toLocaleLowerCase('vi')
-        if (!byName.has(key)) byName.set(key, { name })
-      })
-      return [...byName.values()].slice(0, 50)
+  function mergeTags(values: string[]) {
+    const byName = new Map(tags.map((tag) => [tag.name.toLocaleLowerCase('vi'), tag]))
+    values.map((value) => value.trim()).filter(Boolean).forEach((name) => {
+      const key = name.toLocaleLowerCase('vi')
+      if (!byName.has(key)) byName.set(key, { name })
     })
+    return [...byName.values()].slice(0, 50)
+  }
+
+  function addTags(values: string[]) {
+    setTags(mergeTags(values))
     setTagInput('')
   }
 
@@ -258,21 +283,21 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
   }
 
   return <div className="modal-backdrop product-editor-backdrop" onMouseDown={onClose}>
-    <form className="product-editor-modal wordpress-editor" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
+    <form className="product-editor-modal wordpress-editor" role="dialog" aria-modal="true" aria-labelledby="product-editor-title" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
       <header className="product-editor-head wordpress-editor-head">
-        <div><span className="eyebrow accent">{isEditing ? 'CHỈNH SỬA SẢN PHẨM' : 'THÊM SẢN PHẨM MỚI'}</span><h2>{isEditing ? 'Sửa sản phẩm' : 'Thêm sản phẩm mới'}</h2></div>
+        <h2 id="product-editor-title">{isEditing ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm mới'}</h2>
         <div className="editor-head-actions">
           {product.wooPermalink && <a className="secondary-button" href={product.wooPermalink} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Xem sản phẩm</a>}
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Đóng"><X size={21} /></button>
+          <button type="submit" className="primary-button" disabled={saving || deleting}><Save size={17} /> {saving ? 'Đang lưu…' : isEditing ? 'Cập nhật' : 'Đăng sản phẩm'}</button>
+          <button type="button" className="secondary-button editor-close" disabled={saving || deleting} onClick={onClose}>Đóng</button>
         </div>
+        {error && <div role="alert" className="form-alert editor-alert">{error}</div>}
       </header>
-
-      {error && <div className="form-alert editor-alert">{error}</div>}
 
       <div className="product-editor-grid wordpress-editor-grid">
         <main className="product-editor-main">
           <section className="editor-title-block">
-            <input className="wordpress-title-input" name="name" value={title} onChange={(event) => { const nextTitle = event.target.value; setTitle(nextTitle); setSlug(createSeoSlug(nextTitle)) }} required autoFocus placeholder="Tên sản phẩm" aria-label="Tên sản phẩm" />
+            <input className="wordpress-title-input" name="name" value={title} onChange={(event) => { const nextTitle = event.target.value; setTitle(nextTitle); if (!isEditing && slug === createSeoSlug(title)) setSlug(createSeoSlug(nextTitle)) }} required autoFocus placeholder="Tên sản phẩm" aria-label="Tên sản phẩm" />
             <div className="product-permalink">
               <span>Đường dẫn:</span>
               <span className="product-permalink-prefix">{productPermalinkBase(product.wooPermalink)}/</span>
@@ -293,17 +318,17 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
               </nav>
               <div className="product-data-content">
                 <div className={`product-data-pane${dataTab === 'general' ? '' : ' is-hidden'}`} aria-hidden={dataTab !== 'general'}><div className="editor-form-grid three">
-                  <label className="editor-field"><span>Giá thông thường (₫)</span><input name="regularPrice" type="number" min="0" defaultValue={product.regularPrice ?? ''} /></label>
-                  <label className="editor-field"><span>Giá khuyến mãi (₫)</span><input name="salePrice" type="number" min="0" defaultValue={product.salePrice} required /></label>
-                  <label className="editor-field"><span>Giá vốn nội bộ (₫)</span><input name="costPrice" type="number" min="0" defaultValue={product.costPrice} /></label>
+                  <ProductPriceField name="regularPrice" label="Giá thông thường" initial={product.regularPrice ?? product.salePrice} />
+                  <ProductPriceField name="salePrice" label="Giá khuyến mãi" initial={product.regularPrice != null && product.regularPrice > product.salePrice ? product.salePrice : null} />
+                  <ProductPriceField name="costPrice" label="Giá vốn nội bộ" initial={product.costPrice} />
                 </div></div>
                 <div className={`product-data-pane${dataTab === 'inventory' ? '' : ' is-hidden'}`} aria-hidden={dataTab !== 'inventory'}><div className="editor-form-grid">
                   <label className="editor-field"><span>Mã sản phẩm (SKU)</span><input name="sku" defaultValue={product.sku} placeholder="Tự động tạo nếu để trống" /></label>
-                  <label className="editor-field"><span>Đơn vị tính</span><input name="unit" defaultValue={product.unit || 'Cái'} placeholder="Cái, Bộ, Chiếc…" /></label>
+                  <label className="editor-field"><span>Đơn vị tính nội bộ</span><input name="unit" defaultValue={product.unit || 'Cái'} placeholder="Cái, Bộ, Chiếc…" /></label>
                   <label className="editor-field"><span>Trạng thái kho</span><select name="availability" defaultValue={product.availability}><option value="InStock">Còn hàng</option><option value="OutOfStock">Hết hàng</option><option value="OnBackorder">Cho phép đặt trước</option></select></label>
                   <label className="editor-check full"><input type="checkbox" checked={trackInventory} onChange={(event) => setTrackInventory(event.target.checked)} /><span><strong>Quản lý số lượng tồn</strong><small>Đồng bộ số lượng cụ thể lên WooCommerce.</small></span></label>
                   {trackInventory && <label className="editor-field"><span>Số lượng tồn</span><input name="stockQuantity" type="number" min="0" step="1" defaultValue={product.stockQuantity} /></label>}
-                  {!trackInventory && <input name="stockQuantity" type="hidden" value="0" />}
+                  {!trackInventory && <input name="stockQuantity" type="hidden" value={product.stockQuantity} />}
                 </div></div>
               </div>
             </div>
@@ -337,11 +362,10 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
                 <input type="datetime-local" value={publishedAt} onChange={(event) => setPublishedAt(event.target.value)} aria-label="Ngày giờ xuất bản" />
               </label>
             </div>
-            <div className="woo-editor-state"><span className={product.syncState === 'Synced' ? 'connected' : ''} /><div><strong>{product.wooProductId ? `Woo #${product.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{product.syncState === 'Failed' ? 'Đồng bộ lỗi · Kiểm tra lại trên Woo' : product.syncState === 'Synced' ? 'Lần đồng bộ trước thành công' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
-            <div className="publish-actions">
-              {isEditing && <button type="button" className="publish-trash" onClick={() => void remove()} disabled={saving || deleting}><Trash2 size={15} /> {deleting ? 'Đang xóa…' : 'Bỏ vào thùng rác'}</button>}
-              <button className="primary-button editor-save" disabled={saving || deleting}><Save size={17} /> {saving ? 'Đang lưu…' : isEditing ? 'Cập nhật' : 'Đăng sản phẩm'}</button>
-            </div>
+            <div className="woo-editor-state"><span className={persisted.syncState === 'Synced' ? 'connected' : ''} /><div><strong>{persisted.wooProductId ? `Woo #${persisted.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{persisted.syncState === 'Failed' ? 'Đồng bộ lỗi · Kiểm tra lại trên Woo' : persisted.syncState === 'Synced' ? 'Lần đồng bộ trước thành công' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
+            {isEditing && <div className="publish-actions">
+              <button type="button" className="publish-trash" onClick={() => void remove()} disabled={saving || deleting}><Trash2 size={15} /> {deleting ? 'Đang xóa…' : 'Bỏ vào thùng rác'}</button>
+            </div>}
           </EditorSideCard>
 
           <EditorSideCard title="Thẻ sản phẩm" className="product-tags-card">
@@ -397,6 +421,7 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
           <EditorSideCard title="Thương hiệu sản phẩm">
             <label className="editor-field"><span>Thương hiệu</span><input name="brand" defaultValue={product.brand ?? ''} list="product-brands" placeholder="Ví dụ: Dell" /></label>
             <datalist id="product-brands">{filterOptions?.brands.map((item) => <option key={item.name} value={item.name} />)}</datalist>
+            {isEditing && <small className="editor-help">Khi đổi thương hiệu, nhập đúng tên đã có trên WooCommerce.</small>}
           </EditorSideCard>
 
           {!isEditing && <div className="editor-new-note"><PackagePlus size={19} /><span>Sản phẩm sẽ được tạo đồng thời trong MTL.V2 và WooCommerce.</span></div>}
@@ -606,6 +631,8 @@ function MediaLibraryDialog({ mode, selectedImages, onClose, onConfirm }: {
 
 function RichHtmlEditor({ label, value, onChange, minHeight }: { label: string; value: string; onChange: (value: string) => void; minHeight: number }) {
   const [mode, setMode] = useState<'visual' | 'code'>('visual')
+  // Only seed the DOM when entering visual mode. Replacing it on every keystroke loses the caret.
+  const [visualHtml, setVisualHtml] = useState(() => sanitizeRichHtml(value))
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false)
   const [selectedImage, setSelectedImage] = useState<{ index: number; width: string; alt: string } | null>(null)
   const visualRef = useRef<HTMLDivElement>(null)
@@ -699,7 +726,7 @@ function RichHtmlEditor({ label, value, onChange, minHeight }: { label: string; 
     <header className="rich-editor-head">
       <h3>{label}</h3>
       <div className="rich-editor-modes" role="tablist" aria-label={`Chế độ ${label}`}>
-        <button type="button" className={mode === 'visual' ? 'is-active' : ''} onClick={() => setMode('visual')} aria-selected={mode === 'visual'}>Trực quan</button>
+        <button type="button" className={mode === 'visual' ? 'is-active' : ''} onClick={() => { if (mode === 'code') setVisualHtml(sanitizeRichHtml(value)); setMode('visual') }} aria-selected={mode === 'visual'}>Trực quan</button>
         <button type="button" className={mode === 'code' ? 'is-active' : ''} onClick={() => setMode('code')} aria-selected={mode === 'code'}><Code2 size={14} /> Mã HTML</button>
       </div>
     </header>
@@ -731,7 +758,7 @@ function RichHtmlEditor({ label, value, onChange, minHeight }: { label: string; 
         <label className="rich-image-alt"><span>Văn bản thay thế</span><input value={selectedImage.alt} onChange={(event) => updateSelectedImage((image) => { image.alt = event.target.value })} /></label>
         <button type="button" className="rich-image-remove" onClick={removeSelectedImage}><Trash2 size={15} /> Xóa ảnh</button>
       </div>}
-      <div ref={visualRef} className="rich-editor-visual" style={{ minHeight }} contentEditable suppressContentEditableWarning dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }} onInput={(event) => onChange(event.currentTarget.innerHTML)} onClick={(event) => selectImage(event.target)} />
+      <div ref={visualRef} className="rich-editor-visual" style={{ minHeight }} contentEditable suppressContentEditableWarning dangerouslySetInnerHTML={{ __html: visualHtml }} onInput={(event) => onChange(event.currentTarget.innerHTML)} onClick={(event) => selectImage(event.target)} />
     </> : <>
       <textarea className="rich-editor-code" style={{ minHeight }} value={value} onChange={(event) => onChange(event.target.value)} spellCheck={false} aria-label={`Mã HTML ${label}`} />
       <small className="html-code-note"><Code2 size={13} /> Chỉnh trực tiếp HTML; chuyển sang “Trực quan” để xem kết quả đã render.</small>
@@ -761,6 +788,26 @@ function imageKey(image: ProductImage) {
 
 function mediaKey(item: MediaItem) {
   return item.id ? `id:${item.id}` : `url:${item.url}`
+}
+
+const vnd = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
+
+function ProductPriceField({ name, label, initial }: { name: string; label: string; initial: number | null }) {
+  const [amount, setAmount] = useState(initial)
+  return <label className="editor-field product-price-field">
+    <span>{label}</span>
+    <span className="product-price-input">
+      <input type="text" inputMode="numeric" aria-label={label} value={amount == null ? '' : vnd.format(amount)}
+        placeholder={name === 'salePrice' ? 'Không giảm giá' : '0'}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          const raw = event.target.value.replace(/[.\s₫]/g, '')
+          if (/^\d{0,12}$/.test(raw)) setAmount(raw ? Number(raw) : null)
+        }} />
+      <span aria-hidden="true">₫</span>
+    </span>
+    <input type="hidden" name={name} value={amount ?? ''} />
+  </label>
 }
 
 function nullableNumber(value: FormDataEntryValue | null) {
