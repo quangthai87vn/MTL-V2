@@ -1,3 +1,4 @@
+import { currency } from '../lib/displayFormat'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Download, Printer } from 'lucide-react'
@@ -57,7 +58,7 @@ export function ReportPanels({panel,title,closing}:{panel:Panel;title:string;clo
       <ReportOutput title={title} load={async()=>({...panel,metrics:diff==null?panel.metrics:[...panel.metrics,
         {label:'Tiền đầu kỳ',value:Number(opening),unit:'₫'},{label:'Tiền kiểm đếm',value:Number(counted),unit:'₫'},
         {label:'Chênh lệch quỹ',value:diff,unit:'₫'}]})}/></div>
-    <div className="rp-metrics">{panel.metrics.map((m,i)=><article key={i}><span>{m.label}</span><strong>{show(m.value)} {m.value!=null&&m.unit}</strong>{m.hint&&<small>{m.hint}</small>}</article>)}</div>
+    <div className="rp-metrics">{panel.metrics.map((m,i)=><article key={i}><span>{m.label}</span><strong className={m.unit==='₫'?'money-value':undefined}>{m.unit==='₫' && typeof m.value==='number' ? currency.format(m.value) : <>{show(m.value)} {m.value!=null&&m.unit}</>}</strong>{m.hint&&<small>{m.hint}</small>}</article>)}</div>
     {closing&&typeof cash==='number'&&<div className="panel rp-cash">
       <div><b>Kiểm đếm tiền mặt</b><small>Chỉ dùng để đối chiếu và in, không ghi sổ.</small></div>
       <label>Đầu kỳ (₫)<input inputMode="numeric" value={opening} onChange={e=>setOpening(e.target.value.replace(/\D/g,''))}/></label>

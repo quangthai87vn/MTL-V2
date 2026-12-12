@@ -6,7 +6,7 @@ import {
   LayoutDashboard,
   KeyRound,
   LogOut,
-  Menu,
+  Menu, PanelLeftClose, PanelLeftOpen,
   PackageSearch,
   PackageOpen,
   ReceiptText,
@@ -19,6 +19,7 @@ import {
 import { useState, type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
+import { ReleaseInfo } from './ReleaseInfo'
 
 type NavItem = {
   label: string
@@ -45,9 +46,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const { user, logout, hasPermission } = useAuth()
+  const navKey = 'navigation-hidden:'+user?.companyId+':'+user?.id
+  const [hidden, setHidden] = useState(()=>{
+    try { return localStorage.getItem(navKey)==='true' } catch { return false }
+  })
+  function toggleNavigation(){
+    setHidden(!hidden)
+    try { localStorage.setItem(navKey,String(!hidden)) } catch { /* Keep the session preference. */ }
+  }
 
   return (
-    <div className="app-shell">
+    <div className={hidden?'app-shell nav-hidden':'app-shell'} onKeyDown={event=>{
+      if(event.key==='Escape'){setMenuOpen(false);setProfileOpen(false)}
+    }}>
       <a className="skip-content" href="#workspace-content">Đến nội dung chính</a>
       <aside id="workspace-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}>
         <div className="brand">
@@ -81,11 +92,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div className="sidebar-foot">
-          <span className="system-dot" />
-          <div>
+          <div className="sidebar-status">
+            <span className="system-dot" />
             <strong>Hệ thống hoạt động</strong>
-            <small>Đồng bộ bảo mật</small>
           </div>
+          <ReleaseInfo />
         </div>
       </aside>
 
@@ -93,6 +104,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <div className="app-main">
         <header className="topbar">
+          <button className="icon-button desktop-nav-toggle" onClick={toggleNavigation}
+            aria-controls="workspace-navigation" aria-expanded={!hidden} title={hidden?'Hiện menu':'Ẩn menu'}>
+            {hidden?<PanelLeftOpen size={20}/>:<PanelLeftClose size={20}/>}
+          </button>
           <button className="icon-button mobile-menu" onClick={() => setMenuOpen(true)} aria-controls="workspace-navigation" aria-expanded={menuOpen} aria-label="Mở menu">
             <Menu size={22} />
           </button>
@@ -121,6 +136,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button onClick={() => void logout()}>
                   <LogOut size={17} /> Đăng xuất
                 </button>
+                <ReleaseInfo />
               </div>
             )}
           </div>

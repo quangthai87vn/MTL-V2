@@ -1,0 +1,300 @@
+/* Shared screen styles. Receipt templates and print sheets keep their own layout. */
+@media screen {
+  :root {
+    --ink:#182536;
+    --muted:#526177;
+    --line:#dfe5eb;
+    --canvas:#f5f6f8;
+    --red:#ce1c2e;
+    --money:#bd1521;
+    --sidebar:#141b26;
+    --sidebar-soft:#202b3a;
+    --radius:8px;
+    --nav-width:216px;
+    color:var(--ink);
+  }
+  .sidebar { width:var(--nav-width); box-shadow:none }
+  .brand { min-height:56px; padding:10px 14px; gap:10px }
+  .brand-mark { width:36px; height:36px; flex-basis:36px; border-radius:7px }
+  .main-nav { padding:14px 8px }
+  .nav-item { color:#c2cbd8; border-radius:6px; min-height:40px }
+  .nav-item:hover,.nav-item.is-active { background:var(--sidebar-soft); color:white }
+  .nav-item.is-active { box-shadow:inset 3px 0 #ff5261 }
+  .sidebar-foot { margin:8px; padding:10px; border-radius:6px; flex-direction:column; align-items:stretch; gap:6px }
+  .sidebar-status { display:flex; align-items:center; gap:8px }
+  .release-info { display:flex; flex-wrap:wrap; gap:2px 12px; color:var(--muted); font-size:12px; line-height:1.5; font-variant-numeric:tabular-nums }
+  .release-info b { color:var(--ink) }
+  .release-info time { white-space:nowrap }
+  .sidebar .release-info { color:#c2cbd8 }
+  .sidebar .release-info b { color:white }
+  .profile-menu .release-info { border-top:1px solid var(--line); padding:10px 10px 2px }
+  .login-card .release-info { justify-content:center; border-top:1px solid var(--line); padding-top:12px }
+  .system-dot { box-shadow:none }
+  .topbar { height:56px; background:white; padding-inline:22px; gap:12px; backdrop-filter:none; justify-content:flex-start }
+  .topbar-context .topbar-label { display:none }
+  .profile-wrap { margin-left:auto }
+  .profile-menu { box-shadow:none; border:1px solid var(--line); border-radius:var(--radius) }
+  .page-content { padding:20px 22px 36px; min-height:calc(100vh - 56px) }
+  .page-content .page-header { align-items:center; gap:12px; margin-bottom:16px }
+  .page-content :is(.page-header,.mk,.ai-settings) h1 { margin:0; font-size:26px; letter-spacing:-.025em; line-height:1.25; color:var(--ink) }
+  .page-header .eyebrow { display:none }
+  .page-header p { margin:4px 0 0; color:var(--muted); font-size:13px; line-height:1.45 }
+  .page-actions { gap:8px; flex-wrap:wrap }
+  .page-actions :is(button,a),.primary-button,.secondary-button { min-height:38px; border-radius:6px; box-shadow:none }
+  .primary-button:hover,.secondary-button:hover { transform:none; box-shadow:none }
+  .panel,.modal-card,.product-card,.employee-summary-grid article,.settings-nav,.rp-tabs,.rp-grid nav,
+  .ai-settings :is(section,footer),.mk :is(.mk-board,.mk-stats button,.mk-cards article),
+  .page-content :is(.product-card,.dashboard-stat,.revenue-card,.report-card,.employee-summary-grid article) {
+    border-radius:var(--radius); box-shadow:none; border-color:var(--line);
+  }
+  .page-content :is(.sales-toolbar,.product-toolbar,.purchase-toolbar,.tradein-toolbar,.employee-toolbar,.customer-filter-toolbar) {
+    padding:12px; gap:8px; align-items:center; flex-wrap:wrap; background:white;
+  }
+  .page-content :is(.search-box,.search-box input) { min-width:0 }
+  .page-content :is(.sales-toolbar,.product-toolbar,.purchase-toolbar,.tradein-toolbar,.employee-toolbar) :is(.search-box,button,select,input[type=date]) {
+    min-height:38px; height:40px; border-radius:6px; font-size:13px;
+  }
+  .page-content .search-box input { font-size:14px }
+  .page-content .search-box:focus-within { outline:2px solid #2563bc; outline-offset:1px; box-shadow:none }
+  .page-content :is(.invoice-metrics,.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid,.rp-metrics) {
+    gap:10px; margin-bottom:14px;
+  }
+  :is(.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid,.rp-metrics) article {
+    background:white; border:1px solid var(--line); padding:14px; gap:10px; border-radius:var(--radius); box-shadow:none; min-width:0;
+  }
+  :is(.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid,.rp-metrics) article strong { font-size:19px; font-variant-numeric:tabular-nums }
+  :is(.purchase-metric-icon,.tradein-metric-icon,.report-metric-icon) { border-radius:6px }
+  .page-content .data-table { color:var(--ink); font-variant-numeric:tabular-nums }
+  .page-content .data-table th { background:#f6f8fb; color:#43536b; font-weight:600; font-size:13px; text-transform:none; letter-spacing:0 }
+  .data-table :is(th,td) { border-color:#e7ebf0 }
+  .page-content .data-table tbody :is(.tradein-row,.purchase-row,.product-row)>td { background:white }
+  .page-content .data-table tbody tr:hover>td { background:#f3f7fc }
+  .page-content .status-badge { border-radius:5px; font-size:12px; font-weight:600; line-height:1.4 }
+  .page-content .pagination-bar { padding:10px 14px; gap:10px; flex-wrap:wrap; background:white }
+  .pagination button { border-radius:5px; box-shadow:none }
+  .page-content :is(.invoice-money,.sale-price,.invoice-sums b.invoice-money,.revenue-card>strong,.report-bank-copy b,.money-value),
+  .record-table td:is(.money,.collected-money,.outstanding-money,.muted-money),
+  .purchase-metrics article:nth-child(-n+3) strong,.tradein-metrics article:nth-child(-n+2) strong,
+  .report-table td.money,.purchase-totals b {
+    font-variant-numeric:tabular-nums; color:var(--money); font-weight:700;
+  }
+  .record-table td:is(.money,.collected-money,.outstanding-money,.muted-money),.record-table th.money-head { text-align:right; white-space:nowrap }
+  .page-content .record-table thead th { position:sticky; top:0; z-index:1 }
+  .data-table-wrap:has(.record-table) { max-height:70vh; overflow:auto }
+  /* Invoices */
+  .invoice-index .invoice-tabs-quick { gap:12px; padding:8px 12px }
+  .invoice-tabs-quick [role=group],.invoice-columns [role=group],.applied-filters { display:flex; align-items:center; flex-wrap:wrap; gap:4px }
+  .invoice-tabs-quick [role=group]+[role=group] { border-left:1px solid var(--line); padding-left:12px }
+  .invoice-tabs-quick select { max-width:180px; padding:7px 4px; background:white; color:#364761; border:1px solid var(--line); border-radius:6px; font-size:13px }
+  .invoice-tabs-quick select:has(option:checked:not([value=""])) { background:#fff0f1; color:var(--red-dark) }
+  .invoice-columns [role=group] { width:100%; gap:8px; font-size:13px }
+  .invoice-columns [role=group] button,.applied-filters button { display:flex; align-items:center; gap:6px; border:0; padding:7px 10px; border-radius:5px; background:#edf4ff; color:#174886; font-size:13px }
+  .invoice-columns [role=group] button:hover,.applied-filters button:hover { background:#dbeafe }
+  .applied-filters { padding:0 12px 10px }
+  .invoice-index .phone-layout { display:none }
+  .invoice-note summary { cursor:pointer; color:#34587e; line-height:1.45 }
+  .invoice-note[open] summary span:first-child,.invoice-note:not([open]) summary span:last-child { display:none }
+  .invoice-index .ic-purpose { overflow-wrap:anywhere }
+  .invoice-index .ic-debt .invoice-money { color:var(--money) }
+  .invoice-index .sales-table-wrap { scroll-padding-inline-start:282px }
+  /* Catalog and working forms */
+  .product-card:hover,.product-card.is-selected,.view-switcher button.is-active { box-shadow:none; transform:none }
+  .product-card-media,.editor-image-preview { background:#f7f9fb }
+  .page-content .catalog-shortcuts button,.page-content .employee-tabs button,.rp-tabs button { border-radius:6px }
+  .modal-backdrop,.media-modal-backdrop { backdrop-filter:none; background:rgb(15 23 42 / 46%) }
+  body:has(.modal-backdrop,.media-modal-backdrop,dialog[open],.invoice-workspace) { overflow:hidden }
+  .modal-card,.product-editor-head,.tradein-editor-head,.invoice-workspace>header,.ai-settings footer,.wordpress-editor-head { box-shadow:none }
+  :is(.modal-backdrop,.invoice-workspace) :is(.panel,.purchase-form-card,.tradein-form-card,.tradein-summary-card,.sales-section,.sales-summary-card,.summary-payment-card,.editor-card,.wordpress-box,.repair-device-card,.modal-card) {
+    box-shadow:none; border-radius:var(--radius);
+  }
+  .sales-editor,.tradein-editor,.purchase-editor,.product-editor-modal { box-shadow:none; background:var(--canvas) }
+  .purchase-editor,.tradein-editor { border-radius:var(--radius) }
+  .sales-editor .invoice-workspace .sales-editor-summary { position:static; max-height:none; overflow:visible }
+  .sales-editor .sales-editor-head,.product-editor-modal .wordpress-editor-head,.tradein-editor-head,.purchase-editor>header {
+    background:white; backdrop-filter:none; min-height:68px; padding:12px 18px; border-bottom:1px solid var(--line);
+  }
+  .sales-editor,.product-editor-modal { scroll-padding-top:108px; overscroll-behavior:contain }
+  .editor-head-actions .primary-button,.modal-actions .primary-button:has(.lucide-save) { background:#087456; border-color:#087456 }
+  .editor-head-actions .editor-close { background:var(--red); border-color:var(--red); color:white }
+  .editor-head-actions .editor-close:hover { background:var(--red-dark); color:white }
+  .customer-editor-dialog .modal-actions { position:sticky; bottom:-24px; background:white; padding:12px 0; z-index:2 }
+  .customer-editor-dialog { scroll-padding-bottom:90px }
+  :is(.purchase-editor>footer,.tradein-editor-head,.publish-actions,.modal-card form) .primary-button:has(.lucide-save) { background:#087456; border-color:#087456 }
+  :is(.purchase-editor>footer,.tradein-editor-head,.publish-actions,.modal-card form) .primary-button:has(.lucide-save):hover { background:#065d47 }
+  :is(.tradein-editor-head,.purchase-editor>footer) .secondary-button { background:var(--red); border-color:var(--red); color:white }
+  :is(.tradein-editor-head,.purchase-editor>footer) .secondary-button:hover { background:var(--red-dark) }
+  .login-story { background:#141b26 }
+  .login-story::before,.login-story::after { display:none }
+  .password-page { background:var(--canvas) }
+  .login-card,.password-card,.login-icon,.loader-mark { border-radius:var(--radius); box-shadow:none }
+  .dashboard-page .revenue-card { background:white; color:var(--ink); border:1px solid var(--line) }
+  .revenue-card :is(span,small,.revenue-card-foot) { color:var(--muted) }
+  .revenue-card .revenue-mark { background:#fff0f1; color:var(--red-dark) }
+  .revenue-card-foot { border-color:var(--line) }
+  .revenue-card>strong { overflow-wrap:anywhere }
+  .report-control-top,.report-control-actions,.reports-page .report-presets { flex-wrap:wrap }
+  .reports-page .rp-tabs,.reports-page>.rp-top { margin-bottom:12px }
+  .reports-page .rp-top .page-header { margin-bottom:0 }
+  .reports-page :is(.report-presets,.report-grouping) button { box-shadow:none }
+  .page-content :is(.purchase-metrics,.tradein-metrics,.employee-summary-grid,.report-metrics) article { min-height:0 }
+  .page-content :is(.purchase-metrics,.tradein-metrics,.employee-summary-grid,.report-metrics) article small { color:var(--muted); font-size:12px; letter-spacing:0; text-transform:none }
+  .settings-form .primary-button:has(.lucide-save) { background:#087456; border-color:#087456 }
+  .settings-unsaved { color:#824600; background:#fff6dd; padding:10px 12px; font-size:14px; border-radius:6px }
+  .mk nav.studio-steps,.mk-overlay>form,.mk-overlay>section,.mk .studio-guide,.mk .vs-tools { border-radius:var(--radius) }
+  .dashboard-page .quick-actions a { border-radius:6px }
+  .mk :is(button,input,select),.ai-settings :is(button,input,select) { border-radius:6px; box-shadow:none }
+  .mk .mk-board,.mk .mk-stats button,.mk .mk-cards article { border-radius:var(--radius); box-shadow:none }
+  .mk-stats button:hover { border-color:#94a3b8 }
+  .ai-settings footer { bottom:0; border-bottom:0; border-radius:8px 8px 0 0 }
+}
+@media screen and (min-width:901px) {
+  .app-main { margin-left:var(--nav-width); width:calc(100% - var(--nav-width)) }
+  .nav-hidden .sidebar,.topbar .mobile-menu,.sidebar .sidebar-close,.sidebar-backdrop { display:none }
+  .nav-hidden .app-main { margin-left:0; width:100% }
+  .invoice-index .sales-table tr>:nth-child(2) { position:sticky; left:112px; z-index:2; border-right:1px solid var(--line) }
+  .invoice-index .sales-table thead tr>th.ic-number { z-index:4 }
+  .invoice-index .sales-table tr>td.sales-actions-column,.invoice-index .sales-table tr>th.sales-actions-column { left:0 }
+}
+@media screen and (min-width:768px) and (max-width:1679px) {
+  .invoice-index.compact .sales-table .status-badge { font-size:11px; padding:4px 6px }
+  .invoice-index.compact .sales-table .row-state .ic-state { flex:1 1 80px }
+  .invoice-index.compact .sales-table .row-state .row-next { min-height:27px; padding-inline:7px }
+  .invoice-index.compact .sales-table .ic-picked { line-height:1.45 }
+  .invoice-index.compact .sales-table .payment-method-badge { padding:4px; font-size:10px }
+}
+@media screen and (max-width:900px) {
+  .topbar .desktop-nav-toggle { display:none }
+  .sidebar { width:min(300px,90vw) }
+  .page-content { padding:14px }
+  .topbar { padding-inline:12px }
+  .invoice-index .sales-table-wrap { scroll-padding-inline-start:0 }
+  .page-content .page-header { flex-wrap:wrap; align-items:flex-start }
+}
+@media screen and (max-width:767px) {
+  .topbar .topbar-context { display:block }
+  .employee-summary-grid .employee-summary-icon { display:none }
+  .settings-grid .settings-nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding:6px }
+  .settings-grid .settings-nav button { min-height:44px; font-size:13px; padding:6px; gap:5px }
+  .settings-grid .settings-nav svg { width:16px; flex:none }
+  .mk nav.studio-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(95px,1fr)); gap:4px }
+  .mk .studio-steps button { flex-direction:row; gap:4px; min-width:0; min-height:44px; font-size:12px }
+  .mk .studio-steps b { width:20px; height:20px; flex:none }
+  .ai-settings header { font-size:13px }
+  .reports-page .report-control-top { gap:8px; padding:8px }
+  .reports-page .report-presets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); width:100% }
+  .reports-page .report-presets button { padding:4px 2px; min-height:40px; white-space:normal }
+  .reports-page .report-control-actions { flex-direction:row; gap:6px }
+  .reports-page .report-control-actions .report-grouping { flex:auto }
+  .reports-page .report-control-actions .report-filter-toggle { width:auto }
+  .reports-page .rp-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:4px; gap:2px }
+  .reports-page .rp-tabs button { font-size:13px; padding:4px }
+  .page-content { padding:12px 10px 28px }
+  .page-content :is(.page-header,.mk,.ai-settings) h1 { font-size:22px }
+  .page-header .page-actions { display:flex; width:100%; gap:6px; flex-wrap:wrap }
+  .page-header .page-actions :is(a,button) { min-height:44px; padding:8px 10px; flex:1 1 auto; font-size:13px }
+  .page-content :is(.invoice-metrics,.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid,.rp-metrics) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-bottom:10px;
+  }
+  .page-content :is(.invoice-metrics button,.purchase-metrics article,.tradein-metrics article,.report-metrics article,.employee-summary-grid article,.rp-metrics article) {
+    min-width:0; padding:10px; display:flex; align-items:start; flex-direction:column; gap:4px; overflow-wrap:anywhere;
+  }
+  :is(.invoice-metrics,.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid) :is(svg,.purchase-metric-icon,.tradein-metric-icon,.report-metric-icon) { display:none }
+  .page-content :is(.invoice-metrics,.purchase-metrics,.tradein-metrics,.report-metrics,.employee-summary-grid,.rp-metrics) :is(article strong,button strong) {
+    font-size:clamp(13px,3.7vw,17px); white-space:normal; line-height:1.35;
+  }
+  .page-content :is(.sales-toolbar,.employee-toolbar,.product-toolbar,.tradein-toolbar,.purchase-toolbar) { padding:8px; gap:6px; display:flex; flex-wrap:wrap }
+  .page-content :is(.sales-toolbar,.employee-toolbar,.product-toolbar,.tradein-toolbar,.purchase-toolbar) .search-box { flex:1 1 100%; width:100%; height:44px }
+  .page-content .search-box input { font-size:16px }
+  .page-content .sales-toolbar :is(button,select) { padding-inline:8px; min-height:44px; min-width:0; flex:auto }
+  .page-header .page-actions .sales-catalog { flex:0 0 44px; padding-inline:6px }
+  .sales-catalog span { display:none }
+  .page-header:has(~ .invoice-index) .page-actions .primary-button { min-width:0; flex:1 1 90px }
+  .invoice-index .invoice-tabs-quick { flex-wrap:wrap; gap:2px; padding:4px; overflow:visible }
+  .invoice-tabs-quick [role=group] { flex:1 0 100%; gap:2px }
+  .invoice-tabs-quick [role=group]+[role=group] { border-left:none; padding:0; border-top:1px solid var(--line) }
+  .invoice-index .invoice-tabs-quick button { flex:1 1 auto; min-height:44px; padding:5px 6px; font-size:12px }
+  .invoice-tabs-quick [role=group]+[role=group] small { display:none }
+  .invoice-tabs-quick select { max-width:100%; min-height:40px; flex:auto }
+  .invoice-index .invoice-tabs-quick button { text-align:center }
+  .invoice-index .sales-toolbar .sales-total { margin-left:auto }
+  .invoice-index.phone-cards .sales-toolbar .sales-total { display:none }
+  .invoice-index.phone-cards .sales-toolbar .sales-search { flex-basis:100% }
+  .page-content .invoice-metrics button { gap:0; padding:8px }
+  .invoice-metrics button small { font-size:11px }
+  .invoice-index .phone-layout { display:inline-flex }
+  .invoice-index.phone-cards :is(.column-toggle,.invoice-columns,.table-density) { display:none }
+  .invoice-index .invoice-sums { display:flex; flex-wrap:wrap; font-size:12px; gap:10px }
+  .invoice-index .invoice-sums span { flex:1 1 44% }
+  .invoice-index .invoice-sums b { display:block; margin:3px 0 0 }
+  .page-content .pagination-bar { padding:10px; justify-content:center }
+  .pagination-bar .pagination { flex-wrap:wrap }
+  .page-content :is(.employee-tabs,.rp-tabs,.catalog-shortcuts) { max-width:100%; overflow:auto }
+  .product-toolbar-right,.employee-filters,.tradein-toolbar select,.purchase-toolbar select { max-width:100%; flex-wrap:wrap }
+  .page-content .product-toolbar .product-toolbar-right { display:flex; align-items:center; flex-direction:row; flex:1 1 100%; gap:6px }
+  .product-toolbar-right .view-switcher { display:flex; flex-wrap:wrap; flex:auto }
+  .product-toolbar-right .view-switcher button { flex:auto; white-space:nowrap }
+  .product-toolbar-right .product-total { flex-basis:100%; text-align:left }
+  .page-content .employee-filters { display:flex; flex-direction:row; gap:6px; width:100% }
+  .page-content .employee-filters select { flex:1 1 140px; min-width:0; padding:0 6px }
+  .page-content .purchase-toolbar { flex-direction:row }
+  .page-content .purchase-toolbar select { flex:1 1 150px; width:auto; min-width:0; padding:0 6px; border:1px solid var(--line) }
+  .page-content .product-card-media { aspect-ratio:16/10 }
+  .page-content .product-card-media img { object-fit:contain }
+  .reports-page .report-metrics article:last-child { grid-column:1/-1 }
+  .page-content .report-metrics article p { font-size:12px; color:var(--muted) }
+  .page-content .record-table tbody tr>td[data-label="Thao tác"] { display:flex; align-items:center; justify-content:flex-end; border-top:1px solid var(--line) }
+  .page-content .record-table .tradein-row td small { display:block }
+  .tradein-editor-head,.sales-editor .sales-editor-head,.product-editor-modal .wordpress-editor-head { flex-wrap:wrap; padding:10px; gap:8px }
+  .sales-editor .sales-editor-head h2,.product-editor-modal .wordpress-editor-head h2,.tradein-editor-head h2 { font-size:21px }
+  .sales-editor .sales-editor-head>div:last-child { gap:6px; justify-content:flex-start }
+  .sales-editor .sales-editor-head button { padding:7px 8px; white-space:normal; min-width:0; font-size:13px; flex:1 1 auto }
+  .sales-editor .sales-editor-head button svg { display:none }
+  .sales-editor,.tradein-editor,.purchase-editor { height:100dvh; border-radius:0 }
+  .tradein-editor-layout,.purchase-editor-body { padding:10px }
+  @media (min-height:650px) {
+    .sales-editor .sales-editor-head { position:sticky; top:0 }
+    .sales-editor { scroll-padding-top:170px }
+  }
+  .tradein-editor-head>div:last-child { display:flex; flex-wrap:wrap; gap:6px }
+  .tradein-editor-head button,.purchase-editor>footer button { padding:8px; min-height:44px }
+  /* Reuse the table actions and permissions in compact cards. */
+  .invoice-index.phone-cards .sales-table-wrap,.data-table-wrap:has(.record-table) {
+    max-height:none; overflow:visible; background:var(--canvas); padding-block:8px;
+  }
+  :is(.phone-cards .sales-table,.record-table),
+  :is(.phone-cards .sales-table,.record-table) :is(tbody,tr,td) {
+    display:block; width:100%; min-width:0 !important; max-width:none; height:auto; white-space:normal;
+  }
+  :is(.phone-cards .sales-table,.record-table) :is(thead,colgroup) { display:none }
+  :is(.phone-cards .sales-table,.record-table) tbody { display:grid; gap:8px }
+  .phone-cards .sales-table tbody tr,.page-content .record-table tbody tr {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:4px 8px;
+    background:var(--row,white); border:1px solid var(--line); border-radius:var(--radius); padding:10px;
+  }
+  .invoice-index.phone-cards .sales-table tbody tr.sales-invoice-row { border-left:3px solid var(--edge) }
+  .invoice-index.phone-cards .sales-table tbody tr.sales-invoice-row>td,
+  .page-content .record-table tbody tr>td {
+    grid-column:1/-1; position:static; z-index:auto; padding:2px 0; height:auto; min-width:0; width:100%;
+    background:transparent; border:none; font-size:13px; box-shadow:none; text-align:left; overflow-wrap:anywhere; white-space:normal;
+  }
+  .invoice-index.phone-cards .sales-table tbody tr.sales-invoice-row>td:is(.ic-total,.ic-debt),
+  .page-content .record-table tbody tr>td:is(.money,.collected-money,.outstanding-money,.muted-money) { grid-column:auto; align-self:start; font-size:15px }
+  .invoice-index.phone-cards .sales-table td.ic-total small { display:none }
+  .invoice-index.phone-cards .sales-table td.ic-debt .ic-link { min-height:auto }
+  :is(.phone-cards .sales-table,.record-table) td[data-label]::before {
+    content:attr(data-label); display:block; color:var(--muted); font-size:12px; font-weight:500; line-height:1.5;
+  }
+  .invoice-index.phone-cards .sales-table tbody tr.sales-invoice-row>td.sales-actions-column,
+  .record-table td[data-label="Thao tác"] { order:10; display:flex; justify-content:flex-end; border-top:1px solid var(--line); gap:6px }
+  .page-content .record-table td[data-label="Thao tác"]::before { display:none }
+  .record-table td .table-subline { display:block; margin-top:3px }
+  .invoice-index.phone-cards .sales-table .sales-actions-column .icon-button,
+  .record-table :is(.row-actions,.invoice-row-actions) .icon-button,.phone-cards .row-next { min-height:44px; min-width:44px }
+  .invoice-index.phone-cards .row-next { padding-inline:14px; font-size:14px }
+  .invoice-index.phone-cards .client-cell .phone-history { display:inline; margin-left:8px }
+  .invoice-index.phone-cards .ic-link small { display:inline; margin-left:6px }
+  .invoice-index.phone-cards .sales-table td:is(.ic-picked,.ic-method)::before { display:inline-block; min-width:118px }
+  .invoice-index.phone-cards .sales-table td.ic-purpose-cell { color:var(--muted) }
+  .invoice-index.phone-cards .ic-purpose { display:block }
+  .record-table .person-cell { min-width:0; overflow-wrap:anywhere }
+}

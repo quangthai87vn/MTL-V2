@@ -1,3 +1,4 @@
+import { currency, dateFormat } from '../lib/displayFormat'
 import { MarketingLink } from '../components/MarketingLink'
 import {
   AlertTriangle,
@@ -35,8 +36,6 @@ import { StatusBadge } from '../components/StatusBadge'
 import { api } from '../lib/api'
 import type { BulkProductResult, PagedResult, Product, ProductDetails, ProductFilterOptions } from '../types'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const dateFormat = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' })
 
 type ViewMode = 'grid' | 'card'
 type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
@@ -44,7 +43,10 @@ type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 export function ProductsPage() {
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search.trim())
-  const [viewMode, setViewMode] = useState<ViewMode>(() => localStorage.getItem('mtl-products-view') === 'card' ? 'card' : 'grid')
+  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+    const saved = localStorage.getItem('mtl-products-view')
+    return saved==='card' || (!saved && window.innerWidth<768) ? 'card' : 'grid'
+  })
   const [stock, setStock] = useState<StockFilter>('all')
   const [status, setStatus] = useState('')
   const [syncState, setSyncState] = useState('')
@@ -318,7 +320,7 @@ export function ProductsPage() {
             setSaveWarning(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2. ${savedProduct.syncWarning}`)
           } else {
             setSaveWarning('')
-            setSaveNotice(wasEditing ? `Đã cập nhật “${savedProduct.name}” thành công.` : `Đã thêm “${savedProduct.name}” thành công.`)
+            setSaveNotice(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2 · WooCommerce — ${syncLabel(savedProduct.syncState)}`)
           }
           void queryClient.invalidateQueries({ queryKey: ['products'] })
           void queryClient.invalidateQueries({ queryKey: ['product-filter-options'] })

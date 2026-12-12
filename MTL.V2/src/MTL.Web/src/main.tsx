@@ -5,6 +5,7 @@ import { BrowserRouter } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { App } from './App'
 import './styles.css'
+import './flat.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

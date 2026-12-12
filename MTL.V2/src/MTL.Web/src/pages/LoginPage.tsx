@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, LockKeyhole, PackageCheck, ShieldCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
+import { ReleaseInfo } from '../components/ReleaseInfo'
 
 export function LoginPage() {
   const { login } = useAuth()
@@ -65,6 +66,7 @@ export function LoginPage() {
             {submitting ? 'Đang xác thực…' : 'Đăng nhập'} <ArrowRight size={18} />
           </button>
           <small className="security-note">Phiên làm việc được bảo vệ bằng cookie HttpOnly và CSRF token.</small>
+          <ReleaseInfo />
         </form>
       </section>
     </div>

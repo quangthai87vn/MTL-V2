@@ -1,3 +1,4 @@
+import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, Eye, FileText, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
@@ -8,8 +9,6 @@ import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDial
 import { api } from '../lib/api'
 import type { Customer, CustomerFilterOptions, CustomerLookup, PagedResult } from '../types'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 
 export function CustomersPage() {
   const [search, setSearch] = useState('')
@@ -119,20 +118,20 @@ export function CustomersPage() {
           <label className="sales-filter-field"><span>Lần mua đến ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseTo} onChange={(event) => { setLastPurchaseTo(event.target.value); setPage(1) }} /></label>
         </div>
       </div>}
-      <div className="data-table-wrap customer-table-wrap"><table className="data-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Địa chỉ</th><th>CCCD</th><th>Hóa đơn mua</th><th>Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
+      <div className="data-table-wrap customer-table-wrap"><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Địa chỉ</th><th>CCCD</th><th>Hóa đơn mua</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
         {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
         {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}
         {query.data?.items.map((customer) => <tr key={customer.id} className={canManage ? 'customer-row-clickable' : undefined} onClick={() => openEditor(customer.id)} onKeyDown={(event) => { if (canManage && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEditor(customer.id) } }} tabIndex={canManage ? 0 : undefined}>
-          <td><div className="person-cell"><span className="avatar light">{customer.fullName.slice(0, 1)}</span><span><strong>{customer.fullName}</strong><small>{customer.code}</small></span></div></td>
-          <td><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>
-          <td><span className="customer-address-cell">{customer.address || '—'}</span></td>
-          <td>{customer.citizenId || '—'}</td>
-          <td>{(customer.invoiceCount ?? 0) > 0 ? <button type="button" className="customer-invoice-link" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }}><FileText size={15} /> {customer.invoiceCount} hóa đơn <Eye size={14} /></button> : <span className="customer-no-invoices">Chưa mua hàng</span>}</td>
-          <td className="money">{currency.format(customer.totalSpent)}</td>
-          <td>{customer.lastPurchaseAtUtc ? new Date(customer.lastPurchaseAtUtc).toLocaleDateString('vi-VN') : '—'}</td>
-          <td><span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span></td>
-          <td><span className="date-cell">{customer.updatedAtUtc ? dateTime.format(new Date(customer.updatedAtUtc)) : '—'}</span></td>
-          <td><div className="row-actions">{(customer.invoiceCount ?? 0) > 0 && <button type="button" className="icon-button customer-history-button" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }} aria-label={`Xem hóa đơn của ${customer.fullName}`}><Eye size={17} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
+          <td data-label="Khách hàng"><div className="person-cell"><span className="avatar light">{customer.fullName.slice(0, 1)}</span><span><strong>{customer.fullName}</strong><small>{customer.code}</small></span></div></td>
+          <td data-label="Liên hệ"><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>
+          <td data-label="Địa chỉ"><span className="customer-address-cell">{customer.address || '—'}</span></td>
+          <td data-label="CCCD">{customer.citizenId || '—'}</td>
+          <td data-label="Hóa đơn mua">{(customer.invoiceCount ?? 0) > 0 ? <button type="button" className="customer-invoice-link" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }}><FileText size={15} /> {customer.invoiceCount} hóa đơn <Eye size={14} /></button> : <span className="customer-no-invoices">Chưa mua hàng</span>}</td>
+          <td data-label="Tổng mua" className="money">{currency.format(customer.totalSpent)}</td>
+          <td data-label="Lần mua gần nhất">{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : '—'}</td>
+          <td data-label="Nhân viên cập nhật"><span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span></td>
+          <td data-label="Thời gian cập nhật"><span className="date-cell">{customer.updatedAtUtc ? formatDateTime(customer.updatedAtUtc) : '—'}</span></td>
+          <td data-label="Thao tác"><div className="row-actions">{(customer.invoiceCount ?? 0) > 0 && <button type="button" className="icon-button customer-history-button" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }} aria-label={`Xem hóa đơn của ${customer.fullName}`}><Eye size={17} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
         </tr>)}
         {!query.isLoading && !query.isError && query.data?.items.length === 0 && <tr><td colSpan={10} className="empty-cell"><Users /> Chưa có khách hàng phù hợp.</td></tr>}
       </tbody></table></div>
@@ -155,7 +154,7 @@ function CustomerHistoryDialog({ customerId, onInvoiceOpen, onClose }: { custome
     <div className="modal-head"><div><span className="eyebrow accent">LỊCH SỬ KHÁCH HÀNG</span><h2>{customer?.fullName ?? 'Đang tải…'}</h2>{customer && <p>{[customer.code, customer.phone, customer.address].filter(Boolean).join(' · ')}</p>}</div><button type="button" className="icon-button" onClick={onClose} aria-label="Đóng"><X size={20} /></button></div>
     {query.isError && <div className="form-alert">{query.error.message}</div>}
     {customer && <>
-      <div className="customer-history-summary"><article><small>Tổng giá trị giao dịch</small><strong>{currency.format(customer.totalSpent)}</strong></article><article><small>Số hóa đơn</small><strong>{customer.invoices.length}</strong></article><article><small>Lần mua gần nhất</small><strong>{customer.lastPurchaseAtUtc ? new Date(customer.lastPurchaseAtUtc).toLocaleDateString('vi-VN') : 'Chưa có'}</strong></article></div>
+      <div className="customer-history-summary"><article><small>Tổng giá trị giao dịch</small><strong>{currency.format(customer.totalSpent)}</strong></article><article><small>Số hóa đơn</small><strong>{customer.invoices.length}</strong></article><article><small>Lần mua gần nhất</small><strong>{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : 'Chưa có'}</strong></article></div>
       <div className="customer-history-list"><h3><FileText size={18} /> Hóa đơn đã mua / sửa chữa</h3>{customer.invoices.map((invoice) => <button type="button" key={invoice.id} className="customer-history-invoice" onClick={() => onInvoiceOpen(invoice.id)}><span className="history-invoice-icon">{invoice.type === 'Sale' ? <FileText size={17} /> : <Clock3 size={17} />}</span><span><strong>{invoice.number}</strong><small>{invoice.type === 'Sale' ? 'Bán hàng' : 'Sửa chữa'} · {new Date(invoice.invoiceDateUtc).toLocaleString('vi-VN')}</small></span><span><strong>{currency.format(invoice.totalAmount)}</strong><small>{invoice.outstandingAmount > 0 ? `Còn nợ ${currency.format(invoice.outstandingAmount)}` : 'Đã thanh toán'} · Xem chi tiết hàng hóa</small></span><Eye size={16} /></button>)}{customer.invoices.length === 0 && <p className="management-empty">Khách hàng chưa có hóa đơn.</p>}</div>
     </>}
   </section></div>

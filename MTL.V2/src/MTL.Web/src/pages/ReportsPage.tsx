@@ -1,3 +1,4 @@
+import { currency, formatDateTime } from '../lib/displayFormat'
 import { ReportOutput, ReportPanels, ReportPager, type Panel } from '../components/ReportPanels'
 import { useAuth } from '../auth/AuthProvider'
 import {
@@ -27,7 +28,6 @@ const sections = {overview:'Tổng quan',sales:'Bán hàng',repairs:'Sửa chữ
 type Section = keyof typeof sections
 type Preset = 'yesterday' | 'last-month' | 'quarter' | 'today' | 'seven-days' | 'month' | 'year' | 'custom'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
 const percent = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
 
@@ -48,7 +48,7 @@ export function ReportsPage() {
   const [paymentSource, setPaymentSource] = useState('')
   const [paymentAccountId, setPaymentAccountId] = useState('')
   const [createdByUserId, setCreatedByUserId] = useState('')
-  const [showFilters, setShowFilters] = useState(true)
+  const [showFilters, setShowFilters] = useState(()=>window.innerWidth>=768)
 
   const filterOptionsQuery = useQuery({
     queryKey: ['revenue-report-filter-options',...scope], enabled:overview,
@@ -244,7 +244,7 @@ export function ReportsPage() {
 }
 
 function ReportMetric({ icon, tone, label, value, detail, delta }: { icon: React.ReactNode; tone: string; label: string; value: string; detail: string; delta?: number }) {
-  return <article><span className={`report-metric-icon ${tone}`}>{icon}</span><div><small>{label}</small><strong>{value}</strong><p>{detail}</p></div>{delta !== undefined && <span className={`report-delta ${delta >= 0 ? 'is-up' : 'is-down'}`}>{delta >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}{delta >= 0 ? '+' : ''}{percent.format(delta)}%</span>}</article>
+  return <article><span className={`report-metric-icon ${tone}`}>{icon}</span><div><small>{label}</small><strong className={value.includes('₫')?'money-value':undefined}>{value}</strong><p>{detail}</p></div>{delta !== undefined && <span className={`report-delta ${delta >= 0 ? 'is-up' : 'is-down'}`}>{delta >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}{delta >= 0 ? '+' : ''}{percent.format(delta)}%</span>}</article>
 }
 
 function RevenueTimelineChart({ data, onSelect }: { data: RevenueReport['timeline']; onSelect: (item: RevenueReport['timeline'][number]) => void }) {
@@ -361,11 +361,6 @@ function formatDate(value: string) {
   return year && month && day ? `${day}/${month}/${year}` : value
 }
 
-function formatDateTime(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  return new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
-}
 
 function maskAccount(value: string) {
   const compact = value.replace(/\s+/g, '')

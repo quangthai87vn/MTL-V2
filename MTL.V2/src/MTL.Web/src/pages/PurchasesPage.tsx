@@ -1,3 +1,4 @@
+import { currency, dateFormat } from '../lib/displayFormat'
 import { Boxes, CalendarDays, CircleDollarSign, Clock3, FileInput, Pencil, Plus, Search, Trash2, Truck } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
@@ -9,8 +10,6 @@ import { StatusBadge } from '../components/StatusBadge'
 import { api } from '../lib/api'
 import type { PagedResult, PurchaseInvoice, PurchaseStatus, PurchaseSummary } from '../types'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const date = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
 
 export function PurchasesPage() {
   const [search, setSearch] = useState('')
@@ -66,21 +65,21 @@ export function PurchasesPage() {
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu nhập</span>
       </div>
       <div className="data-table-wrap">
-        <table className="data-table purchase-table">
-          <thead><tr><th>Phiếu nhập</th><th>Nhà cung cấp</th><th>Chứng từ NCC</th><th>Ngày nhận</th><th>Hàng hóa</th><th>Trạng thái</th><th>Tổng tiền</th><th>Đã trả</th><th>Còn nợ</th><th>Thao tác</th></tr></thead>
+        <table className="data-table record-table purchase-table">
+          <thead><tr><th>Phiếu nhập</th><th>Nhà cung cấp</th><th>Chứng từ NCC</th><th>Ngày nhận</th><th>Hàng hóa</th><th>Trạng thái</th><th className="money-head">Tổng tiền</th><th className="money-head">Đã trả</th><th className="money-head">Còn nợ</th><th>Thao tác</th></tr></thead>
           <tbody>
             {listQuery.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải phiếu nhập…</td></tr>}
             {listQuery.data?.items.map((invoice) => <tr key={invoice.id} className={`purchase-row is-${invoice.status.toLowerCase()}`} onClick={() => setEditId(invoice.id)}>
-              <td><strong>{invoice.number}</strong><small><Truck size={13} /> {invoice.warehouseReceiptNumber || 'Chưa có số nhập kho'}</small></td>
-              <td><strong>{invoice.supplierName}</strong><small>{invoice.supplierTaxCode ? `MST ${invoice.supplierTaxCode}` : 'Chưa có mã số thuế'}</small></td>
-              <td><strong>{[invoice.supplierInvoiceSeries, invoice.supplierInvoiceNumber].filter(Boolean).join(' · ') || 'Chưa nhập'}</strong><small><CalendarDays size={13} /> {date.format(new Date(invoice.invoiceDateUtc))}</small></td>
-              <td>{date.format(new Date(invoice.receivedAtUtc))}</td>
-              <td><strong>{invoice.lineCount} dòng · {invoice.receivedQuantity} sản phẩm</strong><small>{invoice.inventoryPosted ? 'Đã cập nhật kho / serial' : 'Chưa cập nhật kho'}</small></td>
-              <td><StatusBadge tone={statusTone(invoice.status)}>{statusLabel(invoice.status)}</StatusBadge></td>
-              <td className="money">{currency.format(invoice.totalAmount)}</td>
-              <td className="collected-money">{currency.format(invoice.paidAmount)}</td>
-              <td className={invoice.outstandingAmount > 0 ? 'outstanding-money' : 'muted-money'}>{currency.format(invoice.outstandingAmount)}</td>
-              <td><div className="invoice-row-actions">{hasPermission('purchases.manage') && invoice.outstandingAmount > 0 && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setPayInvoice(invoice) }} title="Chi thêm"><CircleDollarSign size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(invoice.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(invoice) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
+              <td data-label="Phiếu nhập"><strong>{invoice.number}</strong><small><Truck size={13} /> {invoice.warehouseReceiptNumber || 'Chưa có số nhập kho'}</small></td>
+              <td data-label="Nhà cung cấp"><strong>{invoice.supplierName}</strong><small>{invoice.supplierTaxCode ? `MST ${invoice.supplierTaxCode}` : 'Chưa có mã số thuế'}</small></td>
+              <td data-label="Chứng từ NCC"><strong>{[invoice.supplierInvoiceSeries, invoice.supplierInvoiceNumber].filter(Boolean).join(' · ') || 'Chưa nhập'}</strong><small><CalendarDays size={13} /> {dateFormat.format(new Date(invoice.invoiceDateUtc))}</small></td>
+              <td data-label="Ngày nhận">{dateFormat.format(new Date(invoice.receivedAtUtc))}</td>
+              <td data-label="Hàng hóa"><strong>{invoice.lineCount} dòng · {invoice.receivedQuantity} sản phẩm</strong><small>{invoice.inventoryPosted ? 'Đã cập nhật kho / serial' : 'Chưa cập nhật kho'}</small></td>
+              <td data-label="Trạng thái"><StatusBadge tone={statusTone(invoice.status)}>{statusLabel(invoice.status)}</StatusBadge></td>
+              <td data-label="Tổng tiền" className="money">{currency.format(invoice.totalAmount)}</td>
+              <td data-label="Đã trả" className="collected-money">{currency.format(invoice.paidAmount)}</td>
+              <td data-label="Còn nợ" className={invoice.outstandingAmount > 0 ? 'outstanding-money' : 'muted-money'}>{currency.format(invoice.outstandingAmount)}</td>
+              <td data-label="Thao tác"><div className="invoice-row-actions">{hasPermission('purchases.manage') && invoice.outstandingAmount > 0 && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setPayInvoice(invoice) }} title="Chi thêm"><CircleDollarSign size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(invoice.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('purchases.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(invoice) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
             </tr>)}
             {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={10} className="empty-cell">Chưa có phiếu nhập phù hợp.</td></tr>}
           </tbody>

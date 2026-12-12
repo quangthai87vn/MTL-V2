@@ -1,7 +1,9 @@
+import { currency } from '../lib/displayFormat'
 import { ArrowUpRight, Boxes, CircleDollarSign, PackageCheck } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader'
+import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
 
 type Summary = {
@@ -12,11 +14,11 @@ type Summary = {
   generatedAtUtc: string
 }
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const month = new Intl.DateTimeFormat('vi-VN', { month: 'long', year: 'numeric' })
-const time = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit' })
+const month = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', month: 'long', year: 'numeric' })
+const time = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit' })
 
 export function DashboardPage() {
+  const { hasPermission } = useAuth()
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard-summary'],
     queryFn: () => api.get<Summary>('/api/dashboard/summary'),
@@ -49,7 +51,7 @@ export function DashboardPage() {
           </div>
           <strong>{isLoading ? '—' : currency.format(data?.monthlyRevenue ?? 0)}</strong>
           <div className="revenue-card-foot">
-            <span>Dữ liệu trực tiếp từ hệ thống</span>
+            {hasPermission('reports.read') ? <Link className="text-link" to="/reports">Xem báo cáo tháng <ArrowUpRight size={16}/></Link> : <span>Dữ liệu trực tiếp từ hệ thống</span>}
             <span>{updatedAt ? `Cập nhật ${updatedAt}` : 'Đang cập nhật'}</span>
           </div>
         </article>

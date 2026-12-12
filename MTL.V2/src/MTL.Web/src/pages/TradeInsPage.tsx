@@ -1,3 +1,4 @@
+import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
@@ -8,9 +9,6 @@ import { TradeInDialog } from '../components/TradeInDialog'
 import { api } from '../lib/api'
 import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from '../types'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
-const date = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
-const dateTime = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 export function TradeInsPage() {
   const [search, setSearch] = useState('')
@@ -73,20 +71,20 @@ export function TradeInsPage() {
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
       </div>
       <div className="data-table-wrap">
-        <table className="data-table tradein-table">
-          <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th>Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+        <table className="data-table record-table tradein-table">
+          <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th className="money-head">Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
           <tbody>
             {listQuery.isLoading && <tr><td colSpan={9} className="empty-cell">Đang tải phiếu thu…</td></tr>}
             {listQuery.data?.items.map((receipt) => <tr key={receipt.id} className={`tradein-row is-${receipt.status.toLowerCase()}`} onClick={() => setEditId(receipt.id)}>
-              <td>{date.format(new Date(receipt.receivedAtUtc))}</td>
-              <td><strong>{receipt.number}</strong><small>{receipt.notes || 'Không có ghi chú'}</small></td>
-              <td><strong>{receipt.customerName}</strong><small>{receipt.customerPhone || 'Chưa có SĐT'}{receipt.citizenId ? ` · CCCD ${receipt.citizenId}` : ''}</small></td>
-              <td><strong>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</strong><small>{receipt.lineCount} dòng · {receipt.totalQuantity} sản phẩm</small></td>
-              <td><StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge></td>
-              <td className="money">{currency.format(receipt.totalAmount)}</td>
-              <td><strong>{receipt.createdByName}</strong></td>
-              <td>{dateTime.format(new Date(receipt.updatedAtUtc))}</td>
-              <td><div className="invoice-row-actions">{hasPermission('tradeins.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(receipt.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('tradeins.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(receipt) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
+              <td data-label="Ngày thu">{dateFormat.format(new Date(receipt.receivedAtUtc))}</td>
+              <td data-label="Phiếu thu"><strong>{receipt.number}</strong><small>{receipt.notes || 'Không có ghi chú'}</small></td>
+              <td data-label="Khách hàng"><strong>{receipt.customerName}</strong><small>{receipt.customerPhone || 'Chưa có SĐT'}{receipt.citizenId ? ` · CCCD ${receipt.citizenId}` : ''}</small></td>
+              <td data-label="Hàng hóa thu"><strong>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</strong><small>{receipt.lineCount} dòng · {receipt.totalQuantity} sản phẩm</small></td>
+              <td data-label="Trạng thái"><StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge></td>
+              <td data-label="Tổng tiền thu" className="money">{currency.format(receipt.totalAmount)}</td>
+              <td data-label="Người lập"><strong>{receipt.createdByName}</strong></td>
+              <td data-label="Cập nhật">{formatDateTime(receipt.updatedAtUtc)}</td>
+              <td data-label="Thao tác"><div className="invoice-row-actions">{hasPermission('tradeins.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(receipt.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('tradeins.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(receipt) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
             </tr>)}
             {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={9} className="empty-cell">Chưa có phiếu thu phù hợp.</td></tr>}
           </tbody>

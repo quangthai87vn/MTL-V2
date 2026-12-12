@@ -1,3 +1,4 @@
+import { formatDateTime } from '../lib/displayFormat'
 import {
   CheckCircle2,
   KeyRound,
@@ -63,7 +64,7 @@ export function EmployeesPage() {
     void queryClient.invalidateQueries({ queryKey: ['employee-roles'] })
   }
 
-  const employees = employeesQuery.data ?? []
+  const employees = useMemo(() => employeesQuery.data ?? [], [employeesQuery.data])
   const filteredEmployees = useMemo(() => {
     const normalizedSearch = search.trim().toLocaleLowerCase('vi-VN')
     return employees.filter((employee) => {
@@ -114,17 +115,17 @@ export function EmployeesPage() {
         </div>
       </div>
       {(employeesQuery.isError || statusMutation.isError) && <div className="inline-table-alert">{(statusMutation.error ?? employeesQuery.error)?.message}</div>}
-      <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Nhân viên</th><th>Điện thoại</th><th>Vai trò</th><th>Lần đăng nhập</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
+      <div className="data-table-wrap"><table className="data-table record-table"><thead><tr><th>Nhân viên</th><th>Điện thoại</th><th>Vai trò</th><th>Lần đăng nhập</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
         {filteredEmployees.map((employee) => {
           const locked = isLockedOut(employee)
           const isSelf = employee.id === user?.id
           return <tr key={employee.id}>
-            <td><div className="person-cell"><span className="avatar light">{employee.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{employee.fullName}{isSelf && <em className="self-label">Bạn</em>}</strong><small>{employee.email}</small></span></div></td>
-            <td>{employee.phone || '—'}</td>
-            <td><div className="employee-role-list">{employee.roles.length ? employee.roles.map((role) => <span key={role}>{displayRole(role)}</span>) : <small>Chưa phân vai trò</small>}</div></td>
-            <td>{employee.lastLoginAtUtc ? new Date(employee.lastLoginAtUtc).toLocaleString('vi-VN') : 'Chưa đăng nhập'}</td>
-            <td><div className="employee-status-stack">{!employee.isActive ? <StatusBadge tone="danger">Đã vô hiệu</StatusBadge> : locked ? <StatusBadge tone="warning">Tạm khóa</StatusBadge> : <StatusBadge tone="success">Hoạt động</StatusBadge>}{employee.mustChangePassword && <small>Chờ đổi mật khẩu</small>}</div></td>
-            <td><div className="row-actions">{hasPermission('employees.manage') && <>
+            <td data-label="Nhân viên"><div className="person-cell"><span className="avatar light">{employee.fullName.slice(0, 1).toUpperCase()}</span><span><strong>{employee.fullName}{isSelf && <em className="self-label">Bạn</em>}</strong><small>{employee.email}</small></span></div></td>
+            <td data-label="Điện thoại">{employee.phone || '—'}</td>
+            <td data-label="Vai trò"><div className="employee-role-list">{employee.roles.length ? employee.roles.map((role) => <span key={role}>{displayRole(role)}</span>) : <small>Chưa phân vai trò</small>}</div></td>
+            <td data-label="Lần đăng nhập">{employee.lastLoginAtUtc ? formatDateTime(employee.lastLoginAtUtc) : 'Chưa đăng nhập'}</td>
+            <td data-label="Trạng thái"><div className="employee-status-stack">{!employee.isActive ? <StatusBadge tone="danger">Đã vô hiệu</StatusBadge> : locked ? <StatusBadge tone="warning">Tạm khóa</StatusBadge> : <StatusBadge tone="success">Hoạt động</StatusBadge>}{employee.mustChangePassword && <small>Chờ đổi mật khẩu</small>}</div></td>
+            <td data-label="Thao tác"><div className="row-actions">{hasPermission('employees.manage') && <>
               <button className="icon-button" onClick={() => setEditor(employee)} aria-label={`Sửa ${employee.fullName}`} title="Chỉnh sửa"><Pencil size={17} /></button>
               <button className="icon-button" onClick={() => setResetTarget(employee)} disabled={isSelf} aria-label={`Đặt lại mật khẩu ${employee.fullName}`} title={isSelf ? 'Dùng menu tài khoản để đổi mật khẩu của bạn' : 'Đặt lại mật khẩu'}><KeyRound size={17} /></button>
               <button className="text-button" disabled={isSelf || statusMutation.isPending} onClick={() => statusMutation.mutate({ id: employee.id, isActive: !employee.isActive || locked })}>{employee.isActive && !locked ? 'Khóa' : 'Mở khóa'}</button>

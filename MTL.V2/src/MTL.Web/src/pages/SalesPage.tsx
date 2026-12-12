@@ -1,3 +1,4 @@
+import { currency, formatDateTime } from '../lib/displayFormat'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { PaymentHistory } from '../components/PaymentHistory'
 import type { SalesInvoiceDetails } from '../types'
@@ -18,7 +19,7 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Settings2,
+  Settings2, Columns3, X,
   Wrench,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -34,7 +35,6 @@ import { StatusBadge } from '../components/StatusBadge'
 import { api } from '../lib/api'
 import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, SalesOrderStatus, SalesPaymentSource, SalesSummary, ServiceType } from '../types'
 
-const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 
 const tabs = { all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', completed:'Đã hoàn thành', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
 const desktopWidths:Record<string,number>={customer:203,completed:145,picked:145,status:224,total:132,paid:132,debt:128,method:156,creator:132,updated:146}
@@ -70,16 +70,16 @@ export function SalesPage() {
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {} } catch { return {} }
   })
   const [small,setSmall]=useState(()=>window.innerWidth<1680)
+  const [phone,setPhone]=useState(()=>window.innerWidth<768)
   useEffect(()=>{
-    function resize(){setSmall(window.innerWidth<1680)}
+    function resize(){setSmall(window.innerWidth<1680);setPhone(window.innerWidth<768)}
     window.addEventListener('resize',resize)
     return ()=>window.removeEventListener('resize',resize)
   },[])
-  const widths:Record<string,number>=small
-    ? {customer:155,completed:123,picked:123,status:180,total:108,paid:108,debt:108,method:116,creator:112,updated:120}
-    : desktopWidths
-  const [wide,setWide]=useState(saved.wide==='true')
   const [compact,setCompact]=useState(saved.compact!=='false')
+  const widths:Record<string,number>=!small ? desktopWidths : compact
+    ? {customer:122,completed:80,picked:80,status:130,total:98,paid:98,debt:98,method:88,creator:100,updated:96}
+    : {customer:155,completed:123,picked:123,status:180,total:120,paid:120,debt:120,method:116,creator:112,updated:120}
   const [sort,setSort]=useState(saved.sort || 'updated')
   const [asc,setAsc]=useState(saved.asc==='true')
   const [preset,setPreset]=useState<CustomerLookup>()
@@ -101,8 +101,11 @@ export function SalesPage() {
       {label} <span aria-hidden>{sort===key?(asc?'↑':'↓'):'↕'}</span></button>
   }
   const [hidden,setHidden] = useState((saved.hidden ?? 'paid,creator,updated').split(',').filter(Boolean))
-  const show = (key:string) => !hidden.includes(key)
-  const [quick,setQuick] = useState(saved.quick || 'all')
+  const [quick,setQuick] = useState(['sale','repair','debt'].includes(saved.quick ?? '') ? 'all' : saved.quick || 'all')
+  const [tableOnPhone,setTableOnPhone] = useState(saved.tableOnPhone === 'true')
+  const show = (key:string) => phone && !tableOnPhone
+    ? ['customer','status','picked','total','debt','method','purpose'].includes(key)
+    : !hidden.includes(key)
   const [range,setRange] = useState(saved.range || '')
   const [from,setFrom] = useState(saved.from || '')
   const [to,setTo] = useState(saved.to || '')
@@ -157,7 +160,7 @@ export function SalesPage() {
   }
   const [search, setSearch] = useState(saved.search||'')
   const deferredSearch = useDeferredValue(search.trim())
-  const [type, setType] = useState(saved.type || '')
+  const [type, setType] = useState(saved.type || (saved.quick==='sale'?'Sale':saved.quick==='repair'?'Repair':''))
   const [serviceTypeId, setServiceTypeId] = useState(saved.serviceTypeId || '')
   const [repairProgress, setRepairProgress] = useState(saved.repairProgress || '')
   const [recordView, setRecordView] = useState(saved.recordView || 'active')
@@ -185,21 +188,45 @@ export function SalesPage() {
 
   useEffect(()=>{
     if(reportInvoice)return
-    try { localStorage.setItem(storageKey, JSON.stringify({wide:String(wide),pageSize:String(pageSize),search,compact:String(compact),sort,asc:String(asc),type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to, hidden:hidden.join(','), outstandingOnly:String(outstandingOnly)})) } catch { /* Storage unavailable */ }
-  }, [reportInvoice,storageKey,wide,pageSize,search,compact,sort,asc,type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to,hidden,outstandingOnly])
+    try { localStorage.setItem(storageKey, JSON.stringify({tableOnPhone:String(tableOnPhone),pageSize:String(pageSize),search,compact:String(compact),sort,asc:String(asc),type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to, hidden:hidden.join(','), outstandingOnly:String(outstandingOnly)})) } catch { /* Storage unavailable */ }
+  }, [reportInvoice,storageKey,tableOnPhone,pageSize,search,compact,sort,asc,type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to,hidden,outstandingOnly])
   function choose(key:string, metric=false) {
-    if(metric) clearFilters()
-    else {
-      setType('')
-      setRepairProgress('')
-      setBusinessStatus('')
+    setPage(1)
+    if(metric) {
+      clearFilters()
+      setQuick(key==='debt'?'all':key)
+      setOutstandingOnly(key==='debt')
+      return
+    }
+    setRecordView('active')
+    if(key==='debt') {
+      if(['closed','archived'].includes(quick)) setQuick('all')
+      setOutstandingOnly(!outstandingOnly)
+      setPaymentStatus('')
+      setDebtStatus('')
+      return
+    }
+    if (key===quick || key==='all') { setQuick('all'); return }
+    if (['received','working','pickup','late'].includes(key)) { if(type==='Sale') setType(''); setSaleMode('') }
+    if (key==='closed'||key==='archived') {
+      setOutstandingOnly(false)
       setDebtStatus('')
       setPaymentStatus('')
-      setPage(1)
     }
+    setRepairProgress('')
+    setBusinessStatus('')
     setQuick(key)
-    setRecordView(key==='archived'?'archived':'active')
-    setOutstandingOnly(key==='debt')
+    if(key==='archived') setRecordView('archived')
+  }
+  function selectType(value:string) {
+    setType(value)
+    if (value==='Sale') {
+      setRepairProgress('')
+      setServiceTypeId('')
+      if(['received','working','pickup','late','busy'].includes(quick)) setQuick('all')
+    }
+    if(value==='Repair') { setBusinessStatus(''); setSaleMode('') }
+    setPage(1)
   }
   const summaryQuery = useQuery({ queryKey: ['sales-summary'], queryFn: () => api.get<SalesSummary>('/api/sales/summary') })
   const serviceTypesQuery = useQuery({ queryKey: ['sales-service-types'], queryFn: () => api.get<ServiceType[]>('/api/sales/service-types') })
@@ -245,6 +272,9 @@ export function SalesPage() {
 
   const summary = summaryQuery.data
   const totals = invoicesQuery.data?.totals
+  if (small && compact && invoicesQuery.data?.items.some(row=>Math.max(row.totalAmount,row.paidAmount,row.outstandingAmount)>=1_000_000_000)) {
+    widths.total=widths.paid=widths.debt=120
+  }
   const groups = counts.data
   const machineBreakdown = groups && [
     groups.receivedMachines && groups.receivedMachines+' tiếp nhận',
@@ -255,8 +285,20 @@ export function SalesPage() {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
-  const activeFilterCount = [recordView === 'active' ? '' : recordView, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly ? 'outstanding' : '', debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId].filter(Boolean).length
-  const hasFilters = Boolean(range || quick!=='all' || search || activeFilterCount)
+  const filters = [
+    {value:recordView==='active'?'':recordView, label:({all:'Mọi phiếu',archived:'Lưu trữ',cancelled:'Đã hủy',returned:'Đã trả hàng'} as Record<string,string>)[recordView], clear:()=>{setRecordView('active');setQuick('all')}},
+    {value:serviceTypeId,label:serviceTypesQuery.data?.find(s=>s.id===serviceTypeId)?.name || 'Loại dịch vụ',clear:()=>setServiceTypeId('')},
+    {value:repairProgress,label:({pending:'Đang xử lý',stopped:'Ngừng sửa',processed:'Đã xử lý'} as Record<string,string>)[repairProgress],clear:()=>setRepairProgress('')},
+    {value:businessStatus,label:salesOrderLabel(businessStatus as SalesOrderStatus),clear:()=>setBusinessStatus('')},
+    {value:paymentStatus,label:({Paid:'Đã thanh toán',Unpaid:'Chưa thanh toán',PartiallyPaid:'Thu một phần',Refunded:'Đã hoàn tiền'} as Record<string,string>)[paymentStatus],clear:()=>setPaymentStatus('')},
+    {value:debtStatus,label:({overdue:'Nợ quá hạn',upcoming:'Nợ sắp đến hạn','no-due':'Nợ chưa có hạn'} as Record<string,string>)[debtStatus],clear:()=>{setDebtStatus('');setOutstandingOnly(false)}},
+    {value:saleMode,label:saleMode==='direct'?'Trực tiếp':'Trả góp',clear:()=>setSaleMode('')},
+    {value:paymentMethod,label:({cash:'Tiền mặt',bank:'Chuyển khoản',mixed:'Kết hợp',unallocated:'Chưa phân bổ'} as Record<string,string>)[paymentMethod],clear:()=>setPaymentMethod('')},
+    {value:createdByUserId,label:filterOptionsQuery.data?.creators.find(c=>c.id===createdByUserId)?.name || 'Người lập',clear:()=>setCreatedByUserId('')},
+    {value:paymentAccountId,label:filterOptionsQuery.data?.paymentAccounts.find(a=>a.id===paymentAccountId)?.name || 'Tài khoản',clear:()=>setPaymentAccountId('')},
+  ].filter(filter=>filter.value)
+  const activeFilterCount = filters.length
+  const hasFilters = Boolean(type || outstandingOnly || range || quick!=='all' || search || activeFilterCount)
 
   function clearAdvancedFilters() {
     setQuick('all')
@@ -332,8 +374,7 @@ export function SalesPage() {
       title="HÓA ĐƠN"
       description=""
       actions={<>
-        <button className="secondary-button invoice-wide" aria-pressed={wide} onClick={()=>setWide(!wide)}>{wide?'Hiện menu':'Ẩn menu'}</button>
-        {hasPermission('sales.manage') && <button className="secondary-button" onClick={() => setShowManagement(true)}><Settings2 size={18} /> Danh mục bán hàng</button>}
+        {hasPermission('sales.manage') && <button className="secondary-button sales-catalog" title="Danh mục bán hàng" aria-label="Danh mục bán hàng" onClick={() => setShowManagement(true)}><Settings2 size={18} /> <span>Danh mục bán hàng</span></button>}
         {hasPermission('sales.manage') && <>
           <button type="button" className="primary-button" onClick={() => setCreateType('Sale')}><Plus size={18} /> Bán hàng</button>
           <button type="button" className="primary-button" onClick={() => setCreateType('Repair')}><Wrench size={18} /> Sửa chữa</button>
@@ -350,29 +391,56 @@ export function SalesPage() {
         ['paid','Thực thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
         ['debt','Công nợ cần thu',currency.format(summary?.outstanding ?? 0),Clock3],
         ['busy','Máy đang xử lý', (summary?.activeRepairs ?? 0)+' máy',Wrench]
-      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={quick===key} onClick={()=>choose(key,true)}>
-        <Icon size={21}/><span>{title}<strong>{summary ? value : '…'}</strong></span>
+      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key,true)}>
+        <Icon size={21}/><span>{title}<strong className={summary && key !== 'busy' ? 'invoice-money' : undefined}>{summary ? value : '…'}</strong></span>
         {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
         {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
     </section>
 
-    <section className={'panel sales-browser invoice-index'+(compact?' compact':'')}>
-      <div className="invoice-tabs-quick">{Object.entries(tabs).map(([key,title])=>
-        <button key={key} aria-pressed={quick===key} onClick={()=>choose(key)}>{title} <small title="Tổng số phiếu trong nhóm">{counts.data?.[key]}</small></button>)}</div>
+    <section className={'panel sales-browser invoice-index'+(compact?' compact':'')+(tableOnPhone?'':' phone-cards')}>
+      <div className="invoice-tabs-quick">
+        <div role="group" aria-label="Loại phiếu">
+          {(['all','sale','repair'] as const).map(key=><button key={key}
+            aria-pressed={key==='all'?!type:type.toLowerCase()===key}
+            onClick={()=>selectType(key==='all'?'':key==='sale'?'Sale':'Repair')}>
+            {tabs[key]} <small>{counts.data?.[key]}</small></button>)}
+        </div>
+        <div role="group" aria-label="Lọc nhanh">
+          {(['working','pickup','late','debt'] as const).map(key=><button key={key}
+            aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key)}>
+            {tabs[key]} <small>{counts.data?.[key]}</small></button>)}
+          <select aria-label="Trạng thái khác" value={['received','completed','closed','archived'].includes(quick)?quick:''}
+            onChange={e=>choose(e.target.value||'all')}>
+            <option value="">Trạng thái khác</option>
+            {(['received','completed','closed','archived'] as const).map(key=><option key={key} value={key}>{tabs[key]} · {counts.data?.[key]??'…'}</option>)}
+          </select>
+        </div>
+      </div>
       <div className="sales-toolbar">
         <label className="search-box sales-search"><Search size={21} /><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm…" /></label>
-        <button className="secondary-button" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
+        <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
+        <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
         <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
           <option value="">Mọi ngày lập</option><option value="today">Hôm nay</option><option value="yesterday">Hôm qua</option><option value="week">7 ngày qua</option><option value="month">Tháng này</option><option value="custom">Tùy chọn</option>
         </select>
         {range==='custom' && <><input type="date" aria-label="Từ ngày" value={from} max={to} onChange={e=>{setFrom(e.target.value);setPage(1)}}/><input type="date" aria-label="Đến ngày" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></>}
-        <button className="secondary-button" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Settings2 size={16}/> Cột</button>
+        <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
         <span className="sales-total"><strong>{invoicesQuery.data?.total ?? 0}</strong> hóa đơn</span>
       </div>
+      {filters.length>0 && <div className="applied-filters">{filters.map(({value,label,clear},i)=>
+        <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
       {range==='custom' && from && to && from>to && <div className="form-alert">Ngày kết thúc phải từ ngày bắt đầu.</div>}
-      {showColumns && <div className="invoice-columns">{Object.entries(columns).map(([k,title])=><label key={k}><input type="checkbox" checked={show(k)} onChange={()=>setHidden(show(k)?[...hidden,k]:hidden.filter(v=>v!==k))}/> {title}</label>)}<button onClick={()=>setHidden(['paid','creator','updated'])}>Mặc định</button></div>}
+      {showColumns && <div className="invoice-columns">
+        <div role="group" aria-label="Bộ cột"><strong>Bộ cột</strong>
+          <button onClick={()=>setHidden(['completed','creator','updated'])}>Bán hàng</button>
+          <button onClick={()=>setHidden(['creator','updated'])}>Sửa chữa</button>
+          <button onClick={()=>setHidden(['completed','creator','purpose'])}>Thu nợ</button>
+          <button onClick={()=>setHidden(['paid','creator','updated'])}>Mặc định</button>
+        </div>
+        {Object.entries(columns).map(([k,title])=><label key={k}><input type="checkbox" checked={show(k)} onChange={()=>setHidden(show(k)?[...hidden,k]:hidden.filter(v=>v!==k))}/> {title}</label>)}
+      </div>}
       {showFilters && <div className="sales-filter-panel" id="sales-filter-panel">
         <div className="sales-filter-panel-head">
           <div><strong>Bộ lọc hóa đơn</strong><span>Thu hẹp danh sách theo nghiệp vụ, nguồn tiền và người lập phiếu.</span></div>
@@ -382,12 +450,12 @@ export function SalesPage() {
           <label className="sales-filter-field"><span>Danh sách phiếu</span><div className="sales-filter"><select value={recordView} onChange={e => { setQuick('all');setRecordView(e.target.value); setPage(1) }}>
             <option value="active">Chưa lưu trữ</option><option value="cancelled">Đã hủy</option><option value="returned">Đã trả hàng</option><option value="archived">Đã lưu trữ</option><option value="all">Tất cả phiếu</option>
           </select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Nghiệp vụ</span><div className="sales-filter"><select value={type} onChange={(event) => { setType(event.target.value); setPage(1) }}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán hàng</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Nghiệp vụ</span><div className="sales-filter"><select value={type} onChange={(event) => { selectType(event.target.value) }}><option value="">Tất cả nghiệp vụ</option><option value="Sale">Bán hàng</option><option value="Repair">Sửa chữa</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Loại dịch vụ</span><div className="sales-filter"><select value={serviceTypeId} onChange={(event) => { setServiceTypeId(event.target.value); setPage(1) }}><option value="">Tất cả loại dịch vụ</option>{serviceTypesQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Trạng thái xử lý</span><div className="sales-filter"><select value={repairProgress} onChange={(event) => { setRepairProgress(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái xử lý</option><option value="pending">Đang xử lý</option><option value="stopped">Ngừng sửa · Chờ nhận</option><option value="processed">Đã xử lý</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Trạng thái giao hàng</span><div className="sales-filter"><select value={businessStatus} onChange={(event) => { setBusinessStatus(event.target.value); setPage(1) }}><option value="">Tất cả trạng thái giao hàng</option><option value="Draft">Nháp</option><option value="Confirmed">Đã xác nhận</option><option value="AwaitingDelivery">Chờ giao hàng</option><option value="Delivered">Đã giao hàng</option><option value="Cancelled">Đã hủy</option><option value="Returned">Đã trả hàng</option></select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Trạng thái thanh toán</span><div className="sales-filter"><select value={paymentStatus} onChange={(event) => { setPaymentStatus(event.target.value); setOutstandingOnly(false); setDebtStatus(''); setPage(1) }}><option value="">Tất cả trạng thái thanh toán</option><option value="Unpaid">Chưa thanh toán</option><option value="PartiallyPaid">Thanh toán một phần</option><option value="Paid">Đã thanh toán đủ</option><option value="Refunded">Đã hoàn tiền</option></select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Tình trạng công nợ</span><div className="sales-filter"><select value={debtStatus} onChange={(event) => { const value = event.target.value; if(quick==='debt')setQuick('all');setDebtStatus(value); setOutstandingOnly(Boolean(value)); setPaymentStatus(''); setPage(1) }}><option value="">Tất cả công nợ</option><option value="overdue">Đã quá hạn</option><option value="upcoming">Sắp đến hạn</option><option value="no-due">Chưa có hạn thanh toán</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Trạng thái thanh toán</span><div className="sales-filter"><select value={paymentStatus} onChange={(event) => {  setPaymentStatus(event.target.value); setOutstandingOnly(false); setDebtStatus(''); setPage(1) }}><option value="">Tất cả trạng thái thanh toán</option><option value="Unpaid">Chưa thanh toán</option><option value="PartiallyPaid">Thanh toán một phần</option><option value="Paid">Đã thanh toán đủ</option><option value="Refunded">Đã hoàn tiền</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Tình trạng công nợ</span><div className="sales-filter"><select value={debtStatus} onChange={(event) => { const value = event.target.value; setDebtStatus(value); setOutstandingOnly(Boolean(value)); setPaymentStatus(''); setPage(1) }}><option value="">Tất cả công nợ</option><option value="overdue">Đã quá hạn</option><option value="upcoming">Sắp đến hạn</option><option value="no-due">Chưa có hạn thanh toán</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Hình thức bán</span><div className="sales-filter"><select value={saleMode} onChange={(event) => { setSaleMode(event.target.value); setPage(1) }}><option value="">Trực tiếp & trả góp</option><option value="direct">Bán trực tiếp</option><option value="installment">Trả góp</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Phương thức tiền</span><div className="sales-filter"><select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPage(1) }}><option value="">Mọi phương thức tiền</option><option value="cash">Có tiền mặt</option><option value="bank">Có chuyển khoản</option><option value="mixed">Tiền mặt + chuyển khoản</option><option value="unallocated">Chưa phân bổ</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Người lập phiếu</span><div className="sales-filter"><select value={createdByUserId} onChange={(event) => { setCreatedByUserId(event.target.value); setPage(1) }}><option value="">Tất cả người lập</option>{filterOptionsQuery.data?.creators.map((creator) => <option key={creator.id} value={creator.id}>{creator.name}</option>)}</select><ChevronDown size={15} /></div></label>
@@ -396,7 +464,7 @@ export function SalesPage() {
       </div>}
 
       <div className="data-table-wrap sales-table-wrap" role="region" aria-label="Danh sách hóa đơn" tabIndex={0}>
-        <table className="data-table sales-table" style={{minWidth:(small?266:282)+Object.keys(columns).reduce((size,k)=>size+(show(k)?widths[k]??(small?180:240):0),0)}}>
+        <table className="data-table sales-table" style={{minWidth:(small?266:282)+Object.keys(columns).reduce((size,k)=>size+(show(k)?widths[k]??(small?(compact?136:180):240):0),0)}}>
           <colgroup><col style={{width:112}}/><col style={{width:small?154:170}}/>{Object.keys(columns).map(k=>show(k)&&<col key={k} style={{width:widths[k]}}/>)}</colgroup>
           <thead><tr>
             <th className="sales-actions-column">Thao tác</th>
@@ -423,7 +491,8 @@ export function SalesPage() {
                 invoice.paidAmount>invoice.totalAmount?'Thu dư '+currency.format(invoice.paidAmount-invoice.totalAmount):invoice.totalAmount===0?(pending?'Chưa báo giá':'Miễn phí'):
                 invoice.paidAmount<=0?'Chưa thanh toán':invoice.outstandingAmount>0?(pending?'Đã cọc':'Thu một phần'):
                 actual.length?paymentMethodLabel(actual):'Chưa xác định'
-              const purpose = invoice.notes || invoice.repairDeviceModel || 'Bán sản phẩm'
+              const models = invoice.machines?.map(machine=>machine.model).join(' · ') || invoice.repairDeviceModel
+              const purpose = repair ? (invoice.notes===models ? '' : invoice.notes) : invoice.notes || 'Bán sản phẩm'
               const manage = canEditInvoice(invoice)
               return <tr key={invoice.id} onClick={event=>{
                 if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,label,[role="button"]')) return
@@ -439,12 +508,16 @@ export function SalesPage() {
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
                 {invoice.customerPhone&&<button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>}</td>}
-              {show('purpose')&&<td>{repair&&<div className="repair-summary"><div className="repair-models" title={invoice.machines?.map(x=>x.model).join(' · ')}>
-                <b>{invoice.repairDeviceCount??invoice.machines?.length??0} máy</b> {invoice.machines?.map(x=>x.model).join(' · ')||invoice.repairDeviceModel}
+              {show('purpose')&&<td className="ic-purpose-cell">{repair&&<div className="repair-summary"><div className="repair-models" title={models}>
+                <b>{invoice.repairDeviceCount??invoice.machines?.length??0} máy</b> {models}
               </div>
                 {invoice.serviceTypes?.map(service=><span className="planned-service" key={service.id}>{service.name}</span>)}
-              </div>}<div className="ic-purpose" title={purpose}>{purpose}</div></td>}
-              {show('status')&&<td><div className="row-state"><button className={'ic-link ic-state '+invoice.repairStatus} title={pickup&&!working?'Trả máy và xác nhận thanh toán':'Xem tiến độ'} onClick={()=>pickup&&!working?startPickup(invoice):inspect(invoice,'status')}><StatusBadge tone={repair?processingTone(invoice.repairStatus):salesOrderTone(invoice.salesOrderStatus)}>{repair?processingLabel(invoice.repairStatus):salesOrderLabel(invoice.salesOrderStatus)}</StatusBadge></button>
+              </div>}{purpose && (purpose.length>86
+                ? <details className="invoice-note" onClick={event=>event.stopPropagation()}>
+                  <summary><span>{purpose.slice(0,82)}…</span><span>Thu gọn</span></summary>{purpose}
+                </details>
+                : <div className="ic-purpose" title={purpose}>{purpose}</div>)}</td>}
+              {show('status')&&<td className="ic-status"><div className="row-state"><button className={'ic-link ic-state '+invoice.repairStatus} title={pickup&&!working?'Trả máy và xác nhận thanh toán':'Xem tiến độ'} onClick={()=>pickup&&!working?startPickup(invoice):inspect(invoice,'status')}><StatusBadge tone={repair?processingTone(invoice.repairStatus):salesOrderTone(invoice.salesOrderStatus)}>{repair?processingLabel(invoice.repairStatus):salesOrderLabel(invoice.salesOrderStatus)}</StatusBadge></button>
               {pickup && <button className="row-next take" onClick={()=>startPickup(invoice)}>Trả máy</button>}
                 {manage&&working?<button className="row-next" onClick={()=>inspect(invoice,'status')}>{invoice.repairDeviceCount>1?'Tiến độ':invoice.repairStatus==='Received'?'Bắt đầu sửa':['Quoted','AwaitingCustomerApproval'].includes(invoice.repairStatus??'')?'Duyệt sửa':'Sửa xong'}</button>:
                 manage&&!archived&&!closed&&invoice.outstandingAmount>0&&(invoice.salesOrderStatus==='Delivered'||invoice.repairStatus==='Delivered')?<button className="row-next" onClick={()=>inspect(invoice,'collect')}>Thu tiền</button>:null}</div>
@@ -452,14 +525,16 @@ export function SalesPage() {
                 Đang xử lý {invoice.repairPendingCount} · Chờ nhận {invoice.repairReadyCount} · Đã trả {invoice.repairReturnedCount}/{invoice.repairDeviceCount}
               </small>}
               {working&&<button className={'ic-date '+(overdue?'late':'')} onClick={()=>inspect(invoice,manage?'date':'view')}><CalendarClock size={13}/>{overdue?'Quá hạn '+days+' ngày · ':''}{dueDate?formatDateTime(dueDate).split(' ')[0]:'Hẹn trả'}</button>}</td>}
-              {show('completed')&&<td><MachineTime row={invoice} field="completedAtUtc" now={now}/></td>}
-              {show('picked')&&<td><MachineTime row={invoice} field="deliveredAtUtc" now={now}/></td>}
-              {show('total')&&<td className="ic-total">{currency.format(invoice.totalAmount)}{!show('paid')&&invoice.paidAmount>0&&invoice.outstandingAmount>0&&<small>Đã ghi nhận {currency.format(invoice.paidAmount)}</small>}</td>}
-              {show('paid')&&<td className="ic-paid">{currency.format(invoice.paidAmount)}</td>}
-              {show('debt')&&<td className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link late" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
-              {show('method')&&<td><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
-              {show('creator')&&<td>{invoice.createdByName}</td>}
-              {show('updated')&&<td title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
+              {show('completed')&&<td className="ic-completed"><MachineTime row={invoice} field="completedAtUtc" now={now}/></td>}
+              {show('picked')&&<td className="ic-picked" data-label="Khách nhận máy"><MachineTime row={invoice} field="deliveredAtUtc" now={now}/></td>}
+              {show('total')&&<td data-label="Tổng tiền" className="ic-total invoice-money">{currency.format(invoice.totalAmount)}
+                {!show('paid')&&invoice.paidAmount>0&&invoice.outstandingAmount>0&&<small>Đã ghi nhận <span className="invoice-money">{currency.format(invoice.paidAmount)}</span></small>}
+              </td>}
+              {show('paid')&&<td className="ic-paid invoice-money">{currency.format(invoice.paidAmount)}</td>}
+              {show('debt')&&<td data-label="Còn nợ" className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link invoice-money" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
+              {show('method')&&<td data-label="Thanh toán" className="ic-method"><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
+              {show('creator')&&<td className="ic-creator">{invoice.createdByName}</td>}
+              {show('updated')&&<td className="ic-updated" title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}
             {!invoicesQuery.isLoading && invoicesQuery.data?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
           </tbody>
@@ -467,9 +542,9 @@ export function SalesPage() {
       </div>
       {totals && <div className="invoice-sums" aria-label="Tổng toàn bộ kết quả lọc" role="group">
         <span>Tất cả kết quả <b>{total.toLocaleString('vi-VN')} phiếu</b></span>
-        <span>Tổng giá trị <b>{currency.format(totals.totalAmount)}</b></span>
-        <span>Đã thu <b>{currency.format(totals.paidAmount)}</b></span>
-        <span>Còn nợ <b className={totals.outstandingAmount>0?'late':''}>{currency.format(totals.outstandingAmount)}</b></span>
+        <span>Tổng giá trị <b className="invoice-money">{currency.format(totals.totalAmount)}</b></span>
+        <span>Đã thu <b className="invoice-money">{currency.format(totals.paidAmount)}</b></span>
+        <span>Còn nợ <b className="invoice-money">{currency.format(totals.outstandingAmount)}</b></span>
       </div>}
       <div className="pagination-bar">
         <div className="pagination-summary">
@@ -692,12 +767,6 @@ function maskAccountNumber(value: string) {
   return compact.length <= 6 ? compact : `•••• ${compact.slice(-6)}`
 }
 
-function formatDateTime(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
-  const pad = (part: number) => String(part).padStart(2, '0')
-  return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
 
 function paginationItems(current: number, total: number): Array<number | '…'> {
   if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
@@ -867,7 +936,12 @@ function eventDetails(event:InvoiceEvent){
 }
 
 function MachineTime({row,field,now}:{row:SalesInvoice,field:'completedAtUtc'|'deliveredAtUtc',now:number}){
-  if(row.type!=='Repair')return <>—</>
+  if (row.type === 'Sale') {
+    const handedOver = !row.salesOrderStatus || ['Delivered', 'Returned'].includes(row.salesOrderStatus)
+    return field === 'deliveredAtUtc' && handedOver && row.deliveredAtUtc
+      ? <time dateTime={row.deliveredAtUtc}>{formatDateTime(row.deliveredAtUtc)}</time>
+      : <>—</>
+  }
   const machines=row.machines??[]
   const dates=machines.flatMap(m=>m[field]?[m[field]]:[]).sort((a,b)=>Date.parse(b)-Date.parse(a))
   const date=dates[0] || (field==='deliveredAtUtc' && ['Delivered','Returned'].includes(row.repairStatus??'')?row.deliveredAtUtc:null)

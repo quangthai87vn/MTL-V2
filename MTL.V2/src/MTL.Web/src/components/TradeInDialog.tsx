@@ -98,7 +98,7 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
     <form className="tradein-editor" onSubmit={submit}>
       <header className="tradein-editor-head">
         <div><span>PHIẾU THU HÀNG</span><h2>{receiptId ? `Sửa ${detailsQuery.data?.number ?? 'phiếu thu'}` : 'Tạo phiếu thu mới'}</h2></div>
-        <div><button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button><button className="primary-button" disabled={saveMutation.isPending || detailsQuery.isLoading}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : receiptId ? 'Cập nhật phiếu thu' : 'Lưu phiếu thu'}</button></div>
+        <div><button className="primary-button" disabled={saveMutation.isPending || detailsQuery.isLoading}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : receiptId ? 'Cập nhật phiếu thu' : 'Lưu phiếu thu'}</button><button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button></div>
       </header>
       {error && <div className="form-alert tradein-alert">{error.message}</div>}
       <div className="tradein-editor-layout">

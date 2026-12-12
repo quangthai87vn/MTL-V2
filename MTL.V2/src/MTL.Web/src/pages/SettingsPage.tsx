@@ -58,16 +58,39 @@ type RecoveryStatus = {
 export function SettingsPage() {
   const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'recovery'>('woo')
   const { user } = useAuth()
+  const [dirty, setDirty] = useState(false)
+  function switchSection(next: typeof tab) {
+    if (tab === next || (dirty && !window.confirm('Cấu hình chưa được lưu. Bỏ thay đổi và chuyển mục?'))) return
+    setDirty(false)
+    setTab(next)
+  }
+  useEffect(() => {
+    if (!dirty) return
+    function warn(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = true }
+    function checkLink(event: MouseEvent) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button!==0) return
+      const link = event.target instanceof Element && event.target.closest('a[href]')
+      if (link instanceof HTMLAnchorElement && link.target!=='_blank' && link.pathname!==location.pathname &&
+          !window.confirm('Cấu hình chưa được lưu. Bỏ thay đổi và rời trang?')) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    document.addEventListener('click', checkLink, true)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      document.removeEventListener('click', checkLink, true)
+    }
+  }, [dirty])
   return <>
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
-    <div className="settings-grid">
+    {dirty && <p className="settings-unsaved" role="status">Có thay đổi chưa lưu</p>}
+    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery')setDirty(true)}}>
       <section className="panel settings-nav">
-        <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => setTab('woo')}><Store /> WooCommerce</button>
-        <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => setTab('company')}><KeyRound /> Thông tin công ty</button>
-        <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => setTab('invoice')}><ReceiptText /> Hóa đơn</button>
-        {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => setTab('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
+        <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
+        <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
+        <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => switchSection('invoice')}><ReceiptText /> Hóa đơn</button>
+        {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'woo' ? <WooSettingsForm /> : tab === 'company' ? <CompanySettingsForm /> : tab === 'invoice' ? <InvoiceSettingsForm /> : <RecoverySettingsForm />}
+      {tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }
@@ -179,7 +202,7 @@ function operationLabel(state: NonNullable<RecoveryStatus['lastOperation']>['sta
   return 'Khôi phục thất bại'
 }
 
-function InvoiceSettingsForm() {
+function InvoiceSettingsForm({onSaved}: {onSaved: () => void}) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['invoice-settings'], queryFn: () => api.get<InvoiceSettings>('/api/settings/invoice') })
   const [days, setDays] = useState<number | null>(null)
@@ -187,6 +210,7 @@ function InvoiceSettingsForm() {
   const mutation = useMutation({
     mutationFn: () => api.put<InvoiceSettings>('/api/settings/invoice', { defaultRepairTurnaroundDays: effectiveDays }),
     onSuccess: (saved) => {
+      onSaved()
       setDays(saved.defaultRepairTurnaroundDays)
       void queryClient.invalidateQueries({ queryKey: ['invoice-settings'] })
     },
@@ -209,7 +233,7 @@ function InvoiceSettingsForm() {
   </form>
 }
 
-function WooSettingsForm() {
+function WooSettingsForm({onSaved}: {onSaved: () => void}) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['woo-config'], queryFn: () => api.get<WooConfiguration>('/api/integrations/woocommerce/configuration') })
   const [baseUrl, setBaseUrl] = useState<string | null>(null)
@@ -220,7 +244,7 @@ function WooSettingsForm() {
   const effectiveBaseUrl = baseUrl ?? query.data?.baseUrl ?? 'https://mytholaptop.vn'
   const effectiveIsEnabled = isEnabled ?? query.data?.isEnabled ?? true
   const credentialsNeedReset = query.data?.hasCredentials === true && query.data.credentialsReadable === false
-  const saveMutation = useMutation({ mutationFn: () => api.put<WooConfiguration>('/api/integrations/woocommerce/configuration', { baseUrl: effectiveBaseUrl, consumerKey: consumerKey || null, consumerSecret: consumerSecret || null, webhookSecret: webhookSecret || null, isEnabled: effectiveIsEnabled }), onSuccess: () => { setConsumerKey(''); setConsumerSecret(''); setWebhookSecret(''); setBaseUrl(null); setIsEnabled(null); void queryClient.invalidateQueries({ queryKey: ['woo-config'] }) } })
+  const saveMutation = useMutation({ mutationFn: () => api.put<WooConfiguration>('/api/integrations/woocommerce/configuration', { baseUrl: effectiveBaseUrl, consumerKey: consumerKey || null, consumerSecret: consumerSecret || null, webhookSecret: webhookSecret || null, isEnabled: effectiveIsEnabled }), onSuccess: () => { onSaved(); setConsumerKey(''); setConsumerSecret(''); setWebhookSecret(''); setBaseUrl(null); setIsEnabled(null); void queryClient.invalidateQueries({ queryKey: ['woo-config'] }) } })
   const testMutation = useMutation({ mutationFn: () => api.post('/api/integrations/woocommerce/test') })
   function submit(event: FormEvent) { event.preventDefault(); saveMutation.mutate() }
 
@@ -241,7 +265,7 @@ function WooSettingsForm() {
   </form>
 }
 
-function CompanySettingsForm() {
+function CompanySettingsForm({onSaved}: {onSaved: () => void}) {
   const queryClient = useQueryClient()
   const fileRef = useRef<HTMLInputElement>(null)
   const query = useQuery({ queryKey: ['company-settings'], queryFn: () => api.get<CompanySettings>('/api/settings/company') })
@@ -252,7 +276,7 @@ function CompanySettingsForm() {
   /* eslint-enable react-hooks/set-state-in-effect */
   const mutation = useMutation({
     mutationFn: () => api.put<CompanySettings>('/api/settings/company', draft),
-    onSuccess: (saved) => { setDraft(saved); void queryClient.invalidateQueries({ queryKey: ['company-settings'] }) },
+    onSuccess: (saved) => { onSaved(); setDraft(saved); void queryClient.invalidateQueries({ queryKey: ['company-settings'] }) },
   })
   function change(field: keyof CompanySettings, value: string) { setDraft((current) => ({ ...current, [field]: value })) }
   function uploadLogo(event: ChangeEvent<HTMLInputElement>) {
