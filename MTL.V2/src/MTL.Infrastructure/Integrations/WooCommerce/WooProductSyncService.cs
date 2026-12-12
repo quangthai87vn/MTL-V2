@@ -32,7 +32,7 @@ public sealed class WooCommerceRequestException(
 public interface IWooProductSyncService
 {
     Task<WooSyncResult> PullAllAsync(CancellationToken cancellationToken = default);
-    Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken);
+    Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken, bool includePublicationDate = false);
     Task PushAsync(Guid productId, CancellationToken cancellationToken = default);
     Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false);
     Task DeleteAsync(Guid productId, bool force = false, CancellationToken cancellationToken = default);
@@ -358,7 +358,7 @@ public sealed class WooProductSyncService(
                 HttpStatusCode.Conflict, "woo_fields_mismatch");
     }
 
-    public async Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken)
+    public async Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken, bool includePublicationDate = false)
     {
         var id = product.WooLink!.WooProductId;
         ConfigureClient(await GetConnectionAsync(cancellationToken));
@@ -383,9 +383,14 @@ public sealed class WooProductSyncService(
                 }
                 break;
             case "date":
-                changes["date_created_gmt"] = product.PublishedAtUtc!.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture);
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(field));
+        }
+        var syncDate = field == "date" || (field == "stock" && includePublicationDate);
+        if (syncDate)
+        {
+            var published = product.PublishedAtUtc ?? throw new InvalidOperationException("Thiếu ngày xuất bản.");
+            changes["date_created_gmt"] = published.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture);
         }
         for (var attempt = 0; attempt < 2; attempt++)
         {
@@ -393,16 +398,18 @@ public sealed class WooProductSyncService(
             using var response = await httpClient.PostAsJsonAsync($"wp-json/wc/v3/products/{id}?_mtl={Guid.NewGuid():N}", changes, JsonOptions, cancellationToken);
             await EnsureWooSuccessAsync(response, $"Cập nhật Woo #{id}", cancellationToken);
             var stored = await ReadBackAsync(id, cancellationToken);
+            if (syncDate && stored.DateCreatedGmt?.ToUnixTimeSeconds() != product.PublishedAtUtc?.ToUnixTimeSeconds())
+                continue;
             var matches = field switch
             {
                 "stock" => stored.StockStatus == changes["stock_status"],
                 "price" => ParseMoney(stored.Price) == product.SalePrice &&
                     (changes["sale_price"] == "" ? string.IsNullOrEmpty(stored.SalePrice) && ParseMoney(stored.RegularPrice) == product.SalePrice
                         : ParseMoney(stored.SalePrice) == product.SalePrice),
-                _ => stored.DateCreatedGmt?.ToUnixTimeSeconds() == product.PublishedAtUtc?.ToUnixTimeSeconds()
+                _ => true
             };
             if (!matches) continue;
-            if (field == "date") product.WooLink.WooCreatedAtUtc = stored.DateCreatedGmt;
+            if (syncDate) product.WooLink.WooCreatedAtUtc = stored.DateCreatedGmt;
             product.WooLink.LastPushedAtUtc = DateTimeOffset.UtcNow;
             return;
         }

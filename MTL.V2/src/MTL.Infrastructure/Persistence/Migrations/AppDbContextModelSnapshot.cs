@@ -572,6 +572,9 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("GoogleContactsClientId")
+                        .HasColumnType("text");
+
                     b.Property<string>("LogoDataUrl")
                         .HasColumnType("text");
 

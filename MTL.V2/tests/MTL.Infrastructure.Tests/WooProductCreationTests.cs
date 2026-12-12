@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Mvc;
+using MTL.Api.Controllers;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -217,6 +219,55 @@ public sealed class WooProductCreationTests
         await scope.CreateService(handler).PushFieldAsync(product, field, CancellationToken.None);
         Assert.Equal(1, writes);
         Assert.NotNull(product.WooLink.LastPushedAtUtc);
+    }
+
+    [Theory]
+    [InlineData(ProductAvailability.OutOfStock, "outofstock", false)]
+    [InlineData(ProductAvailability.InStock, "instock", false)]
+    [InlineData(ProductAvailability.InStock, "instock", true)]
+    public async Task QuickStock_SendsAndVerifiesStockAndPublicationTogether(
+        ProductAvailability availability, string wooStock, bool staleDate)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Quick stock and date");
+        product.SyncState = ProductSyncState.Synced;
+        product.Availability = availability == ProductAvailability.InStock
+            ? ProductAvailability.OutOfStock : ProductAvailability.InStock;
+        var oldDate = DateTimeOffset.Parse("2020-01-01T00:00:00Z");
+        product.PublishedAtUtc = oldDate;
+        product.WooLink = new WooProductLink
+        {
+            CompanyId = product.CompanyId, ProductId = product.Id, Product = product,
+            WooProductId = RemoteProductId, WooCreatedAtUtc = oldDate
+        };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var publication = DateTimeOffset.Parse("2024-03-02T00:15:00+07:00");
+        var writes = 0;
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = wooStock,
+                    date_created_gmt = staleDate ? oldDate : publication.ToUniversalTime() });
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            Assert.Equal(2, body.RootElement.EnumerateObject().Count());
+            Assert.Equal(wooStock, body.RootElement.GetProperty("stock_status").GetString());
+            Assert.Equal("2024-03-01T17:15:00Z", body.RootElement.GetProperty("date_created_gmt").GetString());
+            writes++;
+            return Json(HttpStatusCode.OK, new { id = RemoteProductId });
+        });
+        var controller = new ProductsController(scope.Db, scope.CurrentUser, scope.CreateService(handler));
+        Assert.IsType<OkObjectResult>(await controller.QuickUpdate(product.Id,
+            new(product.ConcurrencyToken, "stock", availability, null, publication), default));
+        scope.Db.ChangeTracker.Clear();
+        var saved = await scope.Db.Products.Include(p => p.WooLink).SingleAsync(p => p.Id == product.Id);
+        Assert.Equal(availability, saved.Availability);
+        Assert.Equal(publication, saved.PublishedAtUtc);
+        Assert.Equal(staleDate ? 2 : 1, writes);
+        Assert.Equal(staleDate ? ProductSyncState.Failed : ProductSyncState.Synced, saved.SyncState);
+        Assert.Equal(staleDate ? oldDate : publication, saved.WooLink!.WooCreatedAtUtc);
     }
 
     [Fact]
@@ -518,6 +569,7 @@ public sealed class WooProductCreationTests
         : IAsyncDisposable
     {
         public AppDbContext Db { get; } = db;
+        public ICurrentUser CurrentUser => currentUser;
 
         public static async Task<TestFixture?> CreateAsync()
         {

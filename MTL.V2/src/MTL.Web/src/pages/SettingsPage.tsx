@@ -1,4 +1,5 @@
-import { AlertTriangle, Building2, CalendarClock, CheckCircle2, DatabaseBackup, ExternalLink, ImagePlus, KeyRound, ReceiptText, RefreshCw, RotateCcw, Save, ShieldCheck, Store, Upload, X } from 'lucide-react'
+import { GoogleContactsSettings } from '../components/GoogleContactsSettings'
+import { ContactRound, AlertTriangle, Building2, CalendarClock, CheckCircle2, DatabaseBackup, ExternalLink, ImagePlus, KeyRound, ReceiptText, RefreshCw, RotateCcw, Save, ShieldCheck, Store, Upload, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -56,7 +57,7 @@ type RecoveryStatus = {
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'recovery'>('woo')
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'recovery'>('woo')
   const { user } = useAuth()
   const [dirty, setDirty] = useState(false)
   function switchSection(next: typeof tab) {
@@ -88,9 +89,10 @@ export function SettingsPage() {
         <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
         <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => switchSection('invoice')}><ReceiptText /> Hóa đơn</button>
+        <button aria-pressed={tab === 'google'} className={tab === 'google' ? 'is-active' : ''} onClick={() => switchSection('google')}><ContactRound /> Danh bạ Google</button>
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
+      {tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }

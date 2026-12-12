@@ -1,5 +1,7 @@
+import { ActivityButtons, CustomerActivityDialog, type Activity } from '../components/CustomerActivity'
+import { CustomerContactsDialog } from '../components/CustomerContactsDialog'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clock3, Eye, FileText, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users, X } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ContactRound, Download, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -7,7 +9,7 @@ import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
 import { PageHeader } from '../components/PageHeader'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
 import { api } from '../lib/api'
-import type { Customer, CustomerFilterOptions, CustomerLookup, PagedResult } from '../types'
+import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 
 export function CustomersPage() {
@@ -26,25 +28,31 @@ export function CustomersPage() {
   const [showFilters, setShowFilters] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
   const [editCustomerId, setEditCustomerId] = useState<string | null>(null)
-  const [historyCustomerId, setHistoryCustomerId] = useState<string | null>(null)
+  const [activity, setActivity] = useState<Activity | null>(null)
+  const [contacts, setContacts] = useState<Customer | string | null>(null)
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
   const canManage = hasPermission('customers.manage')
   const filterOptionsQuery = useQuery({ queryKey: ['customer-filter-options'], queryFn: () => api.get<CustomerFilterOptions>('/api/customers/filter-options') })
+  const canReadTrades = hasPermission('tradeins.read')
+  const filters = new URLSearchParams()
+  if (deferredSearch) filters.set('search', deferredSearch)
+  if (purchaseStatus) filters.set('purchaseStatus', purchaseStatus)
+  if (contactStatus) filters.set('contactStatus', contactStatus)
+  if (minRevenue) filters.set('minRevenue', minRevenue)
+  if (maxRevenue) filters.set('maxRevenue', maxRevenue)
+  if (lastPurchaseFrom) filters.set('lastPurchaseFrom', lastPurchaseFrom)
+  if (lastPurchaseTo) filters.set('lastPurchaseTo', lastPurchaseTo)
+  if (updatedByUserId) filters.set('updatedByUserId', updatedByUserId)
   const query = useQuery({
-    queryKey: ['customers', deferredSearch, page, pageSize, sort, purchaseStatus, contactStatus, minRevenue, maxRevenue, lastPurchaseFrom, lastPurchaseTo, updatedByUserId],
+    queryKey: ['customers', filters.toString(), page, pageSize, sort],
     queryFn: () => {
-      const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), sort })
-      if (deferredSearch) params.set('search', deferredSearch)
-      if (purchaseStatus) params.set('purchaseStatus', purchaseStatus)
-      if (contactStatus) params.set('contactStatus', contactStatus)
-      if (minRevenue) params.set('minRevenue', minRevenue)
-      if (maxRevenue) params.set('maxRevenue', maxRevenue)
-      if (lastPurchaseFrom) params.set('lastPurchaseFrom', lastPurchaseFrom)
-      if (lastPurchaseTo) params.set('lastPurchaseTo', lastPurchaseTo)
-      if (updatedByUserId) params.set('updatedByUserId', updatedByUserId)
+      const params = new URLSearchParams(filters)
+      params.set('page', String(page))
+      params.set('pageSize', String(pageSize))
+      params.set('sort', sort)
       return api.get<PagedResult<Customer>>(`/api/customers?${params}`)
     },
   })
@@ -95,7 +103,9 @@ export function CustomersPage() {
   }
 
   return <>
-    <PageHeader eyebrow="CRM" title="Khách hàng" description="Thông tin liên hệ, lịch sử mua và giá trị khách hàng." actions={canManage && <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button>} />
+    <PageHeader eyebrow="CRM" title="Khách hàng" description="Theo dõi mua hàng, sửa chữa và thu hàng. Chọn loại giao dịch để xem phiếu." actions={canManage && <>
+      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><Download size={17} /> Tải danh bạ</button>
+      <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button></>} />
     {notice && <div className="form-success customer-save-notice"><CheckCircle2 size={18} /> {notice}</div>}
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
@@ -109,7 +119,9 @@ export function CustomersPage() {
         <div className="sales-filter-panel-head"><div><strong>Phân nhóm và tìm khách hàng</strong><span>Mặc định hiển thị hồ sơ mới tạo gần nhất. Có thể kết hợp nhiều điều kiện.</span></div>{activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}</div>
         <div className="sales-filter-grid customer-filter-grid">
           <label className="sales-filter-field"><span>Sắp xếp</span><div className="sales-filter"><select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}><option value="newest">Khách hàng mới nhất</option><option value="revenue-desc">Doanh thu cao nhất</option><option value="last-purchase-desc">Mua hàng gần nhất</option><option value="updated-desc">Cập nhật gần nhất</option><option value="name-asc">Tên A → Z</option></select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Phát sinh giao dịch</span><div className="sales-filter"><select value={purchaseStatus} onChange={(event) => { setPurchaseStatus(event.target.value); setPage(1) }}><option value="">Tất cả khách hàng</option><option value="purchased">Đã mua hàng</option><option value="not-purchased">Chưa mua hàng</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Phát sinh giao dịch</span><div className="sales-filter"><select value={purchaseStatus} onChange={(event) => { setPurchaseStatus(event.target.value); setPage(1) }}><option value="">Tất cả khách hàng</option><option value="purchased">Mua hàng</option><option value="repair">Sửa chữa</option>
+            {canReadTrades && <><option value="trade-in">Thu hàng</option><option value="both">Vừa mua vừa thu hàng</option><option value="none">Chưa có giao dịch</option></>}
+            <option value="not-purchased">Chưa mua hàng</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Thông tin liên hệ</span><div className="sales-filter"><select value={contactStatus} onChange={(event) => { setContactStatus(event.target.value); setPage(1) }}><option value="">Tất cả hồ sơ</option><option value="with-phone">Có số điện thoại</option><option value="without-phone">Thiếu số điện thoại</option><option value="with-address">Có địa chỉ</option><option value="without-address">Thiếu địa chỉ</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Nhân viên cập nhật</span><div className="sales-filter"><select value={updatedByUserId} onChange={(event) => { setUpdatedByUserId(event.target.value); setPage(1) }}><option value="">Tất cả nhân viên</option>{filterOptionsQuery.data?.updaters.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Doanh thu từ</span><input className="customer-filter-input" type="number" min="0" step="100000" value={minRevenue} onChange={(event) => { setMinRevenue(event.target.value); setPage(1) }} placeholder="0 đ" /></label>
@@ -118,20 +130,20 @@ export function CustomersPage() {
           <label className="sales-filter-field"><span>Lần mua đến ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseTo} onChange={(event) => { setLastPurchaseTo(event.target.value); setPage(1) }} /></label>
         </div>
       </div>}
-      <div className="data-table-wrap customer-table-wrap"><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Địa chỉ</th><th>CCCD</th><th>Hóa đơn mua</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
+      <div className="data-table-wrap customer-table-wrap"><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Giao dịch</th><th>Địa chỉ</th><th>CCCD</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody>
         {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
         {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}
-        {query.data?.items.map((customer) => <tr key={customer.id} className={canManage ? 'customer-row-clickable' : undefined} onClick={() => openEditor(customer.id)} onKeyDown={(event) => { if (canManage && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEditor(customer.id) } }} tabIndex={canManage ? 0 : undefined}>
+        {query.data?.items.map((customer) => <tr key={customer.id} className={canManage ? 'customer-row-clickable' : undefined} onClick={() => openEditor(customer.id)} onKeyDown={(event) => { if (canManage && event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEditor(customer.id) } }} tabIndex={canManage ? 0 : undefined}>
           <td data-label="Khách hàng"><div className="person-cell"><span className="avatar light">{customer.fullName.slice(0, 1)}</span><span><strong>{customer.fullName}</strong><small>{customer.code}</small></span></div></td>
           <td data-label="Liên hệ"><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>
+          <td data-label="Giao dịch"><ActivityButtons customer={customer} onOpen={setActivity} /></td>
           <td data-label="Địa chỉ"><span className="customer-address-cell">{customer.address || '—'}</span></td>
           <td data-label="CCCD">{customer.citizenId || '—'}</td>
-          <td data-label="Hóa đơn mua">{(customer.invoiceCount ?? 0) > 0 ? <button type="button" className="customer-invoice-link" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }}><FileText size={15} /> {customer.invoiceCount} hóa đơn <Eye size={14} /></button> : <span className="customer-no-invoices">Chưa mua hàng</span>}</td>
           <td data-label="Tổng mua" className="money">{currency.format(customer.totalSpent)}</td>
           <td data-label="Lần mua gần nhất">{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : '—'}</td>
           <td data-label="Nhân viên cập nhật"><span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span></td>
           <td data-label="Thời gian cập nhật"><span className="date-cell">{customer.updatedAtUtc ? formatDateTime(customer.updatedAtUtc) : '—'}</span></td>
-          <td data-label="Thao tác"><div className="row-actions">{(customer.invoiceCount ?? 0) > 0 && <button type="button" className="icon-button customer-history-button" onClick={(event) => { event.stopPropagation(); setHistoryCustomerId(customer.id) }} aria-label={`Xem hóa đơn của ${customer.fullName}`}><Eye size={17} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
+          <td data-label="Thao tác"><div className="row-actions">{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
         </tr>)}
         {!query.isLoading && !query.isError && query.data?.items.length === 0 && <tr><td colSpan={10} className="empty-cell"><Users /> Chưa có khách hàng phù hợp.</td></tr>}
       </tbody></table></div>
@@ -142,22 +154,10 @@ export function CustomersPage() {
     </section>
     {showCreate && <CustomerEditorDialog onClose={() => setShowCreate(false)} onSaved={(customer) => customerSaved(customer, true)} />}
     {editCustomerId && <CustomerEditorDialog customerId={editCustomerId} onClose={() => setEditCustomerId(null)} onSaved={(customer) => customerSaved(customer, false)} />}
-    {historyCustomerId && <CustomerHistoryDialog customerId={historyCustomerId} onInvoiceOpen={setSelectedInvoiceId} onClose={() => setHistoryCustomerId(null)} />}
+    {activity && <CustomerActivityDialog initial={activity} onInvoiceOpen={setSelectedInvoiceId} onClose={() => setActivity(null)} />}
+    {canManage && contacts !== null && <CustomerContactsDialog source={contacts} clientId={filterOptionsQuery.data?.googleContactsClientId} onClose={() => setContacts(null)} />}
     {selectedInvoiceId && <SalesInvoiceDetailsDialog invoiceId={selectedInvoiceId} onClose={() => setSelectedInvoiceId(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['customers'] }); void queryClient.invalidateQueries({ queryKey: ['customer-history'] }) }} />}
   </>
-}
-
-function CustomerHistoryDialog({ customerId, onInvoiceOpen, onClose }: { customerId: string; onInvoiceOpen: (invoiceId: string) => void; onClose: () => void }) {
-  const query = useQuery({ queryKey: ['customer-history', customerId], queryFn: () => api.get<CustomerLookup>(`/api/customers/${customerId}/history`) })
-  const customer = query.data
-  return <div className="modal-backdrop" onMouseDown={onClose}><section className="modal-card customer-history-dialog" onMouseDown={(event) => event.stopPropagation()}>
-    <div className="modal-head"><div><span className="eyebrow accent">LỊCH SỬ KHÁCH HÀNG</span><h2>{customer?.fullName ?? 'Đang tải…'}</h2>{customer && <p>{[customer.code, customer.phone, customer.address].filter(Boolean).join(' · ')}</p>}</div><button type="button" className="icon-button" onClick={onClose} aria-label="Đóng"><X size={20} /></button></div>
-    {query.isError && <div className="form-alert">{query.error.message}</div>}
-    {customer && <>
-      <div className="customer-history-summary"><article><small>Tổng giá trị giao dịch</small><strong>{currency.format(customer.totalSpent)}</strong></article><article><small>Số hóa đơn</small><strong>{customer.invoices.length}</strong></article><article><small>Lần mua gần nhất</small><strong>{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : 'Chưa có'}</strong></article></div>
-      <div className="customer-history-list"><h3><FileText size={18} /> Hóa đơn đã mua / sửa chữa</h3>{customer.invoices.map((invoice) => <button type="button" key={invoice.id} className="customer-history-invoice" onClick={() => onInvoiceOpen(invoice.id)}><span className="history-invoice-icon">{invoice.type === 'Sale' ? <FileText size={17} /> : <Clock3 size={17} />}</span><span><strong>{invoice.number}</strong><small>{invoice.type === 'Sale' ? 'Bán hàng' : 'Sửa chữa'} · {new Date(invoice.invoiceDateUtc).toLocaleString('vi-VN')}</small></span><span><strong>{currency.format(invoice.totalAmount)}</strong><small>{invoice.outstandingAmount > 0 ? `Còn nợ ${currency.format(invoice.outstandingAmount)}` : 'Đã thanh toán'} · Xem chi tiết hàng hóa</small></span><Eye size={16} /></button>)}{customer.invoices.length === 0 && <p className="management-empty">Khách hàng chưa có hóa đơn.</p>}</div>
-    </>}
-  </section></div>
 }
 
 function paginationItems(current: number, total: number): Array<number | '…'> {

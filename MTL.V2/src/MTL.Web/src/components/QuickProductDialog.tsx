@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { api } from '../lib/api'
+import { formatDateTime } from '../lib/displayFormat'
 import type { Product } from '../types'
 import { MoneyInput } from './InvoiceMoneyInput'
 
@@ -19,28 +20,31 @@ export function QuickProductDialog({ target, close, done }: {
   const { products, field } = target
   const item = products[0]!
   const single = products.length === 1
-  const linked = products.filter(p => p.wooProductId).length
+  const now = vnTime(new Date().toISOString())
   const [price,setPrice] = useState(item.salePrice)
-  const [date,setDate] = useState(vnTime(item.createdAtUtc))
+  const [date,setDate] = useState(() => field === 'stock' ? now : vnTime(item.createdAtUtc))
   const [stock,setStock] = useState(single ? item.availability : '')
   const [progress,setProgress] = useState(0)
   const tracked = field === 'stock' && products.some(p => p.trackInventory)
-  const invalid = field === 'stock' ? tracked || !stock || products.every(p => p.availability === stock)
-    : field === 'date' ? !date || date === vnTime(item.createdAtUtc) || date > vnTime(new Date().toISOString())
+  const changeDate = field === 'date' || (field === 'stock' && !tracked && (stock === 'InStock' || stock === 'OutOfStock'))
+  const targets = field === 'stock' && stock ? products.filter(p => p.availability !== stock) : products
+  const linked = targets.filter(p => p.wooProductId).length
+  const invalid = field === 'stock' ? tracked || !stock || !targets.length || (changeDate && (!date || date > now))
+    : field === 'date' ? !date || date === vnTime(item.createdAtUtc) || date > now
     : !Number.isSafeInteger(price) || price <= 0 || price === item.salePrice || price > 999999999999
   const save = useMutation({
     mutationFn: async () => {
       const issues: string[] = []
       let count = 0
-      for (const p of products) {
+      const publishedAtUtc = changeDate ? new Date(date + '+07:00').toISOString() : undefined
+      for (const p of targets) {
         setProgress(n => n + 1)
-        if (field === 'stock' && p.availability === stock) continue
         try {
           const result = await api.put<{warning?: string}>(`/api/products/${p.id}/quick`, {
             concurrencyToken: p.concurrencyToken, field,
             availability: field === 'stock' ? stock : undefined,
             salePrice: field === 'price' ? price : undefined,
-            publishedAtUtc: field === 'date' ? new Date(date + ':00+07:00').toISOString() : undefined,
+            publishedAtUtc,
           })
           if (result.warning) issues.push(`${p.sku || p.name}: ${result.warning}`)
           else count++
@@ -50,7 +54,7 @@ export function QuickProductDialog({ target, close, done }: {
       }
       return {count, issues}
     },
-    onSuccess: ({count, issues}) => done(count ? `Đã cập nhật ${labels[field].toLowerCase()} cho ${count} sản phẩm.` : '', issues.join(' · ')),
+    onSuccess: ({count, issues}) => done(count ? `Đã cập nhật ${labels[field].toLowerCase()}${field === 'stock' && changeDate ? ' và ngày xuất bản' : ''} cho ${count} sản phẩm.` : '', issues.join(' · ')),
   })
   return <dialog className="quick-product" ref={node => { if (node && !node.open) node.showModal() }}
     onCancel={e => { e.preventDefault(); if (!save.isPending) close() }}>
@@ -62,10 +66,16 @@ export function QuickProductDialog({ target, close, done }: {
         {field === 'stock' && (tracked ? <p>Đã chọn sản phẩm quản lý theo số lượng. Mở Kiểm kê kho hàng để chỉnh số lượng hoặc bỏ chọn sản phẩm đó.</p> :
           <div className="quick-stock">{Object.entries(states).map(([key,text]) => <button type="button" aria-pressed={key === stock} key={key} onClick={() => setStock(key)}>{text}</button>)}</div>)}
         {field === 'price' && <MoneyInput ariaLabel="Giá bán mới" value={price} onChange={setPrice}/>}
-        {field === 'date' && <label>Giờ Việt Nam<input type="datetime-local" max={vnTime(new Date().toISOString())} required value={date} onChange={e => setDate(e.target.value)}/></label>}
+        {changeDate && <div className="quick-published">
+          <label htmlFor="quick-published-at">Ngày xuất bản <span>(giờ Việt Nam)</span></label>
+          <input id="quick-published-at" type="datetime-local" max={now} required value={date} onChange={e => setDate(e.target.value)} />
+          {date > now ? <small role="alert">Ngày xuất bản không được ở tương lai.</small>
+            : field === 'stock' && <small>{single ? 'Ngày đã lưu · ' + formatDateTime(item.createdAtUtc) : 'Chỉ đổi ngày cho sản phẩm có thay đổi trạng thái kho.'}</small>}
+        </div>}
       </fieldset>
-      <span>{linked ? `Lưu tại MTL và cập nhật ${linked} sản phẩm trên WooCommerce.` : 'Chỉ lưu tại MTL vì sản phẩm chưa liên kết WooCommerce.'}</span>
-      {!tracked && <button className="primary-button" disabled={invalid || save.isPending}>{save.isPending ? `Đang lưu ${progress}/${products.length}…` : linked ? 'Xác nhận và đồng bộ' : 'Lưu tại MTL'}</button>}
+      {!tracked && field === 'stock' && !targets.length && <span>Chọn trạng thái khác để cập nhật sản phẩm.</span>}
+      {targets.length > 0 && !tracked && <span>{linked ? `Lưu tại MTL và cập nhật ${linked} sản phẩm trên WooCommerce.` : 'Chỉ lưu tại MTL vì sản phẩm chưa liên kết WooCommerce.'}</span>}
+      {!tracked && <button className="primary-button" disabled={invalid || save.isPending}>{save.isPending ? `Đang lưu ${progress}/${targets.length}…` : linked ? 'Xác nhận và đồng bộ' : 'Lưu tại MTL'}</button>}
     </form>
   </dialog>
 }

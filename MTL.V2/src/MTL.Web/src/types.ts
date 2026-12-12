@@ -118,6 +118,9 @@ export type Customer = {
   totalSpent: number
   lastPurchaseAtUtc?: string
   invoiceCount?: number
+  saleCount?: number
+  repairCount?: number
+  tradeInCount?: number | null
   updatedAtUtc?: string
   updatedByName?: string
 }
@@ -617,6 +620,7 @@ export type CustomerLookup = {
 }
 
 export type CustomerFilterOptions = {
+  googleContactsClientId?: string | null
   updaters: Array<{ id: string; name: string }>
 }
 

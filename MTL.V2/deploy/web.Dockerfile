@@ -3,6 +3,7 @@ WORKDIR /app
 COPY src/MTL.Web/package.json src/MTL.Web/package-lock.json ./
 RUN npm ci
 COPY src/MTL.Web/ ./
+ARG VITE_WEB_VERSION
 RUN npm run build
 
 FROM nginx:1.29-alpine AS runtime

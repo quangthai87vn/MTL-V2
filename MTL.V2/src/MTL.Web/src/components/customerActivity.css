@@ -1,0 +1,50 @@
+.crm-activity, .crm-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.customer-table .table-subline { display: block; color: var(--muted); margin-top: 4px }
+.crm-activity [data-kind="All"] { color: #455469; background: #f6f8fa; border-color: var(--line) }
+.customer-table .crm-activity { min-width: 138px; max-width: 310px }
+.crm-activity button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #135593;
+  background: #f0f7ff;
+  border: 1px solid #c7def5;
+  padding: 5px 9px;
+  min-height: 34px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.crm-activity [data-kind="Repair"] { color: #683aae; background: #f7f4ff; border-color: #e3d8fa }
+.crm-activity [data-kind="TradeIn"] { color: #00634d; background: #effaf6; border-color: #bce6d8 }
+.crm-activity b { font-variant-numeric: tabular-nums }
+.crm-activity button:is(:hover,[aria-pressed="true"]) { border-color: currentColor; text-decoration: underline; text-underline-offset: 3px }
+.crm-history p, .crm-contacts p { font-size: 14px; line-height: 1.6; color: var(--muted); margin: 12px 0 }
+.crm-receipt { border-block-start: 1px solid var(--line); padding: 12px 0; font-size: 14px }
+.crm-receipt summary { cursor: pointer; line-height: 1.6 }
+.crm-receipt > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px; background: var(--canvas); overflow-wrap: anywhere }
+.crm-receipt b,.crm-money { color: var(--money); white-space: nowrap; font-variant-numeric: tabular-nums }
+.crm-history .customer-history-list small { font-size: 12px; color: var(--muted) }
+.crm-contacts { width: min(530px,100%); overflow-wrap: anywhere }
+.crm-preview { display: grid; gap: 4px; padding: 14px; margin: 12px 0; background: var(--canvas); border-radius: 6px }
+.crm-contacts small { display: block; font-size: 13px; color: var(--muted); line-height: 1.5 }
+.crm-files { margin-bottom: 12px }
+.crm-contacts a, .google-contact-settings ol a { color: #145ea8; text-decoration: underline }
+.google-contact-settings label { display: grid; gap: 8px; font-size: 14px; font-weight: 600 }
+.google-contact-settings input { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px }
+.google-contact-settings p { color: var(--muted); font-size: 14px }
+.google-contact-settings ol { padding-left: 20px; line-height: 1.6; overflow-wrap: anywhere }
+@media (max-width: 767px) {
+  .customer-table td[data-label="Giao dịch"] { grid-column: 1/-1 }
+  .crm-activity button { min-height: 44px }
+  .crm-history .customer-history-list > .customer-history-invoice { grid-template-columns: 1fr auto; gap: 6px }
+  .crm-history .customer-history-invoice > :is(svg,.history-invoice-icon) { display: none }
+  .crm-contacts .modal-head h2 { font-size: 18px }
+}

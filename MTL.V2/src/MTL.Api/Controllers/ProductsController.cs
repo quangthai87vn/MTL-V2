@@ -48,6 +48,12 @@ public sealed class ProductsController(
         {
             case "stock" when request.Availability is { } stock && Enum.IsDefined(stock):
                 if (product.TrackInventory) return BadRequest(new { message = "Hãy chỉnh số lượng tại Kiểm kê kho hàng." });
+                if (request.PublishedAtUtc is { } published)
+                {
+                    if (published > DateTimeOffset.UtcNow)
+                        return BadRequest(new { message = "Ngày xuất bản không được ở tương lai." });
+                    product.PublishedAtUtc = published.ToUniversalTime();
+                }
                 product.Availability = stock;
                 break;
             case "price" when request.SalePrice is > 0 and <= 999999999999m && decimal.Truncate(request.SalePrice.Value) == request.SalePrice:
@@ -73,7 +79,8 @@ public sealed class ProductsController(
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                 try
                 {
-                    await wooSync.PushFieldAsync(product, request.Field, timeout.Token);
+                    await wooSync.PushFieldAsync(product, request.Field, timeout.Token,
+                        includePublicationDate: request.Field == "stock" && request.PublishedAtUtc.HasValue);
                     product.SyncState = previous == ProductSyncState.Failed ? previous : ProductSyncState.Synced;
                     if (previous == ProductSyncState.Failed) warning = "Đã cập nhật trường này. Cần kiểm tra lỗi đồng bộ trước đó.";
                     else product.LastSyncedAtUtc = DateTimeOffset.UtcNow;

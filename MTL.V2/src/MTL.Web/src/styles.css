@@ -2531,6 +2531,12 @@ html:has(.product-editor-modal), body:has(.product-editor-modal) { overflow: hid
 .quick-product strong { overflow-wrap:anywhere; line-height:1.45; }
 .quick-product form > span { color:#586375; font-size:13px; line-height:1.45; }
 .quick-product fieldset { min-width:0; border:0; padding:0; margin:0; }
+.quick-product .quick-published { display:grid; gap:7px; min-width:0; }
+.quick-product .quick-stock + .quick-published { margin-top:16px; }
+.quick-published label { font-size:14px; font-weight:600; }
+.quick-published label span,.quick-published small { color:var(--muted); font-size:13px; font-weight:400; }
+.quick-published small[role=alert] { color:var(--red-dark); }
+.quick-product .quick-published input { min-width:0; min-height:44px; font-size:16px; }
 .quick-stock { display:flex; gap:6px; flex-wrap:wrap; }
 .quick-stock button { flex:1; min-height:44px; }
 .quick-product .vnd-field { display:flex; align-items:center; gap:8px; color:#c91620; }

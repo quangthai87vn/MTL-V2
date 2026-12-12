@@ -11,6 +11,7 @@ public sealed class Company : AuditableEntity
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Website { get; set; }
+    public string? GoogleContactsClientId { get; set; }
     public string? LogoDataUrl { get; set; }
     public string TimeZone { get; set; } = "Asia/Ho_Chi_Minh";
     public string Currency { get; set; } = "VND";

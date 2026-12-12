@@ -100,8 +100,37 @@ public sealed class SettingsController(AppDbContext db, ICurrentUser currentUser
         return Ok(new InvoiceSettingsItem(company.DefaultRepairTurnaroundDays));
     }
 
+    [Authorize(Policy = Permissions.SettingsManage)]
+    [HttpGet("google-contacts")]
+    public async Task<ActionResult<GoogleContactsSettings>> GetGoogleContacts(CancellationToken cancellationToken)
+    {
+        var company = await db.Companies.AsNoTracking().SingleOrDefaultAsync(
+            c => c.Id == currentUser.CompanyId && !c.IsDeleted, cancellationToken);
+        return company is null ? NotFound() : Ok(new GoogleContactsSettings(company.GoogleContactsClientId));
+    }
+
+    [Authorize(Policy = Permissions.SettingsManage)]
+    [HttpPut("google-contacts")]
+    public async Task<ActionResult<GoogleContactsSettings>> UpdateGoogleContacts(
+        GoogleContactsSettings request, CancellationToken cancellationToken)
+    {
+        var clientId = Clean(request.ClientId);
+        if (clientId != null && (clientId.Length > 256 || !System.Text.RegularExpressions.Regex.IsMatch(
+                clientId, @"^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$")))
+            return BadRequest(new { message = "Hãy nhập Client ID của ứng dụng web Google." });
+
+        var company = await db.Companies.SingleOrDefaultAsync(
+            c => c.Id == currentUser.CompanyId && !c.IsDeleted, cancellationToken);
+        if (company == null) return NotFound();
+        company.GoogleContactsClientId = clientId;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new GoogleContactsSettings(clientId));
+    }
+
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
+
+public sealed record GoogleContactsSettings(string? ClientId);
 
 public sealed record CompanySettingsItem(
     Guid Id,

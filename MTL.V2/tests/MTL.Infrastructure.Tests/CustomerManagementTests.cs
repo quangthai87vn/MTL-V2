@@ -2,6 +2,11 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MTL.Api.Controllers;
 using MTL.Domain.Crm;
+using MTL.Domain.Sales;
+using MTL.Domain.TradeIns;
+using MTL.Domain.Identity;
+using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
 using Xunit;
@@ -97,6 +102,64 @@ public sealed class CustomerManagementTests
             .Select(customer => customer.IsDeleted)
             .SingleAsync());
         Assert.IsType<NotFoundResult>((await controller.GetById(created.Id, CancellationToken.None)).Result);
+    }
+
+    [Fact]
+    public async Task CustomerActivities_MatchFilters_ContactsAndHistory_WithoutCountingCancelledReceipts()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var db = scope.Db;
+        var companyId = scope.CurrentUser.CompanyId!.Value;
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var customers = Enumerable.Range(0, 4).Select(n => new Customer
+        {
+            CompanyId = companyId, FullName = $"Khách {suffix} {n}", Code = $"{suffix}-{n}", Phone = $"090000000{n}"
+        }).ToArray();
+        db.Customers.AddRange(customers);
+        await db.SaveChangesAsync();
+        db.SalesInvoices.AddRange(
+            new SalesInvoice { CompanyId = companyId, CustomerId = customers[0].Id, Number = suffix+"S", Status = InvoiceStatus.Paid },
+            new SalesInvoice { CompanyId = companyId, CustomerId = customers[1].Id, Number = suffix+"R", Type = SalesInvoiceType.Repair, Status = InvoiceStatus.Confirmed },
+            new SalesInvoice { CompanyId = companyId, CustomerId = customers[3].Id, Number = suffix+"X", Status = InvoiceStatus.Cancelled });
+        foreach (var n in new[] { 0, 2, 3 })
+            db.TradeInReceipts.Add(new TradeInReceipt
+            {
+                CompanyId = companyId, CustomerId = customers[n].Id, Number = suffix+"T"+n, TotalAmount = 500000,
+                Status = n == 3 ? TradeInReceiptStatus.Cancelled : TradeInReceiptStatus.Completed,
+                Lines = [new TradeInReceiptLine { CompanyId = companyId, ProductName = "Laptop", Quantity = 1, LineTotal = 500000 }]
+            });
+        await db.SaveChangesAsync();
+        var http = new DefaultHttpContext();
+        var controller = new CustomersController(db, scope.CurrentUser) { ControllerContext = new ControllerContext { HttpContext = http } };
+        async Task<IReadOnlyList<CustomerListItem>> List(string? filter = null)
+        {
+            var action = await controller.GetAll(suffix, purchaseStatus: filter);
+            return Assert.IsType<PagedResult<CustomerListItem>>(Assert.IsType<OkObjectResult>(action.Result).Value).Items;
+        }
+        Assert.All(await List(), c => Assert.Null(c.TradeInCount));
+        Assert.Empty(await List("trade-in"));
+        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("permission", Permissions.TradeInsRead)]));
+        var both = Assert.Single(await List("both"));
+        Assert.Equal(1, both.SaleCount);
+        Assert.Equal(1, both.TradeInCount);
+        Assert.Equal(0, both.RepairCount);
+        Assert.Equal(customers[1].Id, Assert.Single(await List("repair")).Id);
+        Assert.Equal(customers[3].Id, Assert.Single(await List("none")).Id);
+        Assert.Equal(2, (await List("trade-in")).Count);
+        Assert.Single(await List("purchased"));
+        var history = Assert.IsType<OkObjectResult>((await controller.GetTradeIns(customers[2].Id, default)).Result);
+        var receipt = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CustomerTradeIn>>(history.Value));
+        Assert.Equal("Laptop", Assert.Single(receipt.Lines).ProductName);
+        var contacts = Assert.IsType<OkObjectResult>((await controller.GetContacts(search: suffix, purchaseStatus: "both")).Result);
+        Assert.Equal(both.FullName, Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CustomerContact>>(contacts.Value)).FullName);
+        var settings = new SettingsController(db, scope.CurrentUser);
+        Assert.IsType<BadRequestObjectResult>((await settings.UpdateGoogleContacts(new("wrong"), default)).Result);
+        const string clientId = "123-test.apps.googleusercontent.com";
+        Assert.IsType<OkObjectResult>((await settings.UpdateGoogleContacts(new(clientId), default)).Result);
+        var options = Assert.IsType<OkObjectResult>((await controller.GetFilterOptions(default)).Result);
+        Assert.Equal(clientId, Assert.IsType<CustomerFilterOptions>(options.Value).GoogleContactsClientId);
     }
 
     private sealed class TestCurrentUser(Guid companyId, Guid userId) : ICurrentUser

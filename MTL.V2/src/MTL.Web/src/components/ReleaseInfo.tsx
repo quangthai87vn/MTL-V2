@@ -1,5 +1,7 @@
-import { version } from '../../package.json'
+import { version as baseVersion } from '../../package.json'
 import { formatDateTime } from '../lib/displayFormat'
+
+const version = import.meta.env.VITE_WEB_VERSION || baseVersion
 
 export function ReleaseInfo() {
   return (

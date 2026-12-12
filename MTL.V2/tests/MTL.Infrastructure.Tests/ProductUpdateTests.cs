@@ -15,6 +15,32 @@ namespace MTL.Infrastructure.Tests;
 public sealed class ProductUpdateTests
 {
     [Fact]
+    public async Task QuickStock_RejectsFutureDateAndPreservesDateForOldClients()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var original = DateTimeOffset.Parse("2020-04-15T09:00:00Z");
+        var product = new Product
+        {
+            CompanyId = scope.CompanyId, Sku = $"TEST-{Guid.NewGuid():N}", Name = "Stock test",
+            Availability = ProductAvailability.InStock, TrackInventory = false, PublishedAtUtc = original
+        };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var controller = new ProductsController(scope.Db, scope.CurrentUser, new FailingWooSyncService());
+        var request = new QuickProductRequest(product.ConcurrencyToken, "stock",
+            ProductAvailability.OutOfStock, null, DateTimeOffset.UtcNow.AddDays(1));
+        Assert.IsType<BadRequestObjectResult>(await controller.QuickUpdate(product.Id, request, default));
+        Assert.Equal(ProductAvailability.InStock, product.Availability);
+        Assert.Equal(original, product.PublishedAtUtc);
+        Assert.IsType<OkObjectResult>(await controller.QuickUpdate(product.Id, request with { PublishedAtUtc = null }, default));
+        await scope.Db.Entry(product).ReloadAsync();
+        Assert.Equal(ProductAvailability.OutOfStock, product.Availability);
+        Assert.Equal(original, product.PublishedAtUtc);
+    }
+
+    [Fact]
     public async Task Update_StaleToken_ReturnsCurrentProductForSafeClientRetry()
     {
         var fixture = await TestFixture.CreateAsync();
@@ -220,7 +246,7 @@ public sealed class ProductUpdateTests
 
     private sealed class FailingWooSyncService : IWooProductSyncService
     {
-        public Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken, bool includePublicationDate = false) => throw new NotSupportedException();
         public Task<WooSyncResult> PullAllAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
