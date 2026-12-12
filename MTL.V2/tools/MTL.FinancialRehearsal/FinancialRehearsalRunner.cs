@@ -167,10 +167,11 @@ public sealed class FinancialRehearsalRunner
             "20261205091803_AddP1SalesWorkflow",
             "20261205093731_AddP1RepairWorkflow"
         };
-        // These two additive migrations only create MarketingEntries and seed role claims.
+        // These migrations only add MarketingEntries, role claims and an optional company Google client ID.
         // Still require a recognized financial schema and reject any other newer migration.
         var latestMigration = appliedMigrations.LastOrDefault(id => id is not
-            ("20261207120000_Marketing" or "20261207121000_MarketingRoleClaims"));
+            ("20261207120000_Marketing" or "20261207121000_MarketingRoleClaims" or
+             "20261212110000_GoogleContactsClientId"));
         if (latestMigration is null || !allowedLatestMigrations.Contains(latestMigration))
         {
             throw new InvalidOperationException(
