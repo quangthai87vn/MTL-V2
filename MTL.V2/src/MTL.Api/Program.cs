@@ -33,6 +33,9 @@ builder.Services.AddHttpClient("MarketingLocal", client =>
         ? "http://host.docker.internal:11434/" : "http://127.0.0.1:11434/"));
     client.Timeout = TimeSpan.FromSeconds(100);
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHttpClient("ZaloOA", client => client.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RedactLoggedHeaders(["access_token", "secret_key"]);
 builder.Services.AddHttpClient("RecoveryAgent", client =>
     client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddInfrastructure(builder.Configuration);

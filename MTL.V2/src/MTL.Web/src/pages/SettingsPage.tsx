@@ -1,5 +1,6 @@
 import { AppearanceSettings } from '../components/AppearanceSettings'
-import { Palette } from 'lucide-react'
+import { ZaloSettings } from '../components/ZaloSettings'
+import { MessageCircle, Palette } from 'lucide-react'
 import { GoogleContactsSettings } from '../components/GoogleContactsSettings'
 import { ContactRound, AlertTriangle, Building2, CalendarClock, CheckCircle2, DatabaseBackup, ExternalLink, ImagePlus, KeyRound, ReceiptText, RefreshCw, RotateCcw, Save, ShieldCheck, Store, Upload, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -59,7 +60,8 @@ type RecoveryStatus = {
 }
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'appearance' | 'recovery'>(() =>
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'zalo' | 'appearance' | 'recovery'>(() =>
+    new URLSearchParams(location.search).get('tab') === 'zalo' ? 'zalo' :
     new URLSearchParams(location.search).get('tab') === 'google' ? 'google' : 'woo')
   const { user } = useAuth()
   const [dirty, setDirty] = useState(false)
@@ -93,10 +95,11 @@ export function SettingsPage() {
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
         <button aria-pressed={tab === 'appearance'} className={tab === 'appearance' ? 'is-active' : ''} onClick={() => switchSection('appearance')}><Palette /> Giao diện</button>
         <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => switchSection('invoice')}><ReceiptText /> Hóa đơn</button>
+        <button aria-pressed={tab === 'zalo'} className={tab === 'zalo' ? 'is-active' : ''} onClick={() => switchSection('zalo')}><MessageCircle /> Zalo OA</button>
         <button aria-pressed={tab === 'google'} className={tab === 'google' ? 'is-active' : ''} onClick={() => switchSection('google')}><ContactRound /> Danh bạ Google</button>
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
+      {tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'zalo' ? <ZaloSettings onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }

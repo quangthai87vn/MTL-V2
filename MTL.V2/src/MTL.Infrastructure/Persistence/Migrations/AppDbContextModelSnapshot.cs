@@ -2502,6 +2502,32 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("SyncJobs");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Integrations.ZaloConnection", b =>
+                {
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<string>("SettingsCiphertext").IsRequired().HasColumnType("text");
+                    b.Property<Guid>("UpdatedBy").HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.HasKey("CompanyId");
+                    b.ToTable("ZaloConnections");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Integrations.ZaloOrderNotification", b =>
+                {
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("InvoiceId").HasColumnType("uuid");
+                    b.Property<Guid>("TrackingId").HasColumnType("uuid");
+                    b.Property<Guid>("RequestedBy").HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("RequestedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<string>("TemplateId").IsRequired().HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.Property<string>("MessageId").HasColumnType("text");
+                    b.Property<int?>("ErrorCode").HasColumnType("integer");
+                    b.HasKey("CompanyId", "InvoiceId");
+                    b.HasIndex("InvoiceId");
+                    b.ToTable("ZaloOrderNotifications");
+                });
+
             modelBuilder.Entity("MTL.Domain.Integrations.WooCommerceConnection", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5498,6 +5524,18 @@ namespace MTL.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("MTL.Domain.TradeIns.TradeInReceipt", b =>
                 {
                     b.Navigation("Lines");
+                });
+            modelBuilder.Entity("MTL.Domain.Integrations.ZaloConnection", b =>
+                {
+                    b.HasOne("MTL.Domain.Companies.Company", null).WithOne()
+                        .HasForeignKey("MTL.Domain.Integrations.ZaloConnection", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("MTL.Domain.Integrations.ZaloOrderNotification", b =>
+                {
+                    b.HasOne("MTL.Domain.Sales.SalesInvoice", null).WithMany()
+                        .HasForeignKey("InvoiceId").OnDelete(DeleteBehavior.Restrict).IsRequired();
                 });
 #pragma warning restore 612, 618
         }

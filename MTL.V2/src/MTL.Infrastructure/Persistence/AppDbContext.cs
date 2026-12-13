@@ -24,6 +24,8 @@ public sealed class AppDbContext(
 {
     public DbSet<MarketingEntry> MarketingEntries => Set<MarketingEntry>();
     public DbSet<Company> Companies => Set<Company>();
+    public DbSet<ZaloConnection> ZaloConnections => Set<ZaloConnection>();
+    public DbSet<ZaloOrderNotification> ZaloOrderNotifications => Set<ZaloOrderNotification>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
     public DbSet<WooCategory> WooCategories => Set<WooCategory>();
@@ -82,6 +84,20 @@ public sealed class AppDbContext(
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<ZaloConnection>(entity =>
+        {
+            entity.HasKey(x => x.CompanyId);
+            entity.Property(x => x.CompanyId).ValueGeneratedNever();
+            entity.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);
+            entity.HasOne<Company>().WithOne().HasForeignKey<ZaloConnection>(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<ZaloOrderNotification>(entity =>
+        {
+            entity.HasKey(x => new { x.CompanyId, x.InvoiceId });
+            entity.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);
+            entity.HasOne<SalesInvoice>().WithMany().HasForeignKey(x => x.InvoiceId).OnDelete(DeleteBehavior.Restrict);
+        });
+
 
         builder.Entity<Company>(entity =>
         {

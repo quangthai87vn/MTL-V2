@@ -1,3 +1,4 @@
+import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime } from '../lib/displayFormat'
@@ -577,7 +578,11 @@ export function SalesPage() {
       onDone={message=>{setPickupRow(null);setDocument(null);setPanel(null);setReceipt(message);refreshList()}} />}
     {panel && !['view','collect','status','details','partial'].includes(panel.mode) && <dialog aria-labelledby="invoice-action-title" className={panel.mode==='method'?'ic-popup receipt-popup':panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
+      {panel.mode==='zalo' && <ZaloOrder key={panel.row.id} id={panel.row.id} settings={hasPermission('settings.manage')} />}
       {panel.mode==='menu' && <>
+        {hasPermission('sales.manage') && recordView !== 'archived' && panel.row.type === 'Sale' &&
+          panel.row.salesOrderStatus === 'Delivered' && !['Draft','Cancelled','Refunded'].includes(panel.row.status) &&
+          <button onClick={()=>inspect(panel.row,'zalo')}>Gửi thông báo qua Zalo OA</button>}
         {canPickup(panel.row) && <button className="pickup-link" onClick={()=>startPickup(panel.row)}>Trả máy</button>}
         {panel.row.paidAmount>0 && canManageInvoices && <button onClick={()=>inspect(panel.row,'method')}>Nguồn tiền thanh toán</button>}
         <button onClick={()=>inspect(panel.row,'history')}>Lịch sử thay đổi</button>
