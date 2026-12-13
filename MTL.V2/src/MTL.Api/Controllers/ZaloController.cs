@@ -104,24 +104,33 @@ public sealed class ZaloController(AppDbContext db, ICurrentUser user, IDataProt
         return Ok(PublicSettings(config));
     }
 
+    public sealed record DocumentStatus(SalesInvoiceType Type, InvoiceStatus Status,
+        SalesOrderStatus? SalesOrderStatus, RepairStatus? RepairStatus, bool Archived);
     public sealed record Preview(string Phone, string Customer, string Number, string TemplateId,
-        Dictionary<string, string> Parameters, string Fingerprint);
+        Dictionary<string, string> Parameters, string Fingerprint, DocumentStatus Document);
     public sealed record Confirmation(string Fingerprint, bool Confirmed);
     public sealed record Status(string State, string TrackingId, string? MessageId, int? ErrorCode, DateTimeOffset RequestedAtUtc);
     private static Status Describe(ZaloOrderNotification job) => new(job.State, job.TrackingId.ToString("N"),
         job.MessageId, job.ErrorCode, job.RequestedAtUtc);
 
-    private async Task<SalesInvoice?> FindOrder(Guid id, CancellationToken ct) =>
-        await db.SalesInvoices.AsNoTracking().Include(x => x.Lines.Where(l => l.CompanyId == Company && !l.IsDeleted))
-            .SingleOrDefaultAsync(x => x.CompanyId == Company && x.Id == id && x.Type == SalesInvoiceType.Sale &&
-            !db.AuditLogs.Any(log => log.CompanyId == Company && log.EntityType == nameof(SalesInvoice) &&
-                log.Action == "Archive" && log.EntityId == id.ToString()), ct);
+    private sealed record Order(Guid Id, string Number, string CustomerName, string? CustomerPhone,
+        DateTimeOffset InvoiceDateUtc, decimal TotalAmount, DocumentStatus Document, string[] Products, string[] Models);
 
-    private static Preview? Prepare(SalesInvoice invoice, Connection config)
+    private Task<Order?> FindOrder(Guid id, CancellationToken ct) =>
+        db.SalesInvoices.AsNoTracking()
+            .Where(x => x.CompanyId == Company && x.Id == id && !x.IsDeleted)
+            .Select(x => new Order(x.Id, x.Number, x.CustomerName, x.CustomerPhone, x.InvoiceDateUtc, x.TotalAmount,
+                new DocumentStatus(x.Type, x.Status, x.SalesOrderStatus, x.RepairStatus,
+                    db.AuditLogs.Any(log => log.CompanyId == Company && log.EntityType == nameof(SalesInvoice)
+                        && log.Action == "Archive" && log.EntityId == id.ToString())),
+                x.Lines.Where(l => l.CompanyId == Company && !l.IsDeleted)
+                    .OrderBy(l => l.CreatedAtUtc).ThenBy(l => l.Id).Select(l => l.ProductName).ToArray(),
+                x.Repairs.Where(r => r.CompanyId == Company && !r.IsDeleted)
+                    .OrderBy(r => r.ReceivedAtUtc).ThenBy(r => r.Id).Select(r => r.DeviceModel).ToArray()))
+            .AsSplitQuery().SingleOrDefaultAsync(ct);
+
+    private static Preview? Prepare(Order invoice, Connection config)
     {
-        if (invoice.Status is InvoiceStatus.Draft or InvoiceStatus.Cancelled or InvoiceStatus.Refunded ||
-            invoice.CancelledAtUtc != null || invoice.ReturnedAtUtc != null ||
-            invoice.SalesOrderStatus != SalesOrderStatus.Delivered) return null;
         var phone = Regex.Replace(invoice.CustomerPhone ?? "", @"[\s.()-]", "");
         if (!Regex.IsMatch(phone, @"\A(?:0|\+?84)[35789][0-9]{8}\z")) return null;
         phone = "84" + phone[^9..];
@@ -133,29 +142,32 @@ public sealed class ZaloController(AppDbContext db, ICurrentUser user, IDataProt
         if (fields.Date != "") data[fields.Date] = invoice.InvoiceDateUtc.ToOffset(TimeSpan.FromHours(7))
             .ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
         if (fields.Total != "") data[fields.Total] = invoice.TotalAmount.ToString("0.##", CultureInfo.InvariantCulture);
-        if (fields.Products != "") data[fields.Products] = string.Join(", ", invoice.Lines
-            .OrderBy(line => line.CreatedAtUtc).ThenBy(line => line.Id)
-            .Select(line => line.ProductName.Trim()).Where(name => name.Length > 0));
+        if (fields.Products != "")
+        {
+            var names = invoice.Document.Type == SalesInvoiceType.Repair
+                ? invoice.Models.Concat(invoice.Products) : invoice.Products;
+            data[fields.Products] = string.Join(", ", names.Select(name => name.Trim()).Where(name => name.Length > 0));
+        }
         if (data.Values.Any(string.IsNullOrWhiteSpace)) return null;
         var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
         {
-            invoice.Id, invoice.CompanyId, invoice.CustomerName, invoice.Number, config.Revision, phone, data
+            invoice.Id, invoice.Document, invoice.CustomerName, invoice.Number, config.Revision, phone, data
         }));
-        return new(phone, invoice.CustomerName, invoice.Number, config.Settings.TemplateId, data, Convert.ToHexString(hash));
+        return new(phone, invoice.CustomerName, invoice.Number, config.Settings.TemplateId, data, Convert.ToHexString(hash), invoice.Document);
     }
 
     [HttpGet("orders/{id:guid}"), Authorize(Policy = Permissions.SalesManage)]
     public async Task<IActionResult> Review(Guid id, CancellationToken ct)
     {
         var invoice = await FindOrder(id, ct);
-        if (invoice == null) return NotFound(new { message = "Không tìm thấy hóa đơn đang hoạt động." });
+        if (invoice == null) return NotFound(new { message = "Không tìm thấy phiếu." });
         var job = await db.ZaloOrderNotifications.AsNoTracking()
             .SingleOrDefaultAsync(x => x.CompanyId == Company && x.InvoiceId == id, ct);
         if (job != null && job.State != "Rejected") return Ok(Describe(job));
         var config = Decode(await db.ZaloConnections.AsNoTracking().SingleOrDefaultAsync(x => x.CompanyId == Company, ct));
         if (config?.Settings.Enabled != true) return Ok(new { state = "Disabled" });
         var preview = Prepare(invoice, config);
-        if (preview == null) return BadRequest(new { message = "Cần hóa đơn đã bàn giao, đủ thông tin và có số di động Việt Nam hợp lệ." });
+        if (preview == null) return BadRequest(new { message = "Kiểm tra số di động Việt Nam và các trường trên phiếu mà mẫu Zalo yêu cầu." });
         return Ok(preview);
     }
 
@@ -193,7 +205,7 @@ public sealed class ZaloController(AppDbContext db, ICurrentUser user, IDataProt
             {
                 await db.SaveChangesAsync(CancellationToken.None);
                 await transaction.CommitAsync(CancellationToken.None);
-                return Conflict(new { message = "Hóa đơn đã thay đổi. Mở lại để kiểm tra." });
+                return Conflict(new { message = "Phiếu đã thay đổi. Mở lại để kiểm tra." });
             }
         }
 

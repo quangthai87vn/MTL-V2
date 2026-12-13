@@ -4,7 +4,7 @@ import { MessageCircle, Save } from 'lucide-react'
 import { api } from '../lib/api'
 import './zalo.css'
 
-const labels = { customer: 'Tên khách hàng', number: 'Mã hóa đơn', date: 'Ngày lập (dd/mm/yyyy)', total: 'Tổng tiền (VNĐ, chỉ số)', products: 'Tên sản phẩm đã mua' }
+const labels = { customer: 'Tên khách hàng', number: 'Mã hóa đơn', date: 'Ngày lập (dd/mm/yyyy)', total: 'Tổng tiền (VNĐ, chỉ số)', products: 'Sản phẩm và model máy sửa' }
 type Settings = {
   configured: boolean
   enabled: boolean
@@ -43,7 +43,7 @@ export function ZaloSettings({ onSaved }: { onSaved: () => void }) {
   return <form className="panel settings-form zalo-settings" onChange={() => save.reset()}
     onSubmit={e => { e.preventDefault(); save.mutate(false) }}>
     <div className="panel-heading"><div><h2>Zalo OA</h2>
-      <p>Gửi thông báo mua hàng từ menu ⋯ của hóa đơn đã giao. Nhân viên xác nhận từng tin trước khi gửi.</p>
+      <p>Gửi thủ công từ menu ⋯ trên mọi hóa đơn bán hàng và phiếu sửa chữa. Chọn mẫu phù hợp với cả hai loại phiếu.</p>
     </div><MessageCircle size={26} /></div>
     <fieldset disabled={save.isPending}>
       <label className="zalo-enable"><input type="checkbox" checked={form.enabled}

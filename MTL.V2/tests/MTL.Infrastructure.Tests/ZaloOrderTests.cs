@@ -116,12 +116,22 @@ public sealed class ZaloOrderTests
             Status = InvoiceStatus.Paid, SalesOrderStatus = SalesOrderStatus.Returned, CustomerName = "Test", CustomerPhone = "0901234567" };
         db.SalesInvoices.Add(order);
         await db.SaveChangesAsync();
-        Assert.IsType<BadRequestObjectResult>(await api.Review(order.Id, ct));
+        // A returned order can still be notified manually, including when archived.
+        db.Add(new SalesInvoiceLine { CompanyId = company, SalesInvoiceId = order.Id, ProductName = "Test item" });
+        await db.SaveChangesAsync();
+        preview = await Review();
+        Assert.Equal(SalesOrderStatus.Returned, preview.Document.SalesOrderStatus);
+        db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog
+        {
+            CompanyId = company, EntityId = order.Id.ToString(), EntityType = nameof(SalesInvoice), Action = "Archive"
+        });
+        await db.SaveChangesAsync();
+        Assert.IsType<ConflictObjectResult>(await api.Send(order.Id, new(preview.Fingerprint, true), ct));
+        Assert.True((await Review()).Document.Archived);
         order.SalesOrderStatus = SalesOrderStatus.Delivered;
         order.CustomerPhone = "0901234567 / 0901234568";
         await db.SaveChangesAsync();
         Assert.IsType<BadRequestObjectResult>(await api.Review(order.Id, ct));
-        db.Add(new SalesInvoiceLine { CompanyId = company, SalesInvoiceId = order.Id, ProductName = "Test item" });
         order.CustomerPhone = "0901234567";
         await db.SaveChangesAsync();
         preview = await Review();
@@ -133,6 +143,30 @@ public sealed class ZaloOrderTests
         Assert.Equal(3, fake.Sent);
         Assert.Equal(1, fake.Renewed);
 
+        var previous = order;
+        fake.Reply = """{"error":0,"data":{"msg_id":"demo2"}}""";
+        order = new SalesInvoice
+        {
+            CompanyId = company, Number = "SC-" + Guid.NewGuid().ToString("N"), Type = SalesInvoiceType.Repair,
+            CustomerName = "Test", CustomerPhone = "0901234567", Status = InvoiceStatus.Confirmed,
+            RepairStatus = RepairStatus.Repairing
+        };
+        order.Repairs.Add(new RepairOrder { CompanyId = company, DeviceModel = "Dell 5620", Notes = "PRIVATE", SerialNumber = "PRIVATE" });
+        db.SalesInvoices.Add(order);
+        await db.SaveChangesAsync();
+        preview = await Review();
+        Assert.Equal("Dell 5620", preview.Parameters["items"]);
+        Assert.Equal(RepairStatus.Repairing, preview.Document.RepairStatus);
+        order.RepairStatus = RepairStatus.Delivered;
+        await db.SaveChangesAsync();
+        Assert.IsType<ConflictObjectResult>(await api.Send(order.Id, new(preview.Fingerprint, true), ct));
+        preview = await Review();
+        Assert.Equal("Accepted", (await Send()).State);
+        Assert.Contains("Dell 5620", fake.Body);
+        Assert.DoesNotContain("PRIVATE", fake.Body);
+        Assert.Equal(4, fake.Sent);
+
+        order = previous;
         var manual = config with { Automatic = false, AppId = "", Access = "fake-access", Fields = new("", "code", "", "") };
         await using var next = new AppDbContext(options, actor);
         var manualApi = Api(next);

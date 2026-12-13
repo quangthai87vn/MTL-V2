@@ -1,3 +1,4 @@
+import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
@@ -580,8 +581,7 @@ export function SalesPage() {
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
       {panel.mode==='zalo' && <ZaloOrder key={panel.row.id} id={panel.row.id} settings={hasPermission('settings.manage')} />}
       {panel.mode==='menu' && <>
-        {hasPermission('sales.manage') && recordView !== 'archived' && panel.row.type === 'Sale' &&
-          panel.row.salesOrderStatus === 'Delivered' && !['Draft','Cancelled','Refunded'].includes(panel.row.status) &&
+        {hasPermission('sales.manage') &&
           <button onClick={()=>inspect(panel.row,'zalo')}>Gửi thông báo qua Zalo OA</button>}
         {canPickup(panel.row) && <button className="pickup-link" onClick={()=>startPickup(panel.row)}>Trả máy</button>}
         {panel.row.paidAmount>0 && canManageInvoices && <button onClick={()=>inspect(panel.row,'method')}>Nguồn tiền thanh toán</button>}
@@ -707,36 +707,11 @@ function invoiceRowStatusClass(invoice: SalesInvoice) {
   return 'repair-is-pending'
 }
 
-function salesOrderLabel(status?: SalesOrderStatus) {
-  if (status === 'Draft') return 'Nháp'
-  if (status === 'Confirmed') return 'Đã xác nhận'
-  if (status === 'AwaitingDelivery') return 'Chờ giao hàng'
-  if (status === 'Delivered') return 'Đã giao hàng'
-  if (status === 'Cancelled') return 'Đã hủy'
-  if (status === 'Returned') return 'Đã trả hàng'
-  return 'Dữ liệu cũ'
-}
-
 function salesOrderTone(status?: SalesOrderStatus): 'success' | 'danger' | 'warning' | 'neutral' {
   if (status === 'Delivered') return 'success'
   if (status === 'Cancelled' || status === 'Returned') return 'danger'
   if (status === 'Confirmed' || status === 'AwaitingDelivery') return 'warning'
   return 'neutral'
-}
-
-function processingLabel(status: RepairStatus | undefined) {
-  if (status === 'Stopped') return 'Ngừng sửa · Chờ nhận'
-  if (status === 'Received') return 'Đã tiếp nhận'
-  if (status === 'Diagnosing') return 'Đang chẩn đoán'
-  if (status === 'Quoted') return 'Đã báo giá'
-  if (status === 'AwaitingCustomerApproval') return 'Chờ duyệt báo giá'
-  if (status === 'Repairing' || status === 'InProgress') return 'Đang sửa chữa'
-  if (status === 'AwaitingParts') return 'Chờ linh kiện'
-  if (status === 'RepairCompleted') return 'Chờ xác nhận hoàn tất'
-  if (status === 'AwaitingPickup' || status === 'ReadyForReturn') return 'Sửa xong · Chờ nhận'
-  if (status === 'Delivered' || status === 'Returned') return 'Đã trả máy'
-  if (status === 'Cancelled') return 'Đã hủy'
-  return 'Chưa xác định'
 }
 
 function processingTone(status?: RepairStatus): 'success' | 'danger' | 'warning' | 'neutral' {
