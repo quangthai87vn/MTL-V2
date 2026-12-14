@@ -1,7 +1,7 @@
 {
-  "name": "MTL Staff",
-  "short_name": "MTL Staff",
-  "description": "Tra cứu đơn hàng và phiếu sửa chữa tại Mỹ Tho Laptop",
+  "name": "MTL TECHNOLOGY",
+  "short_name": "MTL TECHNOLOGY",
+  "description": "Tra cứu đơn hàng, quản lý sản phẩm, khách hàng và hóa đơn tại Mỹ Tho Laptop",
   "lang": "vi",
   "id": "/mobile/",
   "start_url": "/mobile/",

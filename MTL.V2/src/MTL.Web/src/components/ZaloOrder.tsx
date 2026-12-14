@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { SettingsLink } from './SettingsLink'
 import { api } from '../lib/api'
 import { formatDateTime } from '../lib/displayFormat'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
@@ -28,7 +28,7 @@ export function ZaloOrder({ id, settings }: { id: string; settings: boolean }) {
   if ('state' in data) {
     if (data.state === 'Disabled') return <div className="zalo-order">
       <p>Zalo OA chưa được bật cho công ty.</p>
-      {settings ? <Link to="/settings?tab=zalo">Mở cấu hình Zalo OA</Link> : <p>Liên hệ quản trị viên để thiết lập kết nối.</p>}
+      {settings ? <SettingsLink tab="zalo">Mở cấu hình Zalo OA</SettingsLink> : <p>Liên hệ quản trị viên để thiết lập kết nối.</p>}
     </div>
     return <div className="zalo-order" role="status">
       {data.state === 'Accepted' ? <p className="form-success">Zalo đã tiếp nhận thông báo. Mã tin {data.messageId}</p>

@@ -7,11 +7,13 @@ export function searchTerm(input: string) {
   return /^0\d{9}$/.test(compact) ? compact : text
 }
 
-export function ordersPath(term: string, type: SalesInvoiceType | '', page: number) {
+export function ordersPath(term: string, type: SalesInvoiceType | '', page: number, period?: {from?: string; to?: string}) {
   const params = new URLSearchParams({
     recordView: 'active', sort: 'date', asc: 'false', page: String(page), pageSize: '20',
   })
   if (type) params.set('type', type)
+  if (period?.from) params.set('from', period.from)
+  if (period?.to) params.set('to', period.to)
   if (term) params.set('search', term)
   return '/api/sales?' + params
 }

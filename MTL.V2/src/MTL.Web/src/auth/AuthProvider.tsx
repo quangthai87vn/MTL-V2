@@ -27,6 +27,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .finally(() => setIsLoading(false))
   }, [])
 
+  return <SessionProvider user={user} setUser={setUser} isLoading={isLoading}>{children}</SessionProvider>
+}
+
+export function SessionProvider({ user, setUser, isLoading, children }: {
+  user: UserSession | null
+  setUser: (user: UserSession | null) => void
+  isLoading: boolean
+  children: ReactNode
+}) {
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
@@ -48,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       hasPermission: (permission) => user?.permissions.includes(permission) ?? false,
     }),
-    [isLoading, user],
+    [isLoading, user, setUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

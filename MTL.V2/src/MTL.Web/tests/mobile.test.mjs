@@ -27,6 +27,13 @@ test('mobile searches use the active sales list and encode the search separately
 test('installed app launches in its own scope and includes square PNG icons', () => {
   const asset = path => readFileSync(new URL('../public' + path, import.meta.url))
   const manifest = JSON.parse(asset('/mobile/manifest.webmanifest'))
+  assert.equal(manifest.name, 'MTL TECHNOLOGY')
+  assert.equal(manifest.short_name, manifest.name)
+  assert.equal(manifest.id, manifest.scope)
+  const html = readFileSync(new URL('../mobile/index.html', import.meta.url), 'utf8')
+  assert.ok(html.includes('<title>' + manifest.name + '</title>'))
+  assert.ok(html.includes('name="apple-mobile-web-app-title" content="' + manifest.name + '"'))
+  assert.ok(asset('/mobile/sw.js').toString().includes(manifest.name))
   assert.equal(manifest.scope, '/mobile/')
   assert.equal(manifest.start_url, manifest.scope)
   assert.equal(manifest.display, 'standalone')

@@ -3,6 +3,7 @@ import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
+import { invoiceSearch, withInvoicePeriod } from '../lib/invoiceSearch'
 import { currency, formatDateTime } from '../lib/displayFormat'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { PaymentHistory } from '../components/PaymentHistory'
@@ -114,7 +115,6 @@ export function SalesPage() {
   const [range,setRange] = useState(saved.range || '')
   const [from,setFrom] = useState(saved.from || '')
   const [to,setTo] = useState(saved.to || '')
-  const [start,end] = period(range,from,to)
   const [panel,setPanel] = useState<{row:SalesInvoice, mode:string} | null>(null)
   const [copy,setCopy] = useState('')
   const [pickupRow,setPickupRow] = useState<SalesInvoice | null>(null)
@@ -165,6 +165,8 @@ export function SalesPage() {
   }
   const [search, setSearch] = useState(saved.search||'')
   const deferredSearch = useDebouncedSearch(search.trim())
+  const lookup = withInvoicePeriod(invoiceSearch(deferredSearch), ...period(range, from, to))
+  const { from: start, to: end } = lookup
   const [type, setType] = useState(saved.type || (saved.quick==='sale'?'Sale':saved.quick==='repair'?'Repair':''))
   const [serviceTypeId, setServiceTypeId] = useState(saved.serviceTypeId || '')
   const [repairProgress, setRepairProgress] = useState(saved.repairProgress || '')
@@ -239,7 +241,7 @@ export function SalesPage() {
   const waitingForSearch = search.trim() !== deferredSearch
   const invoicesQuery = useQuery({
     queryKey: ['sales-invoices', sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
-    enabled: !waitingForSearch,
+    enabled: !waitingForSearch && !lookup.error,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ recordView, page: String(page), pageSize: String(pageSize) })
       params.set('quick',quick)
@@ -247,7 +249,7 @@ export function SalesPage() {
       params.set('asc',String(asc))
       if(start) params.set('from',start)
       if(end) params.set('to',end)
-      if (deferredSearch) params.set('search', deferredSearch)
+      if (lookup.term) params.set('search', lookup.term)
       if (type) params.set('type', type)
       if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
       if (repairProgress) params.set('repairProgress', repairProgress)
@@ -279,7 +281,7 @@ export function SalesPage() {
   const resultsRef = useResultMotion(invoicesQuery.dataUpdatedAt)
   const summary = summaryQuery.data
   const loadingList = waitingForSearch || invoicesQuery.isLoading
-  const invoices = waitingForSearch ? undefined : invoicesQuery.data
+  const invoices = waitingForSearch || lookup.error ? undefined : invoicesQuery.data
   const totals = invoices?.totals
   if (small && compact && invoices?.items.some(row=>Math.max(row.totalAmount,row.paidAmount,row.outstandingAmount)>=1_000_000_000)) {
     widths.total=widths.paid=widths.debt=120
@@ -295,6 +297,7 @@ export function SalesPage() {
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
   const filters = [
+    {value: waitingForSearch ? '' : lookup.label ?? '', label: lookup.label, clear: () => setSearch(lookup.term)},
     {value:recordView==='active'?'':recordView, label:({all:'Mọi phiếu',archived:'Lưu trữ',cancelled:'Đã hủy',returned:'Đã trả hàng'} as Record<string,string>)[recordView], clear:()=>{setRecordView('active');setQuick('all')}},
     {value:serviceTypeId,label:serviceTypesQuery.data?.find(s=>s.id===serviceTypeId)?.name || 'Loại dịch vụ',clear:()=>setServiceTypeId('')},
     {value:repairProgress,label:({pending:'Đang xử lý',stopped:'Ngừng sửa',processed:'Đã xử lý'} as Record<string,string>)[repairProgress],clear:()=>setRepairProgress('')},
@@ -426,7 +429,7 @@ export function SalesPage() {
         </div>
       </div>
       <div className="sales-toolbar">
-        <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm…" /></label>
+        <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, ngày lập (14/12, 12/2026), sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm hoặc ngày lập" title="Nhập ngày/tháng, ngày/tháng/năm hoặc tháng/năm. Có thể kết hợp với tên, SĐT hoặc sản phẩm." /></label>
         <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
         <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
         <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
@@ -438,6 +441,7 @@ export function SalesPage() {
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
         <span className="sales-total" role="status">{loadingList ? 'Đang tìm hóa đơn…' : invoices && <><strong>{total.toLocaleString('vi-VN')}</strong> hóa đơn</>}</span>
       </div>
+      {!waitingForSearch && lookup.error && <div role="alert" className="form-alert">{lookup.error}</div>}
       {filters.length>0 && <div className="applied-filters">{filters.map(({value,label,clear},i)=>
         <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
       {range==='custom' && from && to && from>to && <div className="form-alert">Ngày kết thúc phải từ ngày bắt đầu.</div>}

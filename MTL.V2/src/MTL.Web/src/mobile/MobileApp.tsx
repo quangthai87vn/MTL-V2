@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Share, SquarePlus, X } from 'lucide-react'
+import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { HashRouter, NavLink, Navigate, useLocation } from 'react-router-dom'
+import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, ReceiptText, Search, Share, SquarePlus, Users, X } from 'lucide-react'
+import { SessionProvider } from '../auth/AuthProvider'
+import { PageActivity } from '../components/PageActivity'
+import { Logo } from './Logo'
 import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
 import { Orders } from './Orders'
@@ -8,22 +12,28 @@ import { Orders } from './Orders'
 const authKey = ['session']
 const client = new QueryClient({
   defaultOptions: { queries: { retry: false, gcTime: 0, networkMode: 'always' } },
-  queryCache: new QueryCache({
-    onError(error, query) {
-      if (error instanceof ApiError && error.status === 401) setSession(null)
-      if (error instanceof ApiError && error.status === 403 && query.queryKey[0] !== 'session') {
-        void client.invalidateQueries({ queryKey: authKey })
-      }
-    },
-  }),
 })
+
+// A new cache for each signed-in workspace keeps data separate on shared phones.
+function workspaceClient() {
+  function onError(error: unknown) {
+    if (!(error instanceof ApiError)) return
+    if (error.status === 401) setSession(null)
+    if (error.status === 403) void client.invalidateQueries({ queryKey: authKey })
+  }
+  return new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0, networkMode: 'always', refetchOnWindowFocus: false },
+      mutations: { retry: false, networkMode: 'always' },
+    },
+  })
+}
 
 function setSession(user: UserSession | null) {
   resetCsrfToken()
   void client.cancelQueries({ queryKey: authKey })
-  // Active observers go away on sign-out (gcTime 0). Removing them before
-  // unmount can start a second request with an expired session.
-  client.removeQueries({ queryKey: ['sales'], type: 'inactive' })
   client.setQueryData(authKey, user)
 }
 
@@ -40,9 +50,9 @@ function Install() {
   const ref = useRef<HTMLDialogElement>(null)
   return <div className="install">
     <button className="action" onClick={() => ref.current?.showModal()}><Download size={17}/> Cài ứng dụng</button>
-    <dialog ref={ref} aria-label="Cài MTL Staff">
-      <header><strong>Cài MTL Staff</strong><button aria-label="Đóng" onClick={() => ref.current?.close()}><X/></button></header>
-      <p>Mở trang này trong Safari trên iPhone.</p>
+    <dialog ref={ref} aria-label="Cài MTL TECHNOLOGY">
+      <header><strong>Cài MTL TECHNOLOGY</strong><button aria-label="Đóng" onClick={() => ref.current?.close()}><X/></button></header>
+      <p>Đăng nhập trước khi cài để dùng logo công ty. Trên iPhone, mở trang này trong Safari.</p>
       <ol>
         <li>Nhấn <Share size={18}/> <b>Chia sẻ</b> trong thanh công cụ hoặc menu của Safari.</li>
         <li>Chọn <SquarePlus size={18}/> <b>Thêm vào MH chính</b>.</li>
@@ -103,7 +113,7 @@ function SignIn({ changing, exit }: {changing: boolean; exit: ReactNode}) {
     <form onSubmit={submit}>
       {changing ? <KeyRound size={44}/> : <img className="hero" alt="" src="/mobile/lookup.svg"/>}
       <h1>{changing ? 'Đổi mật khẩu' : 'Đăng nhập'}</h1>
-      <p>{changing ? 'Dùng ít nhất 12 ký tự gồm chữ hoa, chữ thường, số và ký tự đặc biệt.' : 'Tra cứu đơn hàng tại Mỹ Tho Laptop'}</p>
+      <p>{changing ? 'Dùng ít nhất 12 ký tự gồm chữ hoa, chữ thường, số và ký tự đặc biệt.' : 'Quản lý sản phẩm, khách hàng và hóa đơn'}</p>
       <fieldset disabled={busy}>
         {!changing && <div>
           <label htmlFor="email">Email nhân viên</label>
@@ -123,10 +133,6 @@ function SignIn({ changing, exit }: {changing: boolean; exit: ReactNode}) {
       {changing && !busy && exit}
     </form>
   </main>
-}
-
-function Logo() {
-  return <strong className="logo"><img src="/mobile/icon-180.png" alt="MTL"/> Staff</strong>
 }
 
 function Logout() {
@@ -149,12 +155,36 @@ function Logout() {
   </>
 }
 
-function StaffHome({ user }: {user: UserSession}) {
+const Products = lazy(() => import('../pages/ProductsPage').then(m => ({ default: m.ProductsPage })))
+const Customers = lazy(() => import('../pages/CustomersPage').then(m => ({ default: m.CustomersPage })))
+const Sales = lazy(() => import('../pages/SalesPage').then(m => ({ default: m.SalesPage })))
+const sections = [
+  { path: '/', permission: 'sales.read', icon: Search, label: 'Tra cứu', Page: null },
+  { path: '/products', permission: 'products.read', icon: Package, label: 'Sản phẩm', Page: Products },
+  { path: '/customers', permission: 'customers.read', icon: Users, label: 'Khách hàng', Page: Customers },
+  { path: '/sales', permission: 'sales.read', icon: ReceiptText, label: 'Hóa đơn', Page: Sales },
+]
+
+// A failed chunk download (unstable connection or a new web release) must
+// leave the account and navigation available. Never replay a failed write.
+class PageBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
+  state = {failed: false}
+  static getDerivedStateFromError() { return {failed: true} }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <div className="pwa-ui"><div className="notice" role="alert">
+      <CircleAlert/>Không mở được trang. Kiểm tra kết nối rồi tải lại ứng dụng.
+      <button onClick={() => window.location.reload()}>Tải lại</button>
+    </div></div>
+  }
+}
+
+function AccountHeader({ user }: {user: UserSession}) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const allowed = user.permissions.includes('sales.read')
-  return <main>
-    <header>
-      <Logo/>
+  return <div className="pwa-ui">
+    <header className="pwa-header">
+      <Logo companyId={user.companyId}/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
       </button>
@@ -164,9 +194,43 @@ function StaffHome({ user }: {user: UserSession}) {
       <h2>{user.fullName}</h2><p>{user.email}</p>
       <Logout/>
     </dialog>
-    {allowed ? <Orders user={user}/> : <section className="notice"><CircleAlert/><h2>Chưa có quyền xem đơn</h2>
-      <p>Liên hệ quản trị viên để cấp quyền xem đơn hàng cho tài khoản này.</p><Logout/></section>}
-  </main>
+  </div>
+}
+
+function Workspace({ user }: {user: UserSession}) {
+  const { pathname } = useLocation()
+  const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
+  const section = tabs.find(tab => tab.path === pathname)
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+  if (!section && tabs[0]) return <Navigate to={tabs[0].path} replace/>
+  const Page = section?.Page
+  return <div className="pwa-shell">
+    <AccountHeader user={user}/>
+    {!section ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
+      <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
+      : !Page ? <div className="pwa-ui"><main className="pwa-lookup"><Orders user={user}/></main></div>
+      : <><PageActivity/><main key={pathname} id="workspace-content" className="page-content pwa-workspace">
+        <PageBoundary>
+          <Suspense fallback={<div className="pwa-ui"><div className="notice" role="status"><i className="spinner"/>Đang mở {section.label}…</div></div>}>
+            <Page/>
+          </Suspense>
+        </PageBoundary>
+      </main></>}
+    {tabs.length > 0 && <nav className="pwa-tabs" aria-label="Điều hướng chính">
+      {tabs.map(({path, icon: Icon, label}) => <NavLink key={path} to={path} end>
+        <Icon size={22} aria-hidden="true"/>{label}
+      </NavLink>)}
+    </nav>}
+  </div>
+}
+
+function SignedIn({ user }: {user: UserSession}) {
+  const [cache] = useState(workspaceClient)
+  return <SessionProvider user={user} setUser={setSession} isLoading={false}>
+    <QueryClientProvider client={cache}>
+      <HashRouter><Workspace user={user}/></HashRouter>
+    </QueryClientProvider>
+  </SessionProvider>
 }
 
 function App() {
@@ -178,10 +242,10 @@ function App() {
     window.addEventListener('pageshow', resume)
     return () => window.removeEventListener('pageshow', resume)
   }, [])
-  if (isPending) return <div className="notice" role="status"><i className="spinner"/>Đang mở MTL Staff…</div>
-  if (isError) return <div className="notice"><CircleAlert/>Không kết nối được với MTL.<button onClick={() => refetch()}>Thử lại</button></div>
-  if (!data || data.mustChangePassword) return <SignIn key={data?.id || 'login'} changing={!!data} exit={<Logout/>}/>
-  return <StaffHome user={data} key={data.companyId + data.id}/>
+  if (isPending) return <div className="pwa-ui"><div className="notice" role="status"><i className="spinner"/>Đang mở MTL TECHNOLOGY…</div></div>
+  if (isError) return <div className="pwa-ui"><div className="notice"><CircleAlert/>Không kết nối được với MTL.<button onClick={() => refetch()}>Thử lại</button></div></div>
+  if (!data || data.mustChangePassword) return <div className="pwa-ui"><SignIn key={data?.id || 'login'} changing={!!data} exit={<Logout/>}/></div>
+  return <SignedIn user={data} key={data.companyId + data.id}/>
 }
 
 export function MobileApp() {

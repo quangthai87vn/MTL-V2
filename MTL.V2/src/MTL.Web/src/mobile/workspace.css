@@ -1,0 +1,61 @@
+/* Only the installed/mobile entry loads this shell. Shared management pages
+   keep their web forms, dialogs, permission checks and print styles. */
+@media screen {
+  :root { -webkit-text-size-adjust:100%; --pwa-tabs:calc(60px + env(safe-area-inset-bottom,0px)) }
+  .pwa-shell { padding-bottom:var(--pwa-tabs); min-height:100dvh }
+  .pwa-ui .pwa-header {
+    padding:calc(8px + var(--safe)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
+    background:var(--paper); border-bottom:1px solid var(--stroke)
+  }
+  .pwa-header .avatar { height:44px; color:var(--accent); flex:none }
+  .pwa-ui .pwa-lookup { padding-block:1px 0; min-height:calc(100dvh - var(--safe) - 61px - var(--pwa-tabs)) }
+  .pwa-tabs {
+    position:fixed; z-index:12; inset:auto 0 0; display:flex; justify-content:center;
+    min-height:var(--pwa-tabs); background:var(--surface); border-top:1px solid var(--line);
+    padding:4px env(safe-area-inset-right) calc(4px + env(safe-area-inset-bottom)) env(safe-area-inset-left)
+  }
+  .pwa-tabs a {
+    flex:1; max-width:180px; display:flex; flex-direction:column; justify-content:center; align-items:center;
+    gap:3px; font:600 12px/1.25 system-ui,sans-serif; text-decoration:none; color:var(--muted);
+    touch-action:manipulation
+  }
+  .pwa-tabs a[aria-current=page] { color:var(--accent-text) }
+  .pwa-tabs a[aria-current=page] svg { stroke-width:2.5 }
+  .pwa-shell .pwa-workspace {
+    --available:calc(100dvh - env(safe-area-inset-top) - 61px - var(--pwa-tabs));
+    min-height:0; padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))
+  }
+  .pwa-shell .page-activity { top:env(safe-area-inset-top) }
+  .pwa-workspace .sales-editor { height:100dvh; padding-inline:env(safe-area-inset-left) env(safe-area-inset-right) }
+  .pwa-workspace .sales-editor .sales-editor-head,
+  .pwa-workspace .product-editor-modal .wordpress-editor-head { padding-top:calc(10px + env(safe-area-inset-top)) }
+  .pwa-workspace .wordpress-editor-grid, .pwa-workspace .sales-editor-layout { padding-bottom:calc(32px + env(safe-area-inset-bottom)) }
+}
+@media screen and (min-width:768px) {
+  .pwa-shell .pwa-workspace:has(> :is(.product-browser,.customer-table-panel)) { height:var(--available) }
+}
+@media screen and (max-width:767px) {
+  .pwa-shell .pwa-workspace .page-header { align-items:flex-start; gap:10px; margin-bottom:12px }
+  .pwa-shell .pwa-workspace .page-header h1 { text-transform:none; font:750 24px/1.2 system-ui,sans-serif }
+  .pwa-workspace .page-header p { display:none }
+  .pwa-shell .pwa-workspace .page-actions button { border-radius:11px }
+  .pwa-workspace .panel { border-radius:15px }
+  .pwa-shell .pwa-workspace :is(input,textarea,select):not([type=checkbox],[type=radio]),
+  body .modal-backdrop .modal-card :is(input,textarea,select):not([type=checkbox],[type=radio]) { font-size:16px }
+  .pwa-shell .pwa-workspace .customer-table tbody tr > td:is(:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9)) { grid-column:auto }
+  .pwa-shell .pwa-workspace .customer-table .person-cell strong { font-size:16px }
+  .pwa-shell .pwa-workspace .customer-table td:first-child::before { display:none }
+  .pwa-shell .pwa-workspace .customer-table td .date-cell { white-space:normal }
+  .pwa-workspace .catalog-shortcuts nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px }
+  .pwa-workspace .catalog-shortcuts nav button {
+    grid-column:span 2; min-height:42px; padding:4px 2px; white-space:normal; font-size:12px
+  }
+  .pwa-workspace .catalog-shortcuts nav button:nth-child(n+4) { grid-column:span 3 }
+  .pwa-workspace .sales-editor .sales-editor-head button { min-height:44px }
+  .pwa-workspace .sales-editor label > span { font-size:13px }
+  .modal-backdrop:not(.product-editor-backdrop) {
+    padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))
+  }
+  .pwa-ui .login .action { white-space:nowrap; font-size:13px }
+}
+@media print { .pwa-shell > .pwa-ui, .pwa-tabs { display:none } }

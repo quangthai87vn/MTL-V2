@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, ExternalLink, UserRoundPlus } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { SettingsLink } from './SettingsLink'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
 import { loadGoogle, prepareContacts, previewGoogleSync, saveGoogleContact, vCards, type Contact } from '../lib/customerContacts'
@@ -167,7 +167,7 @@ export function CustomerContactsDialog({ source, clientId, loadingSettings, sett
         </> : <p role="status">
           Chưa có Google Client ID cho công ty trên <b>{location.host}</b>.{' '}
           {hasPermission('settings.manage')
-            ? <>Mở <Link to="/settings?tab=google">Cấu hình → Danh bạ Google</Link> để thiết lập đồng bộ.</>
+            ? <>Mở <SettingsLink tab="google">Cấu hình → Danh bạ Google</SettingsLink> để thiết lập đồng bộ.</>
             : 'Vui lòng liên hệ quản trị viên để thiết lập đồng bộ.'}
         </p>}
         <details open={!clientId}>

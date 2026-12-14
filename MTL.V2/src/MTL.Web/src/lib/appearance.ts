@@ -11,7 +11,7 @@ function readSettings(): Appearance {
     const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
     if (saved && ['dark', 'light', 'system'].includes(saved.mode) && /^#[\da-f]{6}$/i.test(saved.accent)) return saved
   } catch { /* Storage may be disabled. */ }
-  return defaults
+  return document.documentElement.dataset.defaultTheme === 'system' ? { ...defaults, mode: 'system' } : defaults
 }
 
 // Keep white button labels legible even for light colors chosen in the picker.

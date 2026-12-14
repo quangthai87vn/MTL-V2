@@ -5,6 +5,7 @@ import { apiFetch, ApiError } from '../lib/api'
 import { currency, formatDateTime } from '../lib/displayFormat'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
+import { invoiceSearch } from '../lib/invoiceSearch'
 import type { PagedResult, SalesInvoice, SalesInvoiceDetails, SalesInvoiceType, UserSession } from '../types'
 import { ordersPath, searchTerm } from './search'
 
@@ -116,14 +117,16 @@ export function Orders({ user }: {user: UserSession}) {
   const [type, setType] = useState<SalesInvoiceType | ''>('')
   const [selected, select] = useState<string>()
   const input = useRef<HTMLInputElement>(null)
-  const normalized = searchTerm(search)
-  const term = useDebouncedSearch(normalized)
-  const waiting = normalized !== term
+  const normalized = search.trim()
+  const deferred = useDebouncedSearch(normalized)
+  const waiting = normalized !== deferred
+  const lookup = invoiceSearch(normalized)
+  const term = searchTerm(lookup.term)
   const list = useInfiniteQuery({
-    queryKey: ['sales', user.companyId, user.id, 'list', type, normalized],
-    enabled: !waiting,
+    queryKey: ['sales', user.companyId, user.id, 'list', type, normalized, lookup.from, lookup.to],
+    enabled: !waiting && !lookup.error,
     initialPageParam: 1,
-    queryFn: ({ signal, pageParam }) => apiFetch<PagedResult<SalesInvoice>>(ordersPath(term, type, pageParam), { signal, cache: 'no-store' }),
+    queryFn: ({ signal, pageParam }) => apiFetch<PagedResult<SalesInvoice>>(ordersPath(term, type, pageParam, lookup), { signal, cache: 'no-store' }),
     getNextPageParam: page => page.page * page.pageSize < page.total ? page.page + 1 : undefined,
   })
   const pages = list.data?.pages || []
@@ -143,7 +146,7 @@ export function Orders({ user }: {user: UserSession}) {
 
   return <>
     <div className="row heading"><h1>Đơn hàng</h1>
-      <button aria-label="Tải lại danh sách" disabled={list.isFetching || waiting} onClick={() => list.refetch()}>
+      <button aria-label="Tải lại danh sách" disabled={list.isFetching || waiting || !!lookup.error} onClick={() => list.refetch()}>
         <RefreshCw size={20} className={list.isFetching ? 'spin' : ''}/>
       </button>
     </div>
@@ -151,7 +154,7 @@ export function Orders({ user }: {user: UserSession}) {
       <div className="input search">
         <Search/>
         <input ref={input} type="search" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="search"
-          aria-label="Tìm đơn hàng" placeholder="Mã phiếu, SĐT, tên, sản phẩm" value={search}
+          aria-label="Tìm đơn hàng" placeholder="Mã phiếu, SĐT, tên, ngày lập…" value={search}
           onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') input.current?.blur() }}/>
         {search && <button aria-label="Xóa tìm kiếm" onClick={() => { setSearch(''); input.current?.focus() }}><X size={17}/></button>}
       </div>
@@ -159,7 +162,9 @@ export function Orders({ user }: {user: UserSession}) {
         {filters.map(([key, label]) => <button key={key} aria-pressed={type === key} onClick={() => setType(key)}>{label}</button>)}
       </div>
     </div>
-    {loading ? <div className="notice" role="status"><i className="spinner"/>Đang tìm đơn hàng…</div>
+    {!waiting && lookup.label && <button onClick={() => setSearch(lookup.term)} aria-label={'Bỏ lọc ' + lookup.label}>{lookup.label}<X size={16}/></button>}
+    {!waiting && lookup.error ? <div role="alert" className="notice"><CircleAlert/>{lookup.error}</div>
+      : loading ? <div className="notice" role="status"><i className="spinner"/>Đang tìm đơn hàng…</div>
       : list.error && !list.isFetchNextPageError ? <Failure error={list.error} retry={list.refetch}/>
       : rows.size === 0 ? <div className="notice" role="status"><SearchX/><b>Không tìm thấy đơn hàng</b>
         <button onClick={() => { setSearch(''); setType('') }}>Xóa bộ lọc</button></div>
