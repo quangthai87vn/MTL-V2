@@ -498,6 +498,97 @@ public sealed class WooProductCreationTests
     }
 
     [Fact]
+    public async Task LinkedEdit_WordPressFormattingDoesNotRetryOrLeakImageCss()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Dell 5559");
+        const string original = """
+            <div class="img has-hover"  id="image_9030"  >
+            <a href="https://example.org/contact" ><img src="/wp-content/uploads/a.jpg" decoding="async" srcset="/wp-content/uploads/a.jpg 150w, /wp-content/uploads/a-24x10.jpg 24w" sizes="150px" /></a>
+            <style>
+            #image_9030 {
+              width: 100%;
+            }
+            </style>
+            </div>
+            """;
+        product.Description = original;
+        product.ShortDescription = """<span style="color: #ff0000;">– Memory:</span> 8GB DDR3L<br>""";
+        product.RegularPrice = product.SalePrice = 4990000;
+        product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
+            Product = product, WooProductId = RemoteProductId };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var writes = 0;
+        var reads = 0;
+        var revision = DateTimeOffset.Parse("2026-12-14T08:47:00Z");
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Put)
+            {
+                writes++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                var html = body.RootElement.GetProperty("description").GetString()!;
+                Assert.DoesNotContain("#image_9030", html);
+                Assert.Contains("style=\"width: 100%\"", html);
+                Assert.Contains("https://example.org/contact", html);
+                return Json(HttpStatusCode.OK, new { id = RemoteProductId, date_modified_gmt = revision });
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            reads++;
+            return Json(HttpStatusCode.OK, new
+            {
+                id = RemoteProductId, name = product.Name, status = "draft", date_modified_gmt = revision,
+                catalog_visibility = "visible", stock_status = "instock", regular_price = "4990000",
+                sale_price = "", price = "4990000",
+                description = "<div class=\"img has-hover\" id=\"image_9030\" style=\"width: 100%\">\n" +
+                    "<a href=\"https://example.org/contact\"><img src=\"/wp-content/uploads/a.jpg\" /></a>\n\n</div>",
+                short_description = """<span style="color: #ff0000">&#8211; Memory:</span> 8GB DDR3L<br />"""
+            });
+        });
+        await scope.CreateService(handler).PushAsync(product);
+        Assert.Equal(1, writes);
+        Assert.Equal(1, reads);
+        Assert.Equal(ProductSyncState.Synced, product.SyncState);
+        Assert.Equal(original, product.Description);
+    }
+
+    [Theory]
+    [InlineData("<span style='color: red'>8GB</span>", "<span style='color: red;'>16GB</span>")]
+    [InlineData("<b>8GB</b>", "8GB")]
+    [InlineData("<span style='color: red'>8GB</span>", "<span style='color: blue'>8GB</span>")]
+    [InlineData("<img src='a.jpg'>", "<img src='b.jpg'>")]
+    [InlineData("<a href='/a'>Link</a>", "<a href='/b'>Link</a>")]
+    [InlineData("<img src='/wp-content/uploads/a.jpg'>", "<img src='/wp-content/uploads/a.jpg' srcset='/wp-content/uploads/b.jpg 2x'>")]
+    [InlineData("&lt;br&gt;", "<br>")]
+    [InlineData("#image_5 {width:100%}", "<style>#image_5 {width:100%}</style>")]
+    public void HtmlComparison_PreservesMeaningfulDifferences(string stored, string expected)
+        => Assert.False(WooProductHtml.Equivalent(stored, expected));
+
+    [Fact]
+    public void Prepare_OnlyMovesTargetedWidthRulesWithoutRepairingLegacyMarkup()
+    {
+        const string block = "<div class=\"img has-hover\"  id=\"image_9030\" ><a href=\"/contact\"></p>" +
+            "<img src=\"zalo.jpg\" /></a>\r\n<style>\r\n#image_9030 {\r\n  width: 100%;\r\n}\r\n</style></p></div>";
+        const string unchanged = "<p>⭐ Laptop &amp; phụ kiện</p>\r\n<style>.note {color:blue}</style>";
+        var html = unchanged + block + block.Replace("9030", "9031");
+        var result = WooProductHtml.Prepare(html);
+        Assert.Equal(html.Replace("<div class=", "<div style=\"width: 100%\" class=")
+            .Replace("<style>\r\n#image_9030 {\r\n  width: 100%;\r\n}\r\n</style>", "")
+            .Replace("<style>\r\n#image_9031 {\r\n  width: 100%;\r\n}\r\n</style>", ""), result);
+        Assert.Equal(result, WooProductHtml.Prepare(result));
+    }
+
+    [Fact]
+    public void Prepare_LeavesUnrelatedStylesAndExistingInlineRulesIntact()
+    {
+        const string html = """<div class="img" id="image_1" style="width: 60%"></div><style>#image_1 {width:100%}</style><style>.note {color:blue}</style>""";
+        Assert.Equal(html, WooProductHtml.Prepare(html));
+    }
+
+    [Fact]
     public async Task PushLinkedProduct_WooErrorIncludesRemoteCodeAndMessage()
     {
         var fixture = await TestFixture.CreateAsync();

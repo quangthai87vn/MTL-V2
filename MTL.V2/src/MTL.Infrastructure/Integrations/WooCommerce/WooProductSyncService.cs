@@ -244,8 +244,8 @@ public sealed class WooProductSyncService(
                 ProductAvailability.OnBackorder => "onbackorder",
                 _ => "outofstock"
             },
-            short_description = product.ShortDescription ?? "",
-            description = product.Description ?? "",
+            short_description = WooProductHtml.Prepare(product.ShortDescription),
+            description = WooProductHtml.Prepare(product.Description),
             categories = product.CategoryAssignments.Count > 0
                 ? product.CategoryAssignments.Select(category => new { id = category.WooCategoryId }).ToArray()
                 : product.WooCategoryId.HasValue ? new[] { new { id = product.WooCategoryId.Value } } : [],
@@ -295,8 +295,8 @@ public sealed class WooProductSyncService(
                 {
                     var changes = new Dictionary<string, string>();
                     if (NormalizeText(current.Name) != NormalizeText(payload.name)) changes["name"] = payload.name;
-                    if (!SameHtml(current.Description, payload.description)) changes["description"] = payload.description;
-                    if (!SameHtml(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
+                    if (!WooProductHtml.Equivalent(current.Description, payload.description)) changes["description"] = payload.description;
+                    if (!WooProductHtml.Equivalent(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
                     return changes;
                 }
 
@@ -361,8 +361,8 @@ public sealed class WooProductSyncService(
             if (ParseMoney(woo.Price) != product.SalePrice) differences.Add("giá bán hiện tại");
             if (woo.ManageStock != payload.manage_stock) differences.Add("quản lý tồn kho");
             if (payload.manage_stock && woo.StockQuantity != payload.stock_quantity) differences.Add("số lượng tồn");
-            if (!SameHtml(woo.Description, payload.description)) differences.Add("mô tả sản phẩm");
-            if (!SameHtml(woo.ShortDescription, payload.short_description)) differences.Add("mô tả ngắn");
+            if (!WooProductHtml.Equivalent(woo.Description, payload.description)) differences.Add("mô tả sản phẩm");
+            if (!WooProductHtml.Equivalent(woo.ShortDescription, payload.short_description)) differences.Add("mô tả ngắn");
             if (!woo.Categories.Select(x => x.Id).ToHashSet().SetEquals(payload.categories.Select(x => x.id)))
                 differences.Add("danh mục");
             if (brandIds != null && !woo.Brands.Select(x => x.Id).ToHashSet().SetEquals(brandIds))
@@ -439,16 +439,6 @@ public sealed class WooProductSyncService(
             return;
         }
         throw new InvalidOperationException($"Woo #{id} chưa xác nhận giá trị mới. Kiểm tra lại trên website.");
-    }
-
-    private static bool SameHtml(string? left, string? right)
-    {
-        // WordPress and the browser serialize void elements differently. Keep links,
-        // image sources, formatting and text in the comparison.
-        static string Canonical(string? html) => NormalizeText(System.Text.RegularExpressions.Regex.Replace(
-            html ?? "", @"(<(?:br|hr|img)\b[^<>]*?)\s*/?>", "$1>",
-            System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)));
-        return left == right || Canonical(left) == Canonical(right);
     }
 
     private static string NormalizeText(string? text) =>
