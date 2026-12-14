@@ -4,6 +4,9 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: { input: ['index.html', 'mobile/index.html'] },
+  },
   css: { postcss: { plugins: [screenPalette] } },
   define: {
     __WEB_BUILD_UTC__: JSON.stringify(new Date().toISOString()),

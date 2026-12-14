@@ -1,0 +1,17 @@
+{
+  "name": "MTL Staff",
+  "short_name": "MTL Staff",
+  "description": "Tra cứu đơn hàng và phiếu sửa chữa tại Mỹ Tho Laptop",
+  "lang": "vi",
+  "id": "/mobile/",
+  "start_url": "/mobile/",
+  "scope": "/mobile/",
+  "display": "standalone",
+  "theme_color": "#f5f5f9",
+  "background_color": "#f5f5f9",
+  "icons": [
+    {"src": "/mobile/icon-192.png", "type": "image/png", "sizes": "192x192"},
+    {"src": "/mobile/icon-512.png", "type": "image/png", "sizes": "512x512"},
+    {"src": "/mobile/icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable"}
+  ]
+}

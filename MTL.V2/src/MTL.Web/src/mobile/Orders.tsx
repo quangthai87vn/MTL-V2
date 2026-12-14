@@ -1,0 +1,175 @@
+import { useEffect, useRef, useState } from 'react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { ChevronLeft, ChevronRight, CircleAlert, Phone, RefreshCw, Search, SearchX, ShoppingBag, Wrench, X } from 'lucide-react'
+import { apiFetch, ApiError } from '../lib/api'
+import { currency, formatDateTime } from '../lib/displayFormat'
+import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
+import { useDebouncedSearch } from '../lib/useDebouncedSearch'
+import type { PagedResult, SalesInvoice, SalesInvoiceDetails, SalesInvoiceType, UserSession } from '../types'
+import { ordersPath, searchTerm } from './search'
+
+const filters = [['', 'Tất cả'], ['Sale', 'Bán hàng'], ['Repair', 'Sửa chữa']] as const
+
+function Failure({ error, retry }: { error: Error; retry: () => void }) {
+  const message = error instanceof ApiError && error.status === 403 ? 'Tài khoản chưa có quyền xem phiếu.'
+    : error instanceof ApiError && error.status === 404 ? 'Phiếu này không còn tồn tại.'
+    : 'Chưa tải được dữ liệu. Kiểm tra kết nối và thử lại.'
+  return <div role="alert" className="notice"><CircleAlert/>{message}<button onClick={retry}>Thử lại</button></div>
+}
+
+function Status({ order }: {order: SalesInvoice}) {
+  const repair = order.type === 'Repair'
+  const status = repair ? order.repairStatus : order.salesOrderStatus
+  const tone = status === 'Cancelled' || status === 'Stopped' ? 'red'
+    : status === 'Delivered' || (repair && status === 'Returned') ? 'green'
+    : status === 'AwaitingPickup' || status === 'ReadyForReturn' ? 'purple' : 'blue'
+  return <span className={'badge ' + tone}>{repair ? processingLabel(order.repairStatus) : salesOrderLabel(order.salesOrderStatus)}</span>
+}
+
+function OrderCard({ order, open }: {order: SalesInvoice; open: () => void}) {
+  const repair = order.type === 'Repair'
+  const summary = order.repairDeviceModel || order.notes
+  return <button className="panel order-card" onClick={open}>
+    <span className="row">
+      <strong className={'reference ' + (repair ? 'repair' : '')}>
+        {repair ? <Wrench size={16} aria-label="Sửa chữa"/> : <ShoppingBag size={16} aria-label="Bán hàng"/>}
+        {order.number}
+      </strong>
+      <time>{formatDateTime(order.invoiceDateUtc)}</time>
+    </span>
+    <span className="row">
+      <span><strong className="customer">{order.customerName}</strong>
+        {order.customerPhone && <span className="muted phone">{order.customerPhone}</span>}</span>
+      <ChevronRight size={19} className="muted"/>
+    </span>
+    {summary && <span className="summary">{summary}</span>}
+    <span className="row card-bottom"><Status order={order}/><strong>{currency.format(order.totalAmount)}</strong></span>
+  </button>
+}
+
+function Invoice({ order }: {order: SalesInvoiceDetails}) {
+  const repair = order.type === 'Repair'
+  const devices = order.repairs?.length ? order.repairs : order.repair ? [order.repair] : []
+  const phone = order.customerPhone?.replace(/[^+0-9]/g, '')
+  return <>
+    <section className="panel">
+      <div className="row"><b>{repair ? 'Sửa chữa' : 'Bán hàng'}</b><Status order={order}/></div>
+      <h2>{order.customerName}</h2>
+      {phone && <a className="call" href={'tel:' + phone}><Phone size={17}/>{order.customerPhone}</a>}
+      <div className="row separator"><span>Ngày lập</span>{formatDateTime(order.invoiceDateUtc)}</div>
+      {order.deliveredAtUtc && <div className="row"><span>{repair ? 'Đã trả máy' : 'Đã giao hàng'}</span>{formatDateTime(order.deliveredAtUtc)}</div>}
+      {!devices.length && !order.deliveredAtUtc && order.expectedReturnAtUtc &&
+        <div className="row"><span>Hẹn trả máy</span>{formatDateTime(order.expectedReturnAtUtc)}</div>}
+    </section>
+    {devices.length > 0 && <section className="panel"><h3>Máy sửa chữa</h3>
+      {devices.map(device => <div key={device.id} className="separator">
+        <strong>{device.deviceModel}</strong>
+        {device.serialNumber && <p>S/N · {device.serialNumber}</p>}
+        <p>{processingLabel(device.status)}</p>
+        {device.customerRequest && <p>{device.customerRequest}</p>}
+        {device.deliveredAtUtc ? <p>Đã trả · {formatDateTime(device.deliveredAtUtc)}</p>
+          : device.expectedReturnAtUtc && <p>Hẹn trả · {formatDateTime(device.expectedReturnAtUtc)}</p>}
+      </div>)}
+    </section>}
+    {!!order.lines.length && <section className="panel">
+      <h3>Sản phẩm và dịch vụ</h3>
+      {order.lines.map(line => <div className="separator" key={line.id}>
+        <strong>{line.productName}</strong>
+        <div className="row"><span>{line.quantity} {line.unitName}</span>{currency.format(line.lineTotal)}</div>
+        {line.warrantyPeriod && <p>Bảo hành · {line.warrantyPeriod}</p>}
+      </div>)}
+    </section>}
+    <section className="panel"><h3>Thanh toán</h3>
+      <div className="row separator"><span>Tổng cộng</span><strong>{currency.format(order.totalAmount)}</strong></div>
+      <div className="row"><span>Đã ghi nhận</span>{currency.format(order.paidAmount)}</div>
+      <div className="row"><span>Còn lại</span><strong className={order.outstandingAmount > 0 ? 'money' : ''}>{currency.format(order.outstandingAmount)}</strong></div>
+    </section>
+    {order.notes && order.notes !== order.lines[0]?.productName && <section className="panel"><h3>Ghi chú</h3><p>{order.notes}</p></section>}
+  </>
+}
+
+function Details({ id, user, close }: {id: string; user: UserSession; close: () => void}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const { data, isPending, error, refetch } = useQuery({
+    queryKey: ['sales', user.companyId, user.id, id],
+    queryFn: ({ signal }) => apiFetch<SalesInvoiceDetails>('/api/sales/' + encodeURIComponent(id), { signal, cache: 'no-store' }),
+  })
+  useEffect(() => {
+    const node = ref.current!
+    node.showModal()
+    return () => node.close()
+  }, [])
+  return <dialog className="detail" ref={ref} aria-label="Chi tiết đơn hàng" onCancel={event => { event.preventDefault(); close() }}>
+    <header>
+      <button aria-label="Quay lại đơn hàng" onClick={close}><ChevronLeft/> Đơn hàng</button>
+      <strong>{data?.number || 'Chi tiết'}</strong>
+    </header>
+    <article>
+      {isPending ? <div className="notice" role="status"><i className="spinner"/>Đang tải phiếu…</div>
+        : error ? <Failure error={error} retry={refetch}/> : <Invoice order={data}/>}
+    </article>
+  </dialog>
+}
+
+export function Orders({ user }: {user: UserSession}) {
+  const [search, setSearch] = useState('')
+  const [type, setType] = useState<SalesInvoiceType | ''>('')
+  const [selected, select] = useState<string>()
+  const input = useRef<HTMLInputElement>(null)
+  const normalized = searchTerm(search)
+  const term = useDebouncedSearch(normalized)
+  const waiting = normalized !== term
+  const list = useInfiniteQuery({
+    queryKey: ['sales', user.companyId, user.id, 'list', type, normalized],
+    enabled: !waiting,
+    initialPageParam: 1,
+    queryFn: ({ signal, pageParam }) => apiFetch<PagedResult<SalesInvoice>>(ordersPath(term, type, pageParam), { signal, cache: 'no-store' }),
+    getNextPageParam: page => page.page * page.pageSize < page.total ? page.page + 1 : undefined,
+  })
+  const pages = list.data?.pages || []
+  const rows = new Map(pages.flatMap(page => page.items.map(item => [item.id, item] as const)))
+  const loading = list.isPending || waiting
+
+  useEffect(() => {
+    function back() { select(undefined) }
+    window.addEventListener('popstate', back)
+    return () => window.removeEventListener('popstate', back)
+  }, [])
+
+  function open(id: string) {
+    if (history.state?.mobileOrder !== true) history.pushState({mobileOrder: true}, '')
+    select(id)
+  }
+
+  return <>
+    <div className="row heading"><h1>Đơn hàng</h1>
+      <button aria-label="Tải lại danh sách" disabled={list.isFetching || waiting} onClick={() => list.refetch()}>
+        <RefreshCw size={20} className={list.isFetching ? 'spin' : ''}/>
+      </button>
+    </div>
+    <div className="filters">
+      <div className="input search">
+        <Search/>
+        <input ref={input} type="search" autoCapitalize="none" autoComplete="off" spellCheck={false} enterKeyHint="search"
+          aria-label="Tìm đơn hàng" placeholder="Mã phiếu, SĐT, tên, sản phẩm" value={search}
+          onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') input.current?.blur() }}/>
+        {search && <button aria-label="Xóa tìm kiếm" onClick={() => { setSearch(''); input.current?.focus() }}><X size={17}/></button>}
+      </div>
+      <div className="segments" role="group" aria-label="Loại đơn">
+        {filters.map(([key, label]) => <button key={key} aria-pressed={type === key} onClick={() => setType(key)}>{label}</button>)}
+      </div>
+    </div>
+    {loading ? <div className="notice" role="status"><i className="spinner"/>Đang tìm đơn hàng…</div>
+      : list.error && !list.isFetchNextPageError ? <Failure error={list.error} retry={list.refetch}/>
+      : rows.size === 0 ? <div className="notice" role="status"><SearchX/><b>Không tìm thấy đơn hàng</b>
+        <button onClick={() => { setSearch(''); setType('') }}>Xóa bộ lọc</button></div>
+      : <>
+        <div className="row count" role="status"><b>{pages[0]?.total.toLocaleString('vi-VN')} đơn hàng</b>Mới nhất trước</div>
+        {Array.from(rows.values(), order => <OrderCard key={order.id} order={order} open={() => open(order.id)}/>)}
+        {list.hasNextPage && <button className="more" disabled={list.isFetching} onClick={() => list.fetchNextPage()}>
+          {list.isFetchingNextPage ? 'Đang tải…' : list.isFetchNextPageError ? 'Tải thêm chưa thành công · Thử lại' : 'Xem thêm đơn hàng'}
+        </button>}
+      </>}
+    {selected && <Details user={user} id={selected} close={() => { if (history.state?.mobileOrder) history.back(); else select(undefined) }}/>}
+  </>
+}
