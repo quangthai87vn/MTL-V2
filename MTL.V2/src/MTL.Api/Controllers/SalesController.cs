@@ -2381,6 +2381,19 @@ public sealed partial class SalesController(
             selected.Any(r => r.DeliveredAtUtc.HasValue || r.Status is not (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn or RepairStatus.Stopped)))
             return Conflict(new { message = "Chỉ bàn giao máy đang chờ khách nhận.", code = "invalid_repair_transition" });
 
+        var now = DateTimeOffset.UtcNow;
+        var deliveredAtUtc = (request.DeliveredAtUtc ?? now).ToUniversalTime();
+        if (deliveredAtUtc > now)
+            return BadRequest(new { message = "Ngày giờ trả máy không được ở tương lai." });
+        // The picker has minute precision. Staff may also have recorded completion late.
+        var receivedAtUtc = selected.Max(r => r.ReceivedAtUtc);
+        if (deliveredAtUtc < receivedAtUtc)
+        {
+            if (deliveredAtUtc.UtcTicks / TimeSpan.TicksPerMinute != receivedAtUtc.UtcTicks / TimeSpan.TicksPerMinute || receivedAtUtc > now)
+                return BadRequest(new { message = "Ngày giờ trả máy không được trước lúc tiếp nhận máy." });
+            deliveredAtUtc = receivedAtUtc;
+        }
+
         var finalDelivery = selected.Count == pending.Count;
         if (!finalDelivery && (request.PaymentDueDateUtc.HasValue || Clean(request.DebtReason) != null))
             return BadRequest(new { message = "Chỉ ghi nợ khi bàn giao máy cuối cùng." });
@@ -2426,7 +2439,6 @@ public sealed partial class SalesController(
                 cancellationToken);
         }
 
-        var deliveredAtUtc = (request.DeliveredAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         foreach (var repair in selected)
         {
             var target = repair.Status == RepairStatus.Stopped ? RepairStatus.Returned : RepairStatus.Delivered;
@@ -2442,6 +2454,8 @@ public sealed partial class SalesController(
         }
         if (finalDelivery)
         {
+            // A previous batch may have been handed over later than the one just entered.
+            deliveredAtUtc = invoice.Repairs.Max(r => r.DeliveredAtUtc) ?? deliveredAtUtc;
             invoice.DeliveredAtUtc = deliveredAtUtc;
             invoice.PaymentDueDateUtc = remaining > 0m ? request.PaymentDueDateUtc?.ToUniversalTime() : null;
             invoice.DeliveryDebtReason = remaining > 0m ? Clean(request.DebtReason) : null;
@@ -2452,7 +2466,8 @@ public sealed partial class SalesController(
                 if (customer is not null)
                 {
                     customer.TotalSpent += netTotal;
-                    customer.LastPurchaseAtUtc = deliveredAtUtc;
+                    if (customer.LastPurchaseAtUtc is null || customer.LastPurchaseAtUtc < deliveredAtUtc)
+                        customer.LastPurchaseAtUtc = deliveredAtUtc;
                 }
             }
         }

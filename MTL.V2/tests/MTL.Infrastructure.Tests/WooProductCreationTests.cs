@@ -432,6 +432,71 @@ public sealed class WooProductCreationTests
         Assert.Empty(saved.Images);
     }
 
+    [Theory]
+    [InlineData("delayed", 2, 0)]
+    [InlineData("correct", 3, 1)]
+    [InlineData("newer", 1, 0)]
+    [InlineData("format", 1, 0)]
+    [InlineData("persistent", 3, 1)]
+    public async Task LinkedEdit_VerifiesStoredContentAndProtectsNewerChanges(string mode, int expectedReads, int expectedRetries)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Dell 1000GB");
+        product.RegularPrice = product.SalePrice = 12500000;
+        product.Description = "<p>Bảo hành<br /><img src='a' /></p>";
+        product.ShortDescription = "SSD 1000GB";
+        product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
+            Product = product, WooProductId = RemoteProductId };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var revision = DateTimeOffset.Parse("2026-12-14T04:54:00Z");
+        var reads = 0;
+        var retries = 0;
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            Assert.EndsWith($"/products/{RemoteProductId}", request.RequestUri!.AbsolutePath);
+            if (request.Method == HttpMethod.Put)
+                return Json(HttpStatusCode.OK, new { id = RemoteProductId, date_modified_gmt = revision });
+            if (request.Method == HttpMethod.Post)
+            {
+                retries++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                Assert.Equal(2, body.RootElement.EnumerateObject().Count());
+                Assert.Equal(product.Name, body.RootElement.GetProperty("name").GetString());
+                Assert.Equal(product.ShortDescription, body.RootElement.GetProperty("short_description").GetString());
+                return Json(HttpStatusCode.OK, new { id = RemoteProductId });
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            reads++;
+            var matched = mode == "format" || mode == "delayed" && reads > 1 || mode == "correct" && retries > 0;
+            return Json(HttpStatusCode.OK, new
+            {
+                id = RemoteProductId, name = matched ? product.Name : "Dell 512GB", status = "draft",
+                date_modified_gmt = mode == "newer" ? revision.AddSeconds(1) : revision,
+                catalog_visibility = "visible", stock_status = "instock", regular_price = "12500000",
+                sale_price = "", price = "12500000", description = "<p>Bảo hành<br><img src='a'></p>",
+                short_description = matched ? product.ShortDescription : "SSD 512GB"
+            });
+        });
+        var service = scope.CreateService(handler);
+        if (mode is "persistent" or "newer")
+        {
+            var error = await Assert.ThrowsAsync<WooCommerceRequestException>(() => service.PushAsync(product));
+            Assert.Equal("woo_fields_mismatch", error.ErrorCode);
+            Assert.Contains("mô tả ngắn", error.Message);
+            Assert.Equal(ProductSyncState.Failed, product.SyncState);
+        }
+        else
+        {
+            await service.PushAsync(product);
+            Assert.Equal(ProductSyncState.Synced, product.SyncState);
+        }
+        Assert.Equal(expectedReads, reads);
+        Assert.Equal(expectedRetries, retries);
+    }
+
     [Fact]
     public async Task PushLinkedProduct_WooErrorIncludesRemoteCodeAndMessage()
     {

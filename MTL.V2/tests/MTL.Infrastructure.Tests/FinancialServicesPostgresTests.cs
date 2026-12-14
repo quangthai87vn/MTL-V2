@@ -1297,7 +1297,11 @@ public sealed class FinancialServicesPostgresTests
     public Task AdjustPosted_HandedOverRepair_StaffNotesAndAdminPriceIncrease() =>
         VerifyRepairSettlementAsync(0m, adjustPosted: true);
 
-    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false, bool adjustPosted = false)
+    [PostgresFact]
+    public Task RepairWorkflow_StaffRecordsYesterdayPickupAndCollectsToday() =>
+        VerifyRepairSettlementAsync(200_000m, late: true);
+
+    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false, bool adjustPosted = false, bool late = false)
     {
         var seed = await ResetDatabaseAsync();
         await using var db = CreateContext(seed);
@@ -1441,13 +1445,53 @@ public sealed class FinancialServicesPostgresTests
         Assert.Equal(oldHistory, await db.RepairStatusHistories.CountAsync());
         Assert.Equal(deposit > 0 ? 1 : 0, await db.FinancialPayments.CountAsync());
         db.ChangeTracker.Clear();
+        var pickupTime = late ? EffectiveAtUtc.AddDays(1).AddHours(4) : EffectiveAtUtc.AddDays(2);
+        if (late)
+        {
+            var http = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([
+                new Claim("permission", Permissions.RepairDeliver),
+                new Claim("permission", Permissions.PaymentsPost),
+                new Claim("permission", Permissions.SalesManage)
+            ], "test")) };
+            var staff = CreateServices(db, seed, EffectiveAtUtc.AddDays(2),
+                new FinancialAuthorization(new HttpContextAccessor { HttpContext = http }));
+            controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(),
+                CreateCoreGateway(db, seed, staff.Payment), staff.Revenue)
+            {
+                ControllerContext = new ControllerContext { HttpContext = http }
+            };
+            foreach (var invalid in new[] { EffectiveAtUtc.AddHours(-1), DateTimeOffset.UtcNow.AddHours(1) })
+            {
+                controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
+                var result = await controller.DeliverRepair(created.Id,
+                    new DeliverRepairRequest(invalid, [], null, null, "Sai giờ"), default);
+                Assert.IsType<BadRequestObjectResult>(result.Result);
+                db.ChangeTracker.Clear();
+            }
+        }
         controller.Request.Headers["Idempotency-Key"] = "p12-repair-deliver";
         var deliveryRequest = new DeliverRepairRequest(
-            EffectiveAtUtc.AddDays(2),
+            pickupTime,
             [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 500_000m - deposit, EffectiveAtUtc.AddDays(2), null, "Thu tiền và trả máy")],
             null,
             null,
             "Đã bàn giao");
+        if (late)
+        {
+            // Entering yesterday's handover must not grant permission to backdate cash.
+            controller.Request.Headers["Idempotency-Key"] = "p12-repair-cash-denied";
+            var pastReceipt = deliveryRequest with
+            {
+                Payments = [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 500_000m - deposit, pickupTime, null, "Thu hôm qua")]
+            };
+            var error = await Assert.ThrowsAsync<FinancialServiceException>(() =>
+                controller.DeliverRepair(created.Id, pastReceipt, default));
+            Assert.Contains(Permissions.PaymentsBackdate, error.Message);
+            db.ChangeTracker.Clear();
+            Assert.Equal(1, await db.FinancialPayments.CountAsync());
+            Assert.Empty(await db.RevenueEvents.ToListAsync());
+            controller.Request.Headers["Idempotency-Key"] = "p12-repair-deliver";
+        }
         var deliveredAction = await controller.DeliverRepair(created.Id, deliveryRequest, CancellationToken.None);
         var replayedAction = await controller.DeliverRepair(created.Id, deliveryRequest, CancellationToken.None);
         var delivered = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(deliveredAction.Result).Value);
@@ -1468,7 +1512,11 @@ public sealed class FinancialServicesPostgresTests
         Assert.Contains("Windows 10 22H2", json);
         Assert.Contains("actor", json);
         Assert.Equal(500_000m, delivered.PaidAmount);
-        Assert.NotNull(delivered.Repairs.Single().DeliveredAtUtc);
+        Assert.Equal(pickupTime, delivered.Repairs.Single().DeliveredAtUtc);
+        Assert.Equal(pickupTime, listed.Machines.Single().DeliveredAtUtc);
+        Assert.Equal(pickupTime, await db.RevenueEvents.Where(r => r.SalesInvoiceId == created.Id)
+            .Select(r => r.RevenueDateUtc).SingleAsync());
+        Assert.Equal(EffectiveAtUtc.AddDays(2), await db.FinancialPayments.MaxAsync(p => p.PaidAtUtc));
         Assert.Equal(deposit > 0 ? 2 : 1, await db.FinancialPayments.CountAsync(item => item.SalesAllocations.Any(allocation => allocation.SalesInvoiceId == created.Id)));
         Assert.Equal(500_000m, await db.FinancialLedgerEntries.SumAsync(item => item.SignedAmount));
         Assert.Equal(1, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id && item.EventType == RevenueEventType.Recognition));
@@ -3010,11 +3058,12 @@ public sealed class FinancialServicesPostgresTests
         return seed;
     }
 
-    private static ServiceBundle CreateServices(AppDbContext db, SeedData seed)
+    private static ServiceBundle CreateServices(AppDbContext db, SeedData seed,
+        DateTimeOffset? now = null, IFinancialAuthorization? authorization = null)
     {
         var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
-        var clock = new TestFinancialClock(EffectiveAtUtc);
-        var authorization = new AllowAllFinancialAuthorization();
+        var clock = new TestFinancialClock(now ?? EffectiveAtUtc);
+        authorization ??= new AllowAllFinancialAuthorization();
         var executor = new FinancialCommandExecutor(
             db,
             user,

@@ -81,6 +81,8 @@ export function loadGoogle(): Promise<OAuth> {
 }
 
 type GoogleContact = {
+  resourceName?: string
+  etag?: string
   phoneNumbers?: { value?: string; canonicalForm?: string }[]
   emailAddresses?: { value?: string }[]
 }
@@ -107,7 +109,7 @@ const contactsScope = 'https://www.googleapis.com/auth/contacts'
 const people = 'https://people.googleapis.com/v1/people'
 
 type Created = { person?: { resourceName?: string }; status?: { code?: number }; httpStatusCode?: number }
-type Connections = { connections?: GoogleContact[]; nextPageToken?: string }
+type Connections = { connections?: GoogleContact[]; nextPageToken?: string; totalItems?: number }
 type Progress = { confirmed: number; attempted: number }
 
 async function googleRequest<T>(url: string, token: string, body?: object): Promise<T> {
@@ -123,42 +125,92 @@ async function googleRequest<T>(url: string, token: string, body?: object): Prom
   return response.json()
 }
 
-// Read all contact pages before offering to write. Keep the token and index in memory only.
-export async function previewGoogleSync(oauth: OAuth, clientId: string, contacts: Contact[]) {
+async function readConnections(token: string) {
+  const params = new URLSearchParams({
+    personFields: 'phoneNumbers,emailAddresses', pageSize: '1000', sources: 'READ_SOURCE_TYPE_CONTACT',
+  })
+  const records: GoogleContact[] = []
+  let next: string | undefined
+  let total: number | undefined
+  do {
+    if (next) params.set('pageToken', next)
+    const page = await googleRequest<Connections>(people + '/me/connections?' + params, token)
+    records.push(...(page.connections ?? []))
+    total ??= page.totalItems
+    next = page.nextPageToken
+  } while (next)
+  if (total != null && total !== records.length)
+    throw new Error('Chưa đọc đủ danh bạ Google. Hãy kiểm tra lại.')
+  return records
+}
+
+function snapshot(records: GoogleContact[]) {
+  const versions = new Map<string, string | undefined>()
+  for (const { resourceName, etag } of records) {
+    if (!resourceName || !/^people\/[^/]+$/.test(resourceName) || versions.has(resourceName))
+      throw new Error('Không xác định đủ liên hệ cần xóa. Hãy kiểm tra lại danh bạ Google.')
+    versions.set(resourceName, etag)
+  }
+  return versions
+}
+
+type ReplaceConfirmation = {
+  email: string
+  onDelete: (progress: Progress) => void
+}
+
+// The account token, preview and one-shot confirmation stay in memory only.
+export async function previewGoogleSync(oauth: OAuth, clientId: string, contacts: Contact[], replaceAll = false) {
+  if (!contacts.length) throw new Error('Không có liên hệ hợp lệ để nhập.')
   const token = await requestToken(oauth, clientId, contactsScope + ' openid email')
   const account = await googleRequest<{ email?: string; email_verified?: boolean }>(
     'https://openidconnect.googleapis.com/v1/userinfo', token)
   if (!account.email || !account.email_verified) throw new Error('Không xác minh được email tài khoản Google.')
+  const email = account.email
+  const records = await readConnections(token)
+  const original = replaceAll ? snapshot(records) : new Map<string, string>()
   const phones = new Set<string>()
   const emails = new Set<string>()
-  const params = new URLSearchParams({
-    personFields: 'phoneNumbers,emailAddresses', pageSize: '1000', sources: 'READ_SOURCE_TYPE_CONTACT',
-  })
-  let next: string | undefined
-  do {
-    if (next) params.set('pageToken', next)
-    const page = await googleRequest<Connections>(people + '/me/connections?' + params, token)
-    for (const person of page.connections ?? []) {
-      for (const { value, canonicalForm } of person.phoneNumbers ?? []) {
-        if (value) phones.add(phoneKey(value))
-        if (canonicalForm) phones.add(phoneKey(canonicalForm))
-      }
-      for (const { value } of person.emailAddresses ?? []) {
-        if (value) emails.add(value.trim().toLowerCase())
-      }
+  for (const person of records) {
+    for (const { value, canonicalForm } of person.phoneNumbers ?? []) {
+      if (value) phones.add(phoneKey(value))
+      if (canonicalForm) phones.add(phoneKey(canonicalForm))
     }
-    next = page.nextPageToken
-  } while (next)
-
+    for (const { value } of person.emailAddresses ?? []) {
+      if (value) emails.add(value.trim().toLowerCase())
+    }
+  }
   const fresh = contacts.filter(c =>
     !(c.phone && phones.has(phoneKey(c.phone))) && !(c.email && emails.has(c.email.toLowerCase())))
+  const incoming = replaceAll ? contacts : fresh
+  let started = false
   return {
-    email: account.email, total: fresh.length, existing: contacts.length - fresh.length,
-    async create(report: (progress: Progress) => void, stop: AbortSignal) {
+    email, total: incoming.length, existing: contacts.length - fresh.length, deleteCount: original.size,
+    async create(report: (progress: Progress) => void, stop: AbortSignal, confirmation?: ReplaceConfirmation) {
+      if (started) throw new Error('Hãy kiểm tra lại danh bạ trước khi tiếp tục.')
+      if (stop.aborted) return
+      if (original.size && confirmation?.email.trim() !== email)
+        throw new Error('Nhập đúng email của tài khoản Google cần xóa danh bạ.')
+      started = true
+      if (original.size && confirmation) {
+        // Check again before the first delete. Only delete IDs shown in the confirmed plan.
+        const current = snapshot(await readConnections(token))
+        const names = [...original.keys()]
+        if (current.size !== original.size || names.some(id => !current.has(id) || current.get(id) !== original.get(id)))
+          throw new Error('Danh bạ Google đã thay đổi. Chưa xóa liên hệ nào. Hãy kiểm tra lại.')
+        for (let start = 0; start < names.length; start += 500) {
+          if (stop.aborted) return
+          const resourceNames = names.slice(start, start + 500)
+          const attempted = start + resourceNames.length
+          confirmation.onDelete({ confirmed: start, attempted })
+          await googleRequest(people + ':batchDeleteContacts', token, { resourceNames })
+          confirmation.onDelete({ confirmed: attempted, attempted })
+        }
+      }
       let confirmed = 0
       // A failed request may have committed. Never retry a write automatically.
-      for (let start = 0; start < fresh.length && !stop.aborted; start += 200) {
-        const group = fresh.slice(start, start + 200)
+      for (let start = 0; start < incoming.length && !stop.aborted; start += 200) {
+        const group = incoming.slice(start, start + 200)
         const attempted = start + group.length
         report({ confirmed, attempted })
         const { createdPeople = [] } = await googleRequest<{ createdPeople?: Created[] }>(

@@ -70,3 +70,14 @@
   .customer-table-panel > :is(.customer-filter-toolbar, .sales-filter-panel, .pagination-bar) { flex: none }
   .customer-table-panel > .data-table-wrap.customer-table-wrap { flex: 1 1 0; min-height: 200px; max-height: none; overflow: auto }
 }
+.crm-replace { margin-block: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; font-size: 14px }
+.crm-replace label { display: flex; gap: 9px; align-items: flex-start; font-weight: 600; line-height: 1.45 }
+.crm-replace input[type=checkbox] { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: #c21830 }
+.crm-replace small { margin: 5px 0 0 26px }
+.crm-replace [role=alert], .crm-sync-stats .crm-remove-count b, .crm-confirm-replace strong { color: var(--brand, #c21830) }
+.crm-replace [role=alert] { margin: 8px 0 0 }
+.crm-confirm-replace { border-color: #dc5669; margin: 0 }
+.crm-confirm-replace label { display: grid }
+.crm-confirm-replace input { width: 100%; min-width: 0; padding: 10px; border-radius: 6px; border: 1px solid var(--line) }
+.crm-sync .crm-confirm-delete { background: #bc182d; color: white; white-space: normal; height: auto; min-height: 40px }
+.crm-sync .crm-confirm-delete:disabled { opacity: .5; cursor: not-allowed }

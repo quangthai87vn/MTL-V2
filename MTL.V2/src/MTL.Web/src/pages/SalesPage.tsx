@@ -1,3 +1,4 @@
+import type { PickupDraft } from '../lib/pickupTime'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
@@ -125,7 +126,7 @@ export function SalesPage() {
     if (panel?.mode==='menu') setPanel(null)
     setPickupRow(row)
   }
-  const [partialTime,setPartialTime]=useState('')
+  const [partialTime,setPartialTime]=useState<PickupDraft>()
   const [receipt,setReceipt] = useState('')
   useEffect(()=>{
     if (!receipt) return
@@ -568,7 +569,7 @@ export function SalesPage() {
     </section>
 
     {printing && <InvoicePrintDialog invoiceId={printing.id} autoPrintMode={printing.mode} onClose={() => setPrinting(null)} />}
-    {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:''} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
+    {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:undefined} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
       onPickup={canDeliver && panel.mode!=='partial' ? startPickup : undefined}
       drawer={panel.mode} onChanged={refreshList} onClose={()=>setPanel(null)}
       onPrintQuick={()=>{setPrinting({id:panel.row.id});setPanel(null)}}

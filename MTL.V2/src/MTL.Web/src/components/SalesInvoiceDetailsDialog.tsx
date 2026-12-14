@@ -1,3 +1,5 @@
+import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
+import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { Banknote, Building2, CalendarClock, CheckCircle2, CircleX, CreditCard, FileText, PackageCheck, Phone, ReceiptText, RotateCcw, Wrench } from 'lucide-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -14,17 +16,19 @@ import { RepairJourney } from './RepairJourney'
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
 
-export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onPrintQuick, onEditQuick, deleting = false, compact, inline, invoiceId, onEdit, onDelete, deleteError, onClose, onChanged }: { onPickup?: (row:SalesInvoiceDetails)=>void; initialPickup?:string; drawer?: string; onPrintQuick?:()=>void; onEditQuick?:()=>void; deleting?: boolean; compact?: boolean; inline?: { beforeChange: () => boolean; busy: (value: boolean) => void; actionsOpen: boolean; toggle: () => void; deleting: boolean }; invoiceId: string; onEdit?: () => void; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; onClose: () => void; onChanged: () => void }) {
+export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onPrintQuick, onEditQuick, deleting = false, compact, inline, invoiceId, onEdit, onDelete, deleteError, onClose, onChanged }: { onPickup?: (row:SalesInvoiceDetails)=>void; initialPickup?:PickupDraft; drawer?: string; onPrintQuick?:()=>void; onEditQuick?:()=>void; deleting?: boolean; compact?: boolean; inline?: { beforeChange: () => boolean; busy: (value: boolean) => void; actionsOpen: boolean; toggle: () => void; deleting: boolean }; invoiceId: string; onEdit?: () => void; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; onClose: () => void; onChanged: () => void }) {
   const { hasPermission, user } = useAuth()
   const [referenceNow] = useState(() => Date.now())
   const [collectionMethod, setCollectionMethod] = useState<PaymentMethod>('Cash')
   const [collectionAccountId, setCollectionAccountId] = useState('')
   const [collectionAmount, setCollectionAmount] = useState(0)
-  const [pickupTime,setPickupTime]=useState(()=>initialPickup||toDateTimeLocal(new Date()))
-  const [collectionDate, setCollectionDate] = useState(() => initialPickup||toDateTimeLocal(new Date()))
+  const [pickupTime,setPickupTime]=useState(()=>initialPickup?.pickupTime ?? pickupNow())
+  const [collectionDate, setCollectionDate] = useState(() => initialPickup?.paidTime ?? (drawer === 'partial' ? pickupNow() : toDateTimeLocal(new Date())))
+  const [receiptReason, setReceiptReason] = useState(initialPickup?.receiptReason ?? '')
+  const canBackdate = useCanBackdateReceipt()
   const [debtDueDate, setDebtDueDate] = useState('')
   const [debtReason, setDebtReason] = useState('')
-  const [repairReason, setRepairReason] = useState('')
+  const [repairReason, setRepairReason] = useState(initialPickup?.note ?? '')
   const [cancelReason, setCancelReason] = useState('')
   const [returnMethod, setReturnMethod] = useState<PaymentMethod>('Cash')
   const [returnAccountId, setReturnAccountId] = useState('')
@@ -58,6 +62,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
   const locked = invoice?.type === 'Repair' && (invoiceRepairStatus === 'Cancelled' || isRepairDelivered)
   const refund = Math.max(0, (invoice?.paidAmount ?? 0) - fee)
   const isRepairAwaitingPickup = ready.length > 0 && ready.length === remaining.length
+  const collectingAtPickup = isRepairAwaitingPickup && collectionAmount > 0
+  const paymentError = collectingAtPickup ? receiptError(collectionDate, receiptReason, canBackdate) : ''
+  const earlierReceipt = collectingAtPickup && !!collectionDate && collectionDate.slice(0,10) < pickupNow().slice(0,10)
   const quickPickup = drawer!=='partial' && invoice?.type==='Repair' && ready.length > 0
   const repairDocumentTitle = stopped ? 'NGỪNG SỬA · CHỜ NHẬN' : invoiceRepairStatus === 'Cancelled' ? 'PHIẾU ĐÃ HỦY' : isRepairDelivered ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'
   const isAdministrator = user?.roles.includes('Administrator') ?? false
@@ -107,16 +114,16 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
         method: collectionMethod,
         paymentAccountId: collectionMethod === 'BankTransfer' ? collectionAccountId || null : null,
         amount: collectionAmount,
-        paidAtUtc: new Date(collectionDate).toISOString(),
+        paidAtUtc: action === 'deliverRepair' ? pickupUtc(collectionDate) : new Date(collectionDate).toISOString(),
         reference: null,
-        notes: null,
+        notes: action === 'deliverRepair' && earlierReceipt ? receiptReason.trim() : null,
       } : null
       if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
-      if (action === 'deliverRepair' && !validPickupTime(pickupTime)) throw new Error('Kiểm tra ngày giờ trả máy.')
+      if (action === 'deliverRepair' && (pickupTimeError(pickupTime, ready) || paymentError)) throw new Error('Kiểm tra ngày giờ trả máy và thu tiền.')
       if (action === 'deliverRepair' && !isRepairAwaitingPickup) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
       if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
         repairOrderIds: ready.map(machine=>machine.id), concurrencyToken: invoice?.concurrencyToken,
-        deliveredAtUtc: new Date(pickupTime).toISOString(),
+        deliveredAtUtc: pickupUtc(pickupTime),
         payments: payment ? [payment] : [],
         paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
         debtReason: collectionRemaining > 0 ? debtReason.trim() || null : null,
@@ -341,7 +348,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           ? 'Bàn giao toàn bộ máy còn lại: '+ready.map(m=>m.deviceModel).join(' · ')
           : 'Danh sách máy đã thay đổi. Đóng phiếu và chọn lại máy bàn giao.'}</p>}
         {!quickPickup && invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup && !isRepairDelivered && !locked && <section className="sales-details-section repair-workflow-panel no-print">
-          <label className="repair-reason-field">Ngày giờ trả máy<input type="datetime-local" value={pickupTime} onChange={e=>setPickupTime(e.target.value)} /></label>
+          <RepairPickupTime value={pickupTime} onChange={setPickupTime} machines={ready} disabled={workflowMutation.isPending} />
           {isRepairAwaitingPickup && <label className="repair-reason-field">Ghi chú bàn giao<textarea rows={2} value={repairReason} onChange={e => setRepairReason(e.target.value)} /></label>}
 
         </section>}
@@ -353,7 +360,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
             <label><span>Phương thức</span><select value={collectionMethod} onChange={(event) => setCollectionMethod(event.target.value as PaymentMethod)}><option value="Cash">Tiền mặt</option><option value="BankTransfer">Chuyển khoản</option></select></label>
             {collectionMethod === 'BankTransfer' && <label><span>Tài khoản nhận tiền</span><select value={collectionAccountId} onChange={(event) => setCollectionAccountId(event.target.value)}><option value="">Chọn tài khoản…</option>{accountsQuery.data?.filter((account) => account.isActive).map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName}</option>)}</select></label>}
             <label><span>Ngày thực nhận</span><input type="datetime-local" value={collectionDate} onChange={(event) => setCollectionDate(event.target.value)} /></label>
+            {earlierReceipt && <ReceiptReason value={receiptReason} onChange={setReceiptReason} disabled={workflowMutation.isPending}/>}
           </div>
+          {paymentError && <small role="alert">{paymentError}</small>}
           {((invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered') || (invoice.type === 'Repair' && isRepairAwaitingPickup)) && collectionRemaining > 0 && <div className="delivery-debt-approval">
             <label><span>Hạn thanh toán phần còn lại</span><input type="datetime-local" value={debtDueDate} onChange={(event) => setDebtDueDate(event.target.value)} /></label>
             <label><span>Lý do giao hàng còn nợ</span><textarea rows={2} value={debtReason} onChange={(event) => setDebtReason(event.target.value)} placeholder="Bắt buộc có quyền phê duyệt công nợ" /></label>
@@ -362,7 +371,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
             {canAct && invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered'
               ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliver', 'Bàn giao' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Bàn giao {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
               : invoice.type === 'Repair' && isRepairAwaitingPickup
-                ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliverRepair', 'Trả máy' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Trả máy {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
+                ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || !!pickupTimeError(pickupTime, ready) || !!paymentError || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliverRepair', 'Trả máy' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Trả máy {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
                 : <button type="button" className="primary-button" disabled={workflowMutation.isPending || collectionAmount <= 0 || (collectionMethod === 'BankTransfer' && !collectionAccountId)} onClick={() => confirmAction('collect', 'Thu tiền' + ' · '+currency.format(collectionAmount))}><Banknote size={16} /> Ghi nhận thu tiền</button>}
           </div>
         </details></section>}
@@ -430,11 +439,6 @@ function salesOrderStatusTone(status?: SalesOrderStatus): 'success' | 'danger' |
   if (status === 'Cancelled' || status === 'Returned') return 'danger'
   if (status === 'Confirmed' || status === 'AwaitingDelivery') return 'warning'
   return 'neutral'
-}
-
-function validPickupTime(value: string) {
-  const timestamp = new Date(value).getTime()
-  return Number.isFinite(timestamp) && timestamp <= Date.now()
 }
 
 function toDateTimeLocal(value: Date) {

@@ -291,16 +291,41 @@ public sealed class WooProductSyncService(
                 if (woo.Id != wooProductId)
                     throw new InvalidOperationException("Mã sản phẩm trả về không khớp.");
                 var stored = await ReadBackAsync(woo.Id, cancellationToken, full: true);
+                Dictionary<string, string> ContentChanges(WooProductDto current)
+                {
+                    var changes = new Dictionary<string, string>();
+                    if (NormalizeText(current.Name) != NormalizeText(payload.name)) changes["name"] = payload.name;
+                    if (!SameHtml(current.Description, payload.description)) changes["description"] = payload.description;
+                    if (!SameHtml(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
+                    return changes;
+                }
+
                 var correction = new Dictionary<string, string>();
+                if (ContentChanges(stored).Count > 0 && !(stored.DateModifiedGmt > woo.DateModifiedGmt))
+                {
+                    // A cache or a replica may still serve the previous revision just after a PUT.
+                    var first = stored;
+                    await Task.Delay(500, cancellationToken);
+                    stored = await ReadBackAsync(woo.Id, cancellationToken, full: true);
+                    // Only repair stable mismatches on the acknowledged revision. Never replay
+                    // media, product creation, or content from an unknown/newer revision.
+                    if (woo.DateModifiedGmt.HasValue &&
+                        (product.WooModifiedAtUtc == null || woo.DateModifiedGmt > product.WooModifiedAtUtc) &&
+                        first.DateModifiedGmt == woo.DateModifiedGmt &&
+                        stored.DateModifiedGmt == woo.DateModifiedGmt && first.Name == stored.Name &&
+                        first.Description == stored.Description && first.ShortDescription == stored.ShortDescription)
+                        correction = ContentChanges(stored);
+                }
                 if (stored.StockStatus != payload.stock_status)
                     correction["stock_status"] = payload.stock_status;
                 if (product.PublishedAtUtc is { } requested && stored.DateCreatedGmt?.ToUnixTimeSeconds() != requested.ToUnixTimeSeconds())
                     correction["date_created_gmt"] = payload.date_created_gmt!;
 
-                // Retry only the two absolute fields on the existing resource. Never replay creation.
+                // At most one targeted update, followed by independent verification.
                 if (correction.Count > 0 && !(stored.DateModifiedGmt > woo.DateModifiedGmt))
                 {
-                    await Task.Delay(400, cancellationToken);
+                    if (!correction.Keys.Any(k => k is "name" or "description" or "short_description"))
+                        await Task.Delay(400, cancellationToken);
                     var version = await db.Products.AsNoTracking().Where(x => x.Id == product.Id)
                         .Select(x => x.ConcurrencyToken).SingleAsync(cancellationToken);
                     if (version != product.ConcurrencyToken)
@@ -336,8 +361,8 @@ public sealed class WooProductSyncService(
             if (ParseMoney(woo.Price) != product.SalePrice) differences.Add("giá bán hiện tại");
             if (woo.ManageStock != payload.manage_stock) differences.Add("quản lý tồn kho");
             if (payload.manage_stock && woo.StockQuantity != payload.stock_quantity) differences.Add("số lượng tồn");
-            if (NormalizeText(woo.Description) != NormalizeText(payload.description)) differences.Add("mô tả sản phẩm");
-            if (NormalizeText(woo.ShortDescription) != NormalizeText(payload.short_description)) differences.Add("mô tả ngắn");
+            if (!SameHtml(woo.Description, payload.description)) differences.Add("mô tả sản phẩm");
+            if (!SameHtml(woo.ShortDescription, payload.short_description)) differences.Add("mô tả ngắn");
             if (!woo.Categories.Select(x => x.Id).ToHashSet().SetEquals(payload.categories.Select(x => x.id)))
                 differences.Add("danh mục");
             if (brandIds != null && !woo.Brands.Select(x => x.Id).ToHashSet().SetEquals(brandIds))
@@ -354,7 +379,7 @@ public sealed class WooProductSyncService(
             differences.Add($"ngày xuất bản yêu cầu {expected.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm:ss}, Woo trả về {woo.DateCreatedGmt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "trống"} (giờ Việt Nam)");
         await SavePushResultAsync(product, woo, differences.Count == 0, cancellationToken);
         if (differences.Count > 0)
-            throw new WooCommerceRequestException($"Woo #{woo.Id} chưa khớp: {string.Join(". ", differences)}.",
+            throw new WooCommerceRequestException($"Woo #{woo.Id} chưa khớp: {string.Join(", ", differences)}. Đối chiếu bản trên Woo trước khi đồng bộ lại.",
                 HttpStatusCode.Conflict, "woo_fields_mismatch");
     }
 
@@ -416,8 +441,18 @@ public sealed class WooProductSyncService(
         throw new InvalidOperationException($"Woo #{id} chưa xác nhận giá trị mới. Kiểm tra lại trên website.");
     }
 
+    private static bool SameHtml(string? left, string? right)
+    {
+        // WordPress and the browser serialize void elements differently. Keep links,
+        // image sources, formatting and text in the comparison.
+        static string Canonical(string? html) => NormalizeText(System.Text.RegularExpressions.Regex.Replace(
+            html ?? "", @"(<(?:br|hr|img)\b[^<>]*?)\s*/?>", "$1>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)));
+        return left == right || Canonical(left) == Canonical(right);
+    }
+
     private static string NormalizeText(string? text) =>
-        WebUtility.HtmlDecode(text ?? "").ReplaceLineEndings("\n").Trim();
+        WebUtility.HtmlDecode(text ?? "").ReplaceLineEndings("\n").Trim().Normalize();
 
     private async Task<long[]> ResolveBrandAsync(string? brand, CancellationToken cancellationToken)
     {

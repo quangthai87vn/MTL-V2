@@ -41,13 +41,16 @@ export function CustomerContactsDialog({ source, clientId, loadingSettings, sett
   }
 
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof previewGoogleSync>>>()
+  const [replaceAll, setReplaceAll] = useState(false)
+  const [confirmEmail, setConfirmEmail] = useState('')
+  const [deletion, setDeletion] = useState({ confirmed: 0, attempted: 0 })
   const [progress, setProgress] = useState({ confirmed: 0, attempted: 0 })
   const [stopping, setStopping] = useState(false)
   const stop = useRef<AbortController | null>(null)
   useEffect(() => () => stop.current?.abort(), [])
   const check = useMutation({
     mutationFn: async () => {
-      const plan = await previewGoogleSync(sdk.data!, clientId!, contacts)
+      const plan = await previewGoogleSync(sdk.data!, clientId!, contacts, replaceAll)
       setPreview(plan)
     },
     retry: false, gcTime: 0,
@@ -56,14 +59,19 @@ export function CustomerContactsDialog({ source, clientId, loadingSettings, sett
     mutationFn: async () => {
       const controller = new AbortController()
       stop.current = controller
-      await preview!.create(setProgress, controller.signal)
+      await preview!.create(setProgress, controller.signal, { email: confirmEmail, onDelete: setDeletion })
     },
     retry: false, gcTime: 0,
   })
   const busy = save.isPending || sync.isPending
-  const complete = sync.isSuccess && preview && progress.confirmed === preview.total
+  const removeCount = preview?.deleteCount ?? 0
+  const deleting = deletion.confirmed < removeCount
+  const complete = sync.isSuccess && preview && !deleting && progress.confirmed === preview.total
   function resetPreview() {
     setPreview(undefined)
+    setReplaceAll(false)
+    setConfirmEmail('')
+    setDeletion({ confirmed: 0, attempted: 0 })
     setProgress({ confirmed: 0, attempted: 0 })
     setStopping(false)
     sync.reset()
@@ -86,36 +94,68 @@ export function CustomerContactsDialog({ source, clientId, loadingSettings, sett
         <div className="crm-preview"><small>{bulk ? 'Mẫu tên trong danh bạ' : 'Thông tin sẽ lưu'}</small>
           <strong>{contacts[0].fullName}</strong><span>{[contacts[0].phone, contacts[0].email].filter(Boolean).join(' · ')}</span>
         </div>
+        {bulk && !preview && <div className="crm-replace">
+          <label>
+            <input type="checkbox" checked={replaceAll} disabled={!clientId || loadingSettings || settingsError || check.isPending}
+              onChange={event => setReplaceAll(event.target.checked)} />
+            Xóa toàn bộ danh bạ Google trước khi nhập
+          </label>
+          {replaceAll ? <p role="alert">
+            Xóa cả liên hệ cá nhân và liên hệ ngoài MTL của tài khoản đã chọn. Chỉ nhập lại {fmt(contacts.length)} liên hệ
+            {source ? ' khớp bộ lọc hiện tại' : ' từ MTL'}. Dữ liệu khách hàng tại MTL vẫn được giữ nguyên.
+          </p> : <small>{clientId ? 'Mặc định giữ danh bạ cũ và chỉ thêm liên hệ chưa có.' : 'Cần kết nối Google để dùng tùy chọn này. Tải VCF không xóa liên hệ.'}</small>}
+        </div>}
         {loadingSettings ? <p role="status">Đang kiểm tra cấu hình Google…</p>
           : settingsError ? <p role="alert">Không tải được cấu hình danh bạ. Hãy tải lại trang hoặc dùng tệp VCF.</p>
           : clientId ? <>
-          {bulk && !preview && <p>Chọn Gmail để đối chiếu số điện thoại và email. Anh/chị sẽ xác nhận trước khi thêm liên hệ mới. Danh bạ hiện có được giữ nguyên.</p>}
+          {bulk && !preview && <p>Chọn tài khoản Google để xem số liên hệ và xác nhận trước khi đồng bộ.</p>}
           {!bulk && <p>Chọn tài khoản Google và cấp quyền Danh bạ để kiểm tra trùng rồi lưu liên hệ này.</p>}
           {!sdk.data ? <button className="primary-button" disabled={sdk.isPending} onClick={() => sdk.mutate()}>
             {sdk.isPending ? 'Đang kết nối…' : 'Kết nối Google'}</button>
             : !bulk ? <button className="primary-button" disabled={save.isPending || save.isSuccess} onClick={() => save.mutate()}>
               <UserRoundPlus size={16} />{save.isPending ? 'Đang xử lý…' : 'Chọn tài khoản và lưu'}</button>
             : !preview ? <button className="primary-button" disabled={check.isPending} onClick={() => check.mutate()}>
-              {check.isPending ? 'Đang đối chiếu danh bạ…' : 'Chọn tài khoản và kiểm tra trùng'}</button>
+              {check.isPending ? 'Đang đối chiếu danh bạ…' : replaceAll ? 'Chọn tài khoản và xem trước' : 'Chọn tài khoản và kiểm tra trùng'}</button>
             : <div className="crm-sync">
               <div><small>Tài khoản nhận</small><strong>{preview.email}</strong></div>
               <div className="crm-sync-stats">
-                <span>Đã có trên Google <b>{fmt(preview.existing)}</b></span>
-                <span>Liên hệ mới <b>{fmt(preview.total)}</b></span>
+                {replaceAll ? <span className="crm-remove-count">Sẽ xóa trên Google <b>{fmt(removeCount)}</b></span>
+                  : <span>Đã có trên Google <b>{fmt(preview.existing)}</b></span>}
+                <span>{replaceAll ? 'Nhập lại từ MTL' : 'Liên hệ mới'} <b>{fmt(preview.total)}</b></span>
               </div>
-              {sync.isIdle && (preview.total > 0
+              {sync.isIdle && removeCount > 0 && <div className="crm-replace crm-confirm-replace">
+                <strong>Xóa tất cả {fmt(removeCount)} liên hệ, kể cả danh bạ cá nhân</strong>
+                <p>Hãy <a href="https://contacts.google.com/" target="_blank" rel="noreferrer">mở Google Danh bạ</a> và chọn Xuất để sao lưu trước.
+                  Nếu bị gián đoạn, các liên hệ đã xóa sẽ không tự khôi phục.</p>
+                <p>Chỉ nhập lại {fmt(preview.total)} liên hệ {source ? 'khớp bộ lọc hiện tại' : 'từ MTL'} gồm tên, số điện thoại và email.</p>
+                <label>Nhập chính xác {preview.email} để xác nhận
+                  <input type="text" inputMode="email" autoComplete="off" spellCheck={false} value={confirmEmail}
+                    onChange={event=>setConfirmEmail(event.target.value)} placeholder="Nhập email tài khoản Google" />
+                </label>
+              </div>}
+              {sync.isIdle && (removeCount > 0
+                ? <button type="button" className="primary-button crm-confirm-delete" disabled={confirmEmail.trim() !== preview.email}
+                    onClick={() => sync.mutate()}>Xóa {fmt(removeCount)} và nhập {fmt(preview.total)} liên hệ</button>
+                : preview.total > 0
                 ? <button className="primary-button" onClick={() => sync.mutate()}>Xác nhận thêm {fmt(preview.total)} liên hệ</button>
                 : <div className="form-success" role="status">Tất cả liên hệ hợp lệ đã có trên Google.</div>)}
               {!sync.isIdle && <>
-                <progress aria-label="Liên hệ Google đã xác nhận" max={preview.total} value={progress.confirmed} />
-                <strong role="status">{complete ? 'Đã đồng bộ' : sync.isPending ? 'Google đã xác nhận' : 'Đã dừng'} · {fmt(progress.confirmed)}/{fmt(preview.total)} liên hệ mới</strong>
+                {removeCount > 0 && <strong role="status">
+                  {deleting && sync.isPending ? deletion.attempted ? 'Đang xóa' : 'Đang kiểm tra lại danh bạ' : 'Đã xóa'}
+                  {' · '}{fmt(deletion.confirmed)}/{fmt(removeCount)} liên hệ cũ
+                </strong>}
+                <progress aria-label={deleting ? 'Xóa danh bạ cũ' : 'Nhập danh bạ mới'}
+                  max={deleting ? removeCount : preview.total} value={deleting ? deletion.confirmed : progress.confirmed} />
+                {!deleting && <strong role="status">{complete ? 'Đã đồng bộ' : sync.isPending ? 'Đang nhập' : 'Đã dừng'} · {fmt(progress.confirmed)}/{fmt(preview.total)} liên hệ mới</strong>}
                 {sync.isPending && <button className="secondary-button" disabled={stopping} onClick={() => {
                   stop.current?.abort()
                   setStopping(true)
                 }}>{stopping ? 'Đang chờ Google xác nhận…' : 'Dừng sau đợt này'}</button>}
                 {!sync.isPending && !complete && <small>
-                  Chưa xác nhận {fmt(progress.attempted - progress.confirmed)} · Chưa gửi {fmt(preview.total - progress.attempted)}.
-                  Đợi Google cập nhật rồi kiểm tra lại trước khi tiếp tục.
+                  {deleting ? <>Đã dừng trước khi nhập. Chưa xác nhận xóa {fmt(deletion.attempted - deletion.confirmed)} liên hệ.</>
+                    : <>Chưa xác nhận nhập {fmt(progress.attempted - progress.confirmed)} · Chưa gửi {fmt(preview.total - progress.attempted)}.</>}
+                  {' '}Đợi Google cập nhật rồi kiểm tra lại trước khi tiếp tục.
+                  {removeCount > 0 && !deleting && ' Giữ chế độ mặc định để chỉ thêm các liên hệ còn thiếu.'}
                 </small>}
               </>}
               {!sync.isPending && !complete && <button className="secondary-button" onClick={resetPreview}>

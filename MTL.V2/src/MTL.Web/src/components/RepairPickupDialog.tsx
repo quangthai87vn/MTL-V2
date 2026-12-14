@@ -1,3 +1,5 @@
+import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
+import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { PaymentHistory } from './PaymentHistory'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -16,7 +18,7 @@ export function awaitsPickup(status?: string) {
 type Props = {
   invoiceId: string
   onClose: () => void
-  onDetails: (time:string) => void
+  onDetails: (draft: PickupDraft) => void
   onDone: (message: string) => void
 }
 
@@ -24,10 +26,9 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   const client = useQueryClient()
   const [method, setMethod] = useState<'Cash' | 'BankTransfer' | 'Mixed' | null>(null)
   const [mixedCash, setMixedCash] = useState(0)
-  const [openedAt]=useState(() => {
-    const now=new Date()
-    return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16)
-  })
+  const [openedAt] = useState(() => pickupNow())
+  const [receiptReason, setReceiptReason] = useState('')
+  const canBackdate = useCanBackdateReceipt()
   const [pickupTime,setPickupTime]=useState(openedAt)
   const [paidTime,setPaidTime]=useState(openedAt)
   const [partial,setPartial]=useState('')
@@ -63,24 +64,40 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
     enabled: banking,
   })
   const active = accounts.data?.filter(a => a.isActive) ?? []
-  const valid = !!pickupTime && new Date(pickupTime).getTime()<=Date.now() && ready && ids.length > 0 && !details.isFetching && !details.isError && (!collecting ||
-    (validSplit && amount > 0 && amount<=balance && Number.isSafeInteger(amount) && new Date(paidTime).getTime()<=Date.now() && (method === 'Cash' || (banking && !accounts.isFetching && !accounts.isError && active.some(a => a.id === accountId)))))
+  const selected = eligible.filter(m => ids.includes(m.id))
+  const backdated = collecting && !!paidTime && paidTime.slice(0,10) < pickupNow().slice(0,10)
+  function validationMessage() {
+    if (!ready) return 'Phiếu không còn máy chờ bàn giao. Vui lòng kiểm tra lại trạng thái.'
+    if (!ids.length) return 'Chọn ít nhất một máy để bàn giao.'
+    const timeError = pickupTimeError(pickupTime, selected)
+    if (timeError || !collecting) return timeError
+    if (amount <= 0 || amount > balance || !Number.isSafeInteger(amount)) return 'Kiểm tra số tiền thực thu.'
+    if (!method) return finalPickup
+      ? 'Chọn cách nhận tiền để thu ' + money.format(amount) + ' hoặc chọn “Thu một phần hoặc ghi nợ”.'
+      : 'Chọn cách nhận tiền hoặc chọn “Chưa thu”.'
+    if (!validSplit) return 'Nhập phần tiền mặt lớn hơn 0 và nhỏ hơn số tiền thu.'
+    if (banking && (accounts.isFetching || accounts.isError || !active.some(a => a.id === accountId)))
+      return 'Chọn tài khoản nhận tiền đang hoạt động.'
+    return receiptError(paidTime, receiptReason, canBackdate)
+  }
+  const problem = validationMessage()
+  const valid = !problem && !details.isFetching && !details.isError
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
       if (!valid) throw new Error('Kiểm tra lại phiếu và phương thức nhận tiền.')
-      const now = (pickupTime===openedAt ? new Date() : new Date(pickupTime)).toISOString()
-      const paidAtUtc = collecting ? (paidTime === openedAt ? new Date() : new Date(paidTime)).toISOString() : null
+      const paidAtUtc = collecting ? pickupUtc(paidTime) : null
+      const notes = backdated ? receiptReason.trim() : null
       const payments = collecting ? [
-        { method: 'Cash', amount: cashAmount, paidAtUtc, paymentAccountId: null },
-        { method: 'BankTransfer', amount: transferAmount, paidAtUtc, paymentAccountId: accountId },
+        { method: 'Cash', amount: cashAmount, paidAtUtc, notes, paymentAccountId: null },
+        { method: 'BankTransfer', amount: transferAmount, paidAtUtc, notes, paymentAccountId: accountId },
       ].filter(payment => payment.amount > 0) : []
       await api.post(`/api/sales/${invoiceId}/repairs/deliver`, {
         productLines: finalPickup ? products.filter(line=>serials[line.id]?.trim()).map(line=>({
           salesInvoiceLineId:line.id, serialNumbers:(serials[line.id]??'').split(',').map(x=>x.trim()).filter(Boolean)
         })) : [],
         repairOrderIds: ids, concurrencyToken: invoice?.concurrencyToken,
-        deliveredAtUtc: now,
+        deliveredAtUtc: pickupUtc(pickupTime),
         payments,
         reason: note.trim() || 'Bàn giao thiết bị cho khách',
         ...(finalPickup ? { debtReason: null, paymentDueDateUtc: null } : {}),
@@ -120,10 +137,7 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
           <input disabled={submit.isPending} placeholder="Serial nếu có, cách nhau bằng dấu phẩy" value={serials[line.id]??''}
             onChange={e=>setSerials({...serials,[line.id]:e.target.value})}/>
         </label>)}
-        <label style={{display:'grid',gap:6,marginBlock:10}}>Ngày giờ trả máy
-          <input type="datetime-local" required value={pickupTime} disabled={submit.isPending} onChange={e=>setPickupTime(e.target.value)} style={{padding:10,border:'1px solid #ccd5e4',borderRadius:8}}/>
-          {new Date(pickupTime).getTime()>Date.now() && <small role="alert">Ngày trả máy không được ở tương lai.</small>}
-        </label>
+        <RepairPickupTime value={pickupTime} onChange={setPickupTime} machines={selected} disabled={submit.isPending} />
         <label className="pickup-note">Ghi chú bàn giao
           <textarea aria-label="Ghi chú bàn giao" rows={3} maxLength={1000} value={note} onChange={e=>setNote(e.target.value)} disabled={submit.isPending}/>
         </label>
@@ -158,9 +172,12 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
             {accounts.isError ? accounts.error.message : accounts.isLoading ? 'Đang tải…' : !active.length ? 'Chưa có tài khoản đang hoạt động.' : 'Chỉ xác nhận khi đã nhận được tiền.'}
           </label>}
           <label>Ngày giờ thanh toán<input type="datetime-local" required value={paidTime} onChange={e=>setPaidTime(e.target.value)}/></label>
-          {new Date(paidTime).getTime()>Date.now()&&<small role="alert">Ngày thanh toán không được ở tương lai.</small>}
+          {paidTime !== pickupTime && pickupTime && <button type="button" className="match-pickup-time"
+            onClick={()=>setPaidTime(pickupTime)}>Dùng giờ trả máy cho khoản thu</button>}
+          {backdated && <ReceiptReason value={receiptReason} onChange={setReceiptReason} disabled={submit.isPending}/>}
         </fieldset>}</> : <p>Đã thanh toán đủ, không thu thêm.</p>}
       </div></div>
+      {problem && !pickupTimeError(pickupTime, selected) && <small role="status">{problem}</small>}
       {ready&&<>
         <button className="primary-button" disabled={!valid || submit.isPending} onClick={()=>submit.mutate()}>
           {submit.isPending ? 'Đang xử lý…' : amount ? 'Xác nhận thu tiền và trả '+ids.length+' máy' : 'Xác nhận trả '+ids.length+' máy'}
@@ -168,6 +185,6 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
       </>}
     </>}
     {submit.error && <p role="alert">{submit.error.message}</p>}
-    {ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails(pickupTime)}>Thu một phần hoặc ghi nợ</button>}
+    {ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails({ pickupTime, paidTime, receiptReason, note })}>Thu một phần hoặc ghi nợ</button>}
   </dialog>
 }

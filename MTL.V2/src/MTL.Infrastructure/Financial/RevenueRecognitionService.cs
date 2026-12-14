@@ -81,12 +81,24 @@ internal sealed class RevenueRecognitionService(
         string? reason,
         CancellationToken cancellationToken)
     {
-        await FinancialServiceSupport.EnsureBackdatePermissionAsync(
-            revenueDateUtc,
-            clock,
-            authorization,
-            Permissions.PaymentsBackdate,
-            cancellationToken);
+        // Recognition follows the actual repair handover in this transaction. It is
+        // not a cash receipt. PaymentService still authorizes each backdated receipt.
+        if (eventType == RevenueEventType.Recognition && repairOrderId.HasValue &&
+            FinancialBusinessTime.ToBusinessDate(revenueDateUtc) < FinancialBusinessTime.ToBusinessDate(clock.UtcNow) &&
+            context.Scope == $"repair-delivery-revenue:{repairOrderId:N}" && db.Database.CurrentTransaction is not null &&
+            db.SalesInvoices.Local.Any(invoice => invoice.Id == salesInvoiceId &&
+                invoice.CompanyId == context.CompanyId && invoice.Type == Domain.Sales.SalesInvoiceType.Repair &&
+                invoice.DeliveredAtUtc == revenueDateUtc && invoice.CancelledAtUtc == null &&
+                invoice.Repairs.Any(r => r.Id == repairOrderId && r.DeliveredAtUtc.HasValue)))
+        {
+            await authorization.EnsureAnyAllowedAsync(
+                [Permissions.RepairDeliver, Permissions.SalesManage, Permissions.PaymentsBackdate], cancellationToken);
+        }
+        else
+        {
+            await FinancialServiceSupport.EnsureBackdatePermissionAsync(
+                revenueDateUtc, clock, authorization, Permissions.PaymentsBackdate, cancellationToken);
+        }
         FinancialServiceSupport.EnsurePositive(amount, "Revenue amount");
         if (eventType == RevenueEventType.Adjustment)
         {

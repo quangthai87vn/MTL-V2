@@ -2650,6 +2650,15 @@ div.ic-purpose { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:v
 .pickup-box label { display:grid; gap:6px; margin-top:12px; font-size:13px }
 .pickup-box select { width:100%; min-width:0; padding:10px; border:1px solid #cbd5e1; border-radius:8px }
 .pickup-box .primary-button { width:100% }
+.repair-time-picker label { display:grid; gap:6px; font-size:13px }
+.repair-time-picker input { min-width:0; padding:10px; border:1px solid #ccd5e4; border-radius:8px }
+.repair-time-picker > div { display:flex; gap:8px; margin-top:6px }
+.repair-time-picker button, .pickup-box fieldset .match-pickup-time {
+  min-height:30px; padding:4px 10px; font-size:13px; font-weight:600; border:1px solid #cbd5e1;
+  border-radius:6px; color:inherit; background:transparent;
+}
+.pickup-box fieldset .match-pickup-time { margin-top:6px }
+.repair-time-picker button:hover, .pickup-box fieldset .match-pickup-time:hover { color:#bc1825; border-color:currentColor }
 .pickup-more { margin:9px auto 0; color:#475569 }
 
 .repair-note-box { width:min(500px,94vw) }
