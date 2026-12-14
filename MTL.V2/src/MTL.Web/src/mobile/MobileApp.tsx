@@ -5,6 +5,7 @@ import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, 
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
+import { installEditorViewport } from './editorViewport'
 import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
 import { Orders } from './Orders'
@@ -198,6 +199,7 @@ function AccountHeader({ user }: {user: UserSession}) {
 }
 
 function Workspace({ user }: {user: UserSession}) {
+  useEffect(installEditorViewport, [])
   const { pathname } = useLocation()
   const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
   const section = tabs.find(tab => tab.path === pathname)
