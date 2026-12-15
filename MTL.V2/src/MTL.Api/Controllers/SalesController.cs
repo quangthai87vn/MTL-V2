@@ -856,10 +856,25 @@ public sealed partial class SalesController(
                 return BadRequest(new { message = "Đơn vị trả góp không tồn tại hoặc đã bị tắt." });
         }
 
+        var intake = request.Type == SalesInvoiceType.Repair && IsIntake(financialIdempotencyKey);
+        if (intake)
+        {
+            var machines = GetRepairRequests(request);
+            if (machines.Any(m => m.Id is null || m.Id == Guid.Empty) || machines.Select(m => m.Id).Distinct().Count() != machines.Count)
+                return BadRequest(new { message = "Mã máy tiếp nhận không hợp lệ." });
+            if (!request.CustomerId.HasValue && !User.HasClaim("permission", Permissions.CustomersManage)) return Forbid();
+        }
         var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        Guid? legacyIntakeId = null;
+        if (intake && !financialPayments.IsFinancialCoreWriter)
+        {
+            legacyIntakeId = Guid.NewGuid();
+            var replay = await ClaimLegacyIntake(request, financialIdempotencyKey!, companyId, legacyIntakeId.Value, cancellationToken);
+            if (replay is not null) return replay;
+        }
         FinancialDocumentRequestClaim? documentClaim = null;
         if (financialPayments.IsFinancialCoreWriter)
         {
@@ -874,6 +889,14 @@ public sealed partial class SalesController(
                 db.ChangeTracker.Clear();
                 return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
             }
+        }
+        if (intake && !request.CustomerId.HasValue)
+        {
+            // Two counters may finish intake for the same new phone at the same time.
+            var phoneLock = $"{companyId:N}:intake-customer:{normalizedPhone}";
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({phoneLock}, 0))", cancellationToken);
+            if (customer is not null || await db.Customers.AnyAsync(c => c.Phone == normalizedPhone, cancellationToken))
+                return Conflict(new { message = "Số điện thoại đã có hồ sơ. Hãy quay lại bước Khách hàng và chọn đúng người." });
         }
         if (customer is null)
         {
@@ -931,6 +954,7 @@ public sealed partial class SalesController(
             PrintNotes = Clean(request.PrintNotes)
         };
 
+        if (legacyIntakeId.HasValue) invoice.Id = legacyIntakeId.Value;
         if (!TryAddServiceTypeIds(request.ServiceTypeIds, activeServiceTypes, selectedInvoiceServiceTypeIds, out var serviceTypeError))
             return BadRequest(new { message = serviceTypeError });
 
@@ -970,6 +994,8 @@ public sealed partial class SalesController(
                     ReceivedAtUtc = invoiceDate,
                     Notes = Clean(repairRequest.Notes)
                 };
+                // Fresh UUIDs from the intake draft preserve machine identity even for identical models.
+                if (intake) repair.Id = repairRequest.Id!.Value;
                 repair.StatusHistory.Add(new RepairStatusHistory
                 {
                     CompanyId = companyId,

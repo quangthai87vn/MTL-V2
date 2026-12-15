@@ -772,6 +772,82 @@ public sealed class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public async Task RepairIntake_ReplayKeepsMachineKeysAndPhotoSlots()
+    {
+        foreach (var core in new[] { true, false })
+        {
+            var seed = await ResetDatabaseAsync();
+            await using var db = CreateContext(seed);
+            var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+            var services = CreateServices(db, seed);
+            var gateway = core ? CreateCoreGateway(db, seed, services.Payment) :
+                new FinancialDocumentPaymentGateway(db, user, services.Payment, Options.Create(new FinancialCoreOptions()));
+            var controller = new SalesController(db, user, new TestLegacyFinancialWriteGuard(), gateway, services.Revenue)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = AdministratorPrincipal() } }
+            };
+            var first = Guid.NewGuid();
+            var second = Guid.NewGuid();
+            var machine = new CreateRepairOrderRequest("Laptop", null, "Sạc", "Xước", "Mất nguồn", null, 0m, null, null) { Id = first };
+            var request = new CreateSalesInvoiceRequest(SalesInvoiceType.Repair, "Financial Test Customer", "0900000000",
+                null, null, null, EffectiveAtUtc, [], null, null, 0m, null, [], false, null, null, null, null, "Nội bộ")
+            {
+                CustomerId = seed.CustomerId, SettlementMode = SalesSettlementMode.PayLater,
+                Repairs = [machine, machine with { Id = second, Accessories = "Túi" }]
+            };
+            controller.Request.Headers["Idempotency-Key"] = "intake-" + Guid.NewGuid();
+            var result = await controller.Create(request, default);
+            var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(result.Result).Value);
+            Assert.Equal("Túi", saved.Repairs.Single(r => r.Id == second).Accessories);
+            Assert.Equal("Sạc", saved.Repairs.Single(r => r.Id == first).Accessories);
+            Assert.Equal(RepairStatus.Received, saved.RepairStatus);
+            var found = await controller.IntakeResult(default);
+            Assert.Equal(saved.Id, Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(found.Result).Value).Id);
+            var replay = await controller.Create(request, default);
+            Assert.Equal(saved.Id, Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(replay.Result).Value).Id);
+            Assert.Equal(2, await db.RepairOrders.CountAsync(r => r.SalesInvoiceId == saved.Id));
+            Assert.Empty(saved.Payments);
+            Assert.Equal(0m, saved.TotalAmount);
+
+            var folder = Directory.CreateTempSubdirectory("mtl-intake-");
+            try
+            {
+                var env = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder().Environment;
+                env.ContentRootPath = folder.FullName;
+                var photos = new RepairPhotosController(db, user, env, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+                var image = new RepairPhotosController.Upload("data:image/jpeg;base64,/9j/Af/Z");
+                Assert.IsType<NotFoundResult>(await photos.Save(Guid.NewGuid(), second, 0, image, default));
+                Assert.IsType<BadRequestObjectResult>(await photos.Save(saved.Id, second, 0, new("data:image/png;base64,AAAA"), default));
+                Assert.IsType<NoContentResult>(await photos.Save(saved.Id, second, 0, image, default));
+                Assert.IsType<NoContentResult>(await photos.Save(saved.Id, second, 0, image, default));
+                Assert.IsType<ConflictObjectResult>(await photos.Save(saved.Id, second, 0, new("data:image/jpeg;base64,/9j/Av/Z"), default));
+                Assert.Single(folder.GetFiles("*.bin", SearchOption.AllDirectories));
+                Assert.IsType<NotFoundResult>(await photos.Read(saved.Id, first, 0, default));
+                photos.ControllerContext = controller.ControllerContext;
+                var read = Assert.IsType<FileContentResult>(await photos.Read(saved.Id, second, 0, default));
+                Assert.Equal(Convert.FromBase64String("/9j/Af/Z"), read.FileContents);
+            }
+            finally { folder.Delete(true); }
+
+            var newCustomer = request with
+            {
+                CustomerId = null, CustomerName = "Khách mới", CustomerPhone = "0900000002",
+                Repairs = [machine with { Id = Guid.NewGuid() }]
+            };
+            controller.Request.Headers["Idempotency-Key"] = "intake-" + Guid.NewGuid();
+            controller.HttpContext.User = PermissionPrincipal(Permissions.SalesManage);
+            Assert.IsType<ForbidResult>((await controller.Create(newCustomer, default)).Result);
+            controller.HttpContext.User = PermissionPrincipal(Permissions.SalesManage, Permissions.CustomersManage);
+            var created = Assert.IsType<CreatedAtActionResult>((await controller.Create(newCustomer, default)).Result);
+            var repeated = Assert.IsType<OkObjectResult>((await controller.Create(newCustomer, default)).Result);
+            Assert.Equal(Assert.IsType<SalesInvoiceDetails>(created.Value).Id, Assert.IsType<SalesInvoiceDetails>(repeated.Value).Id);
+            controller.Request.Headers["Idempotency-Key"] = "intake-" + Guid.NewGuid();
+            Assert.IsType<ConflictObjectResult>((await controller.Create(newCustomer, default)).Result);
+            Assert.Equal(1, await db.Customers.CountAsync(c => c.Phone == newCustomer.CustomerPhone));
+        }
+    }
+
+    [PostgresFact]
     public async Task RepairIntake_UpdateWithoutPreselectedService_PreservesCustomerRequest()
     {
         var seed = await ResetDatabaseAsync();

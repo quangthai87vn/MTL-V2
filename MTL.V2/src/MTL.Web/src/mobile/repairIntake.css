@@ -1,0 +1,156 @@
+/* Isolated from the desktop editor and the point-of-sale checkout. */
+@media screen {
+  .ri-root {
+    --red:#c61930; --ink:#172234; --muted:#56657b; --line:#dce1e8; --soft:#f3f5f8;
+    position:fixed; z-index:120; inset:var(--editor-top,0) 0 auto; height:var(--editor-height,100dvh);
+    color:var(--ink); background:var(--soft); color-scheme:light; font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    overflow-wrap:anywhere; overscroll-behavior:none; text-align:left; isolation:isolate;
+  }
+  .ri-root *, .ri-root *::after, .ri-root *::before { box-sizing:border-box; min-width:0 }
+  .ri-root :is(h1,h2,h3,p,button,details,summary,label) { margin:0; text-transform:none; letter-spacing:normal }
+  .ri-root :is(h1,h2) { font-size:19px; font-weight:730; line-height:1.25; color:var(--ink); letter-spacing:-.45px }
+  .ri-root :is(strong,label) { font-size:15px; font-weight:650; color:var(--ink) }
+  .ri-root :is(small,p) { display:block; font-size:14px; color:var(--muted); font-weight:400 }
+  .ri-root svg { flex:none }
+  .ri-root button, .ri-root summary {
+    display:flex; justify-content:center; align-items:center; gap:6px; min-height:44px; min-width:44px;
+    font-family:inherit; font-weight:600; font-size:15px; line-height:1.25;
+    appearance:none; cursor:pointer; background:transparent; padding:0; color:var(--ink); border:0;
+    border-radius:11px; white-space:normal; touch-action:manipulation; box-shadow:none;
+  }
+  .ri-root button:active { background:#edf0f5 }
+  .ri-root button:disabled { opacity:.55 }
+  .ri-root button.ri-primary { color:#fff; background:var(--red); padding:10px 14px; min-height:48px }
+  .ri-root button.ri-primary:active { background:#a31024 }
+  .ri-root button.ri-outline { width:100%; border:1px solid var(--line); padding:10px; gap:9px; min-height:48px }
+  .ri-root button.ri-text,.ri-root .ri-row button,.ri-root .ri-contact button { color:var(--red) }
+  .ri-root summary { justify-content:space-between; list-style:none }
+  .ri-root summary::-webkit-details-marker { display:none }
+  .ri-root details[open] > summary svg:last-child, .ri-root [aria-expanded=true] > svg:last-child { transform:rotate(180deg) }
+  .ri-root :is(input:not([hidden]),select,textarea) {
+    color:var(--ink); background:white; font:inherit; font-size:16px!important; font-weight:400;
+    width:100%; max-width:100%; min-height:46px; border-radius:11px; border:1px solid #cfd6df;
+    padding:10px 12px; margin:0; box-shadow:none; scroll-margin-block:15px;
+  }
+  .ri-root :is(input,textarea)::placeholder { color:#788397; opacity:1 }
+  .ri-root :is(input,textarea,select):focus { outline:2px solid var(--red); outline-offset:1px }
+  .ri-root textarea { resize:vertical; display:block }
+  .ri-root label { display:grid; gap:7px; text-align:left }
+  .ri-root .ri-input { position:relative; display:block }
+  .ri-root .ri-input > svg { position:absolute; top:50%; transform:translateY(-50%); left:13px; color:var(--muted) }
+  .ri-root .ri-input input:not([hidden]) { padding-left:42px; min-height:48px }
+  .ri-frame { height:100%; display:flex; flex-direction:column }
+  .ri-head,.ri-foot { background:white; flex:none; padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)) }
+  .ri-head { display:flex; align-items:center; gap:4px; padding-top:calc(env(safe-area-inset-top) + 5px); padding-bottom:7px; position:relative }
+  .ri-head h1 { flex:1 }
+  .ri-head > span { font-size:13px; color:var(--red); font-weight:650; white-space:nowrap }
+  .ri-head button { color:var(--muted) }
+  .ri-head button:first-child { margin-left:-9px }
+  .ri-head button:last-of-type { margin-right:-8px }
+  .ri-head progress { position:absolute; left:0; bottom:0; appearance:none; height:3px; width:100%; border:0; background:#e4e8ee; accent-color:var(--red) }
+  .ri-head progress::-webkit-progress-bar { background:#e4e8ee }
+  .ri-head progress::-webkit-progress-value { background:var(--red); border-radius:0 3px 3px 0 }
+  .ri-scroll,.ri-review { flex:1 1 auto; overflow-y:auto; min-height:0; overscroll-behavior:contain; scroll-padding-block:10px }
+  .ri-scroll { padding:14px max(12px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)) }
+  .ri-content,.ri-card,.ri-group,.ri-new,.ri-service { display:grid; gap:12px }
+  .ri-content,.ri-foot > div { max-width:600px; margin:auto }
+  .ri-card,.ri-root .ri-collapsed { border:1px solid #e3e7ed; background:white; border-radius:17px; padding:15px; box-shadow:0 2px 4px #1c344404 }
+  .ri-contact,.ri-root .ri-result,.ri-root .ri-collapsed,.ri-row,.ri-totals > div,.ri-options > button { display:flex; align-items:center; justify-content:space-between; gap:10px }
+  .ri-root .ri-result,.ri-root .ri-collapsed { text-align:left; width:100% }
+  .ri-contact { padding-block:9px }
+  .ri-contact > div,.ri-result > span:nth-child(2),.ri-collapsed strong { flex:1 }
+  .ri-contact strong,.ri-result strong,.ri-addons > strong { font-size:16px }
+  .ri-contact small,.ri-result small { margin-top:2px }
+  .ri-initials { display:grid; place-items:center; width:41px; height:41px; border-radius:50%; background:#eef1f6; color:#435671; font-size:14px; font-weight:700; flex:none }
+  .ri-root .ri-result { min-height:53px; padding-block:4px }
+  .ri-root .ri-result + .ri-result { border-top:1px solid var(--line); border-radius:0; padding-top:10px }
+  .ri-device { gap:15px }
+  .ri-device > .ri-row { margin:-9px 0 -11px }
+  .ri-row > button { flex:none }
+  .ri-group { gap:8px }
+  .ri-chips { display:flex; gap:7px; flex-wrap:wrap }
+  .ri-root .ri-chips button,.ri-root .ri-catalog button { flex:1 auto; padding:6px; font-size:14px; border:1px solid var(--line); background:white; font-weight:550 }
+  .ri-root button[aria-pressed=true] { background:#fff1f3; color:#b60f27; border-color:#dc8591 }
+  .ri-device details { border-top:1px solid var(--line); margin-bottom:-6px; padding-top:4px }
+  .ri-device details:not([open]) { margin-bottom:-10px }
+  .ri-root .ri-options { padding-block:7px }
+  .ri-root .ri-options > button { justify-content:flex-start; gap:9px }
+  .ri-options > button svg:last-child,.ri-addons > button svg:last-child { margin-left:auto }
+  .ri-options > button svg:first-child,.ri-device summary { color:var(--muted) }
+  .ri-pair,.ri-capture,.ri-photos { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px }
+  .ri-root .ri-pair > div { font-size:14px; font-weight:600; display:grid; align-content:end; gap:7px }
+  .ri-root .vietnamese-datetime-input { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:0 }
+  .ri-root .vietnamese-datetime-input input:not([hidden]) { padding:5px; border-radius:9px 0 0 9px }
+  .ri-root .datetime-picker-control { width:44px; height:46px; position:relative; border-radius:0 9px 9px 0 }
+  .ri-root .ri-switch { padding:6px; gap:6px }
+  .ri-root .ri-switch button { text-align:left; padding:9px 10px; border:1px solid transparent; justify-content:flex-start; gap:10px }
+  .ri-root .ri-switch button[aria-pressed=true] { border-color:#efc5cb }
+  .ri-switch strong { color:inherit; flex:1 }
+  .ri-switch span { font-size:13px; flex:none }
+  .ri-catalog { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+  .ri-root .ri-catalog button { padding:6px 3px; font-size:13px; gap:2px }
+  .ri-service { border-top:1px solid var(--line); padding-block:10px }
+  .ri-root .ri-addons .ri-outline { text-align:left; justify-content:flex-start; font-size:14px }
+  .ri-addons > button svg:first-child,.ri-root .ri-done > svg { color:var(--red) }
+  .ri-root :is(.sales-section,.summary-payment-card,.manual-discount-entry,.manual-line-entry,.sales-discount-grid,.product-entry-toolbar,.discount-add-control,.voucher-input,.payment-mode-options,.settlement-mode-options,.payment-source-row,.sales-cart,.sales-discount-lines) {
+    display:grid; grid-template-columns:minmax(0,1fr); gap:9px; width:100%; padding:0; min-height:0; height:auto; border:0; background:transparent; box-shadow:none; margin:0
+  }
+  .ri-root :is(.sales-section-title,.sales-cart-empty,.discount-lines-empty,.summary-payment-title) { display:none }
+  .ri-root .sales-section button:not(.sale-product-results button),.ri-root .summary-payment-card button { border:1px solid var(--line); width:auto; padding:8px; height:auto; font-size:14px }
+  .ri-root .sales-section .primary-button,.ri-root .summary-payment-card button.is-active { color:white; background:var(--red) }
+  .ri-root .sales-section .primary-button svg,.ri-root .summary-payment-card button.is-active strong { color:inherit }
+  .ri-root .sales-cart article { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; padding:10px 0; border-top:1px solid var(--line) }
+  .ri-root .sales-cart article > * { grid-column:auto; width:auto; max-width:100% }
+  .ri-root .sales-cart article .sales-cart-name { grid-column:1/-1 }
+  .ri-root .sales-line-total { color:var(--red); align-self:center }
+  .ri-root .vnd-field { display:flex; align-items:center; gap:5px }
+  .ri-root .sale-product-results { position:static; max-height:none; overflow:visible }
+  .ri-root .sale-product-results button { display:flex; flex-wrap:wrap; text-align:left; padding:5px; width:100%; height:auto }
+  .ri-root .sale-result-image { max-width:46px }
+  .ri-root .sale-product-search input:not([hidden]) { padding-left:36px }
+  .ri-root .sales-discount-lines article { display:flex; flex-wrap:wrap; padding-inline:0 }
+  .ri-root .sales-discount-lines b { margin-left:auto; color:var(--red) }
+  .ri-root .sales-section .select-shell { display:block; width:100% }
+  .ri-root .ri-capture button { flex-direction:column; border:1px dashed #b6c1cf; background:#fafbfd; min-height:98px; font-size:14px; gap:9px }
+  .ri-capture svg { color:var(--red) }
+  .ri-photos > div { position:relative }
+  .ri-root .ri-photos button:first-child { width:100%; overflow:hidden; aspect-ratio:4/3; background:var(--soft) }
+  .ri-photos img { width:100%; height:100%; object-fit:cover }
+  .ri-root .ri-photos button:last-child,.ri-root .ri-zoom button { position:absolute; top:0; right:0; color:white; background:#101e30c9 }
+  .ri-photos button:first-child svg { position:absolute; bottom:9px; left:9px; color:white; filter:drop-shadow(0 0 2px #111) }
+  .ri-foot { padding-top:10px; padding-bottom:calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--line) }
+  .ri-foot > div { display:flex; gap:10px }
+  .ri-foot:has(> div:only-child:empty) { display:none }
+  .ri-foot button { flex:1; border:1px solid var(--line) }
+  .ri-foot .ri-primary { flex:1.5; border:0 }
+  .ri-foot p { text-align:center; padding-bottom:7px; max-height:16dvh; overflow:auto }
+  .ri-root [role=alert],.ri-root .danger { color:#b30f24 }
+  .ri-overlay { position:absolute; inset:0; background:#101a2a75; display:flex; align-items:flex-end; justify-content:center; padding:calc(12px + env(safe-area-inset-top)) max(env(safe-area-inset-left),env(safe-area-inset-right)) 0 }
+  .ri-sheet { background:white; border-radius:22px 22px 0 0; padding:16px 18px 0; width:min(100%,600px); max-height:100%; display:flex; flex-direction:column; animation:ri-up .2s ease-out }
+  .ri-sheet:before { content:""; flex:none; align-self:center; width:38px; height:4px; border-radius:4px; background:var(--line); margin:-7px 0 8px }
+  .ri-sheet > .ri-row { flex:none }
+  .ri-sheet > .ri-row button { margin-right:-10px; color:var(--muted) }
+  .ri-sheet > p { padding:10px 0; overflow:auto }
+  .ri-sheet .ri-foot { margin:6px -18px 0; padding-inline:16px }
+  .ri-review { flex:0 1 auto }
+  .ri-review section,.ri-totals { border-top:1px solid var(--line); padding:6px 0 }
+  .ri-review .ri-row { font-size:14px }
+  .ri-review p { margin-bottom:4px }
+  .ri-totals > div { padding-block:4px }
+  .ri-totals b,.ri-quote { color:var(--red) }
+  .ri-quote { display:block; padding-block:10px }
+  .ri-zoom { margin:auto; position:relative }
+  .ri-zoom img { display:block; max-width:100%; max-height:var(--editor-height,95dvh); object-fit:contain }
+  .ri-done { text-align:center; padding:25px 16px }
+  .ri-done > svg { margin:auto }
+  @keyframes ri-up { from { transform:translateY(35px); opacity:.5 } }
+  @media (prefers-reduced-motion:reduce) { .ri-sheet { animation:none } }
+  @media (max-width:375px) {
+    .ri-head h1 { font-size:17px }
+    .ri-root .ri-pair:has(.vietnamese-datetime-input) { grid-template-columns:1fr }
+    .ri-root .ri-chips button { font-size:13px; padding:5px }
+    .ri-catalog { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  }
+  [data-compact-editor] .ri-foot { padding-block:5px }
+  [data-compact-editor] .ri-head { padding-bottom:3px }
+}

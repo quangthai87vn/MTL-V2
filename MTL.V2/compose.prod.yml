@@ -38,6 +38,7 @@ services:
       FinancialCore__ReconciliationTolerance: ${MTL_FINANCIAL_CORE_RECONCILIATION_TOLERANCE:-0.01}
     volumes:
       - data-protection-keys:/keys
+      - repair-photos:/app/repair-photos
     depends_on:
       postgres:
         condition: service_healthy
@@ -89,5 +90,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  repair-photos:
   postgres-data:
   data-protection-keys:

@@ -23,6 +23,7 @@ logs/
 data/
 backups/
 recovery-state/
+/src/MTL.Api/repair-photos/
 
 .DS_Store
 Thumbs.db

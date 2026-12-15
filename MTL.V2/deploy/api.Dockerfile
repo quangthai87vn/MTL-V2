@@ -26,7 +26,7 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /keys \
+    && mkdir -p /keys /app/repair-photos \
     && chown -R app:app /app /keys
 
 COPY --from=build --chown=app:app /app/publish .

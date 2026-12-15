@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ReceiptText, RefreshCw, Wrench, X } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
@@ -80,6 +80,29 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
   </div>
 }
 
+function SavedIntakePhotos({ invoice, machine }: { invoice: string; machine: string }) {
+  const [open, setOpen] = useState(false)
+  const path = '/api/sales/' + encodeURIComponent(invoice) + '/intake-photos'
+  const query = useQuery({
+    queryKey: ['intake-photos', invoice],
+    enabled: open, gcTime: 0, retry: false,
+    queryFn: ({ signal }) => api.get<{ machineId: string; slot: number }[]>(path, signal),
+  })
+  const images = query.data?.filter(item => item.machineId === machine)
+  return <details onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary style={{ paddingBlock: 12 }}>Ảnh khi nhận máy</summary>
+    {open && (query.isError ? <button onClick={() => void query.refetch()}>Tải lại ảnh</button>
+      : query.isPending ? <p>Đang tải ảnh…</p>
+      : !images?.length ? <p>Không có ảnh.</p>
+      : images.map(({slot}) => {
+        const url = path + '/' + encodeURIComponent(machine) + '/' + slot
+        return <a href={url} target="_blank" rel="noreferrer" key={slot}>
+          <img src={url} width={88} height={88} style={{ objectFit:'cover', margin:4, borderRadius:8 }} alt={'Ảnh máy ' + (slot + 1)}/>
+        </a>
+      }))}
+  </details>
+}
+
 function Summary({ row }: { row: SalesInvoiceDetails }) {
   const machines = row.repairs?.length ? row.repairs : row.repair ? [row.repair] : []
   return <>
@@ -89,6 +112,7 @@ function Summary({ row }: { row: SalesInvoiceDetails }) {
       <strong>{device.deviceModel}</strong>
       {device.serialNumber && <span> S/N · {device.serialNumber}</span>}
       {device.customerRequest && <p>{device.customerRequest}</p>}
+      <SavedIntakePhotos invoice={row.id} machine={device.id}/>
       {machines.length > 1 && <p>{processingLabel(device.status)}{device.expectedReturnAtUtc && !device.deliveredAtUtc && ' · Hẹn ' + formatDateTime(device.expectedReturnAtUtc)}</p>}
     </div>)}
     {row.notes && row.notes !== row.lines[0]?.productName && !machines.some(m => m.customerRequest === row.notes) && <p>{row.notes}</p>}
