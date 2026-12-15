@@ -1,11 +1,11 @@
-import { usePhoneLayout } from '../mobile/layout'
+import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { ActivityButtons, CustomerActivityDialog, type Activity } from '../components/CustomerActivity'
 import { CustomerContactsDialog } from '../components/CustomerContactsDialog'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudUpload, ContactRound, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CloudUpload, ContactRound, Ellipsis, Pencil, Plus, RotateCcw, Search, Settings2, Trash2, Users } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -18,6 +18,7 @@ import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 export function CustomersPage() {
   const phone = usePhoneLayout()
+  const { hasPermission } = useAuth()
   const columnCount = phone ? 3 : 10
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
@@ -32,13 +33,14 @@ export function CustomersPage() {
   const [lastPurchaseTo, setLastPurchaseTo] = useState('')
   const [updatedByUserId, setUpdatedByUserId] = useState('')
   const [showFilters, setShowFilters] = useState(false)
-  const [showCreate, setShowCreate] = useState(false)
+  const launch = useMobileLaunch()
+  const [more, setMore] = useState<string>()
+  const [showCreate, setShowCreate] = useState(!!launch && 'create' in launch && launch.create === 'customer' && hasPermission('customers.manage'))
   const [editCustomerId, setEditCustomerId] = useState<string | null>(null)
   const [activity, setActivity] = useState<Activity | null>(null)
   const [contacts, setContacts] = useState<Customer | string | null>(null)
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
   const canManage = hasPermission('customers.manage')
   const filterOptionsQuery = useQuery({ queryKey: ['customer-filter-options'], staleTime: 0, queryFn: () => api.get<CustomerFilterOptions>('/api/customers/filter-options') })
@@ -117,8 +119,8 @@ export function CustomersPage() {
       filterLabel: 'Bộ lọc khách hàng', count: activeFilterCount, openFilters: () => setShowFilters(true),
       search, placeholder: 'Tên, SĐT, CCCD, email…', onSearch: text => { setSearch(text); setPage(1) }, loading: searching,
     }} eyebrow="CRM" title="Khách hàng" description="Theo dõi mua hàng, sửa chữa và thu hàng. Chọn loại giao dịch để xem phiếu." actions={canManage && <>
-      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> {phone ? 'Đồng bộ' : 'Đồng bộ danh bạ'}</button>
-      <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> {phone ? 'Thêm khách' : 'Thêm khách hàng'}</button></>} />
+      <button className="secondary-button" aria-label="Đồng bộ danh bạ" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> {!phone && 'Đồng bộ danh bạ'}</button>
+      {!phone && <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button>}</>} />
     {notice && <div className="form-success customer-save-notice"><CheckCircle2 size={18} /> {notice}</div>}
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
@@ -179,7 +181,12 @@ export function CustomersPage() {
           </>}
           <td data-label="Thao tác">
             {phone && <div className="customer-spend">Tổng mua<strong>{currency.format(customer.totalSpent)}</strong></div>}
-            <div className="row-actions">{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
+            <div className="row-actions">{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && phone && <button type="button" className="icon-button" aria-label={'Thao tác khác của '+customer.fullName} aria-expanded={more===customer.id}
+                onClick={event => {event.stopPropagation(); setMore(more===customer.id ? undefined : customer.id)}}><Ellipsis size={19}/></button>}
+              {canManage && !phone && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div>
+            {phone && canManage && more === customer.id && <button type="button" className="secondary-button danger customer-remove" disabled={deleteMutation.isPending}
+              onClick={event => {event.stopPropagation(); setMore(undefined); confirmDelete(customer)}}><Trash2 size={17}/> Xóa khách hàng</button>}
+          </td>
         </tr>)}
         {!query.isLoading && !query.isError && query.data?.items.length === 0 && <tr><td colSpan={columnCount} className="empty-cell"><Users /> Chưa có khách hàng phù hợp.</td></tr>}
       </tbody></table></div>

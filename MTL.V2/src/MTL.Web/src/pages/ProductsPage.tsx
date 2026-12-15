@@ -295,8 +295,8 @@ export function ProductsPage() {
         description=""
         actions={
           <>
-            {hasPermission('woocommerce.manage') && <button className="secondary-button" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending}><DownloadCloud size={18} /> {syncMutation.isPending ? 'Đang đồng bộ…' : 'Lấy từ Woo'}</button>}
-            {hasPermission('products.manage') && <button className="primary-button" onClick={() => setEditorProductId('new')}><Plus size={18} /> Thêm sản phẩm</button>}
+            {hasPermission('woocommerce.manage') && <button className="secondary-button" aria-label="Lấy từ Woo" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending}><DownloadCloud size={18} /> {!phone && (syncMutation.isPending ? 'Đang đồng bộ…' : 'Lấy từ Woo')}</button>}
+            {!phone && hasPermission('products.manage') && <button className="primary-button" onClick={() => setEditorProductId('new')}><Plus size={18} /> Thêm sản phẩm</button>}
           </>
         }
       />

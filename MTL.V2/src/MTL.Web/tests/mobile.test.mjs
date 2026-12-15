@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ordersPath, searchTerm } from '../src/mobile/search.ts'
+import { invoiceAction } from '../src/mobile/invoiceAction.ts'
+import { invoiceListParams, searchTerm } from '../src/mobile/search.ts'
 import { dialHref } from '../src/mobile/dial.ts'
 
 test('customer calling preserves leading zero and international prefix, rejects ambiguous numbers', () => {
@@ -21,17 +22,18 @@ test('mobile employee search normalizes phone numbers and preserves invoice and 
 })
 
 test('mobile searches use the active sales list and encode the search separately from filters', () => {
-  const params = (term, type, page) => new URL(ordersPath(term, type, page), 'https://example.org')
+  const params = (term, type, page) => invoiceListParams({
+    term, type, page, pageSize: 25, recordView: 'active', sort: 'date', asc: false,
+  })
   const all = params('', '', 1)
-  assert.equal(all.pathname, '/api/sales')
-  assert.deepEqual(Object.fromEntries(all.searchParams), {
-    recordView: 'active', sort: 'date', asc: 'false', page: '1', pageSize: '20',
+  assert.deepEqual(Object.fromEntries(all), {
+    recordView: 'active', sort: 'date', asc: 'false', page: '1', pageSize: '25',
   })
   const term = 'Mỹ Tho + SSD &type=Sale'
   const repair = params(term, 'Repair', 2)
-  assert.equal(repair.searchParams.get('search'), term)
-  assert.deepEqual(repair.searchParams.getAll('type'), ['Repair'])
-  assert.equal(repair.searchParams.get('page'), '2')
+  assert.equal(repair.get('search'), term)
+  assert.deepEqual(repair.getAll('type'), ['Repair'])
+  assert.equal(repair.get('page'), '2')
 })
 
 test('installed app launches in its own scope and includes square PNG icons', () => {
@@ -54,4 +56,20 @@ test('installed app launches in its own scope and includes square PNG icons', ()
     assert.equal(png.readUInt32BE(16), size)
     assert.equal(png.readUInt32BE(20), size)
   }
+})
+
+test('quick preview respects edit and delivery permissions and only collects delivered debts', () => {
+  const sale = { type: 'Sale', salesOrderStatus: 'Delivered', outstandingAmount: 100000 }
+  const repair = { type: 'Repair', repairWorkflowEnabled: true, repairStatus: 'AwaitingPickup', repairDeviceCount: 1, repairPendingCount: 0 }
+  assert.equal(invoiceAction(sale, {}).mode, 'details')
+  assert.equal(invoiceAction(sale, {edit: true}).mode, 'collect')
+  assert.equal(invoiceAction({...sale, outstandingAmount: 0}, {edit: true}).mode, 'details')
+  assert.equal(invoiceAction({...sale, salesOrderStatus: 'Cancelled'}, {edit: true}).mode, 'details')
+  assert.equal(invoiceAction(repair, {edit: true, waiting: true}).mode, 'details')
+  assert.equal(invoiceAction(repair, {pickup: true}).mode, 'pickup')
+  assert.equal(invoiceAction({...repair, repairWorkflowEnabled: false}, {pickup: true, edit: true}).mode, 'details')
+  assert.equal(invoiceAction(repair, {pickup: true, archived: true}).mode, 'details')
+  assert.equal(invoiceAction({...repair, repairStatus: 'Received'}, {edit: true}).label, 'Bắt đầu sửa')
+  assert.equal(invoiceAction({...repair, repairStatus: 'Repairing'}, {edit: true}).label, 'Sửa xong')
+  assert.equal(invoiceAction({...repair, repairDeviceCount: 2, repairPendingCount: 1}, {edit: true, waiting: true}).label, 'Tiến độ')
 })

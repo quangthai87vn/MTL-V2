@@ -1,5 +1,8 @@
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
+import { InvoiceCards, InvoicePreview } from '../mobile/Orders'
+import { invoiceListParams, searchTerm } from '../mobile/search'
+import { invoiceAction } from '../mobile/invoiceAction'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
@@ -75,7 +78,7 @@ function actionName(invoice:SalesInvoice, archived:boolean) {
 export function SalesPage() {
   const phone = usePhoneLayout()
   const { user, hasPermission } = useAuth()
-  const storageKey = 'invoice-list-v2:'+user?.companyId+':'+user?.id
+  const storageKey = (phone ? 'pwa-invoices:' : 'invoice-list-v2:') + user?.companyId+':'+user?.id
   const reportInvoice = new URLSearchParams(window.location.search).get('invoice')
   const [saved] = useState<Record<string,string>>(() => {
     if(reportInvoice) return {search:reportInvoice,recordView:'all'} as Record<string,string>
@@ -92,7 +95,7 @@ export function SalesPage() {
   const widths:Record<string,number>=!small ? desktopWidths : compact
     ? {customer:122,completed:80,picked:80,status:130,total:98,paid:98,debt:98,method:88,creator:100,updated:96}
     : {customer:155,completed:123,picked:123,status:180,total:120,paid:120,debt:120,method:116,creator:112,updated:120}
-  const [sort,setSort]=useState(saved.sort || 'updated')
+  const [sort,setSort]=useState(saved.sort || (phone ? 'date' : 'updated'))
   const [asc,setAsc]=useState(saved.asc==='true')
   const [preset,setPreset]=useState<CustomerLookup>()
   const [historyFilter,setHistoryFilter]=useState('all')
@@ -115,7 +118,6 @@ export function SalesPage() {
   const [hidden,setHidden] = useState((saved.hidden ?? 'paid,creator,updated').split(',').filter(Boolean))
   const [quick,setQuick] = useState(['sale','repair','debt'].includes(saved.quick ?? '') ? 'all' : saved.quick || 'all')
   const [tableOnPhone,setTableOnPhone] = useState(saved.tableOnPhone === 'true')
-  const phoneCard = phone && narrow && !tableOnPhone
   const show = (key:string) => narrow && !tableOnPhone
     ? ['customer','status','picked','total','debt','method','purpose'].includes(key)
     : !hidden.includes(key)
@@ -191,6 +193,8 @@ export function SalesPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(Number(saved.pageSize)||25)
   const launch = useMobileLaunch()
+  const [preview, setPreview] = useState<{ id: string; row?: SalesInvoice } | null>(
+    launch && 'invoice' in launch ? { id: launch.invoice } : null)
   const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(
     launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')
       ? launch.create : null)
@@ -236,13 +240,14 @@ export function SalesPage() {
     if(key==='archived') setRecordView('archived')
   }
   function selectType(value:string) {
+    if (phone) window.scrollTo(0, 0)
     setType(value)
-    if (value==='Sale') {
+    if (value==='Sale' || (phone && !value)) {
       setRepairProgress('')
       setServiceTypeId('')
       if(['received','working','pickup','late','busy'].includes(quick)) setQuick('all')
     }
-    if(value==='Repair') { setBusinessStatus(''); setSaleMode('') }
+    if(value==='Repair' || (phone && !value)) { setBusinessStatus(''); setSaleMode('') }
     setPage(1)
   }
   const summaryQuery = useQuery({ queryKey: ['sales-summary'], queryFn: () => api.get<SalesSummary>('/api/sales/summary') })
@@ -250,17 +255,14 @@ export function SalesPage() {
   const filterOptionsQuery = useQuery({ queryKey: ['sales-filter-options'], queryFn: () => api.get<SalesFilterOptions>('/api/sales/filter-options') })
   const waitingForSearch = search.trim() !== deferredSearch
   const invoicesQuery = useQuery({
-    queryKey: ['sales-invoices', sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
+    queryKey: ['sales-invoices', phone, sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
     enabled: !waitingForSearch && !lookup.error,
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ recordView, page: String(page), pageSize: String(pageSize) })
+      const params = invoiceListParams({
+        recordView, page, pageSize, sort, asc, from: start, to: end, type,
+        term: phone ? searchTerm(lookup.term) : lookup.term,
+      })
       params.set('quick',quick)
-      params.set('sort',sort)
-      params.set('asc',String(asc))
-      if(start) params.set('from',start)
-      if(end) params.set('to',end)
-      if (lookup.term) params.set('search', lookup.term)
-      if (type) params.set('type', type)
       if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
       if (repairProgress) params.set('repairProgress', repairProgress)
       if (businessStatus) params.set('salesOrderStatus', businessStatus)
@@ -277,7 +279,8 @@ export function SalesPage() {
   useEffect(()=>{
     const wrap=document.querySelector('.invoice-index .sales-table-wrap')
     if(wrap)wrap.scrollTop=0
-  },[page,pageSize,quick,sort,asc,range,deferredSearch])
+    if(phone) window.scrollTo(0, 0)
+  },[phone,page,pageSize,quick,sort,asc,range,deferredSearch])
   const deleteMutation = useMutation({
     mutationFn: ({id, key}: {id: string; key: string}) => api.delete(`/api/sales/${id}`, {idempotencyKey: key}),
     onSuccess: (_, {id}) => {
@@ -395,14 +398,14 @@ export function SalesPage() {
       </div>
   const catalogButton = hasPermission('sales.manage') && <button className="secondary-button sales-catalog" title="Danh mục bán hàng" aria-label="Danh mục bán hàng" onClick={() => { if (phone) setShowFilters(false); setShowManagement(true) }}><Settings2 size={18} /> <span>Danh mục bán hàng</span></button>
   const toolbarOptions = <>
-    <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
-    <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
+    {!phone && <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>}
+    {!phone && <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>}
     <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
       <option value="">Mọi ngày lập</option>
       {Object.entries(invoiceRanges).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
     </select>
     {range==='custom' && <><input type="date" aria-label="Từ ngày" value={from} max={to} onChange={e=>{setFrom(e.target.value);setPage(1)}}/><input type="date" aria-label="Đến ngày" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></>}
-    <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>
+    {!phone && <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>}
   </>
 
   function deleteInvoice(invoice: SalesInvoiceDetails) {
@@ -413,10 +416,30 @@ export function SalesPage() {
     deleteMutation.mutate({id: invoice.id, key: crypto.randomUUID()})
   }
 
+  const metrics = (
+    <PhoneSummary label="Doanh thu hôm nay" value={summary ? currency.format(summary.invoiceTotalToday) : '…'}>
+    <section className="invoice-metrics">
+      {([
+        ['done','Doanh thu hôm nay',currency.format(summary?.invoiceTotalToday ?? 0),CircleDollarSign],
+        ['paid','Thực thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
+        ['debt','Công nợ cần thu',currency.format(summary?.outstanding ?? 0),Clock3],
+        ['busy','Máy đang xử lý', (summary?.activeRepairs ?? 0)+' máy',Wrench]
+      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key,true)}>
+        <Icon size={21}/><span>{title}<strong className={summary && key !== 'busy' ? 'invoice-money' : undefined}>{summary ? value : '…'}</strong></span>
+        {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
+        {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
+    </section>
+    </PhoneSummary>
+  )
+
   return <>
     <PageHeader
       phoneTools={{
-        filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(!!type) + Number(outstandingOnly) + Number(quick !== 'all'),
+        filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
+        segments: <div className="bill-segments" role="group" aria-label="Loại phiếu">
+          {([['','Tất cả'],['Sale','Bán hàng'],['Repair','Sửa chữa']] as const).map(([key,label]) =>
+            <button type="button" key={key} aria-pressed={type === key} onClick={() => selectType(key)}>{label}</button>)}
+        </div>,
         openFilters: () => setShowFilters(true), search, placeholder: 'Mã phiếu, tên, SĐT, ngày…',
         onSearch: text => { setSearch(text); setPage(1) }, loading: waitingForSearch || invoicesQuery.isFetching,
       }}
@@ -435,21 +458,8 @@ export function SalesPage() {
     {(summaryQuery.isError || invoicesQuery.isError || filterOptionsQuery.isError) && <div className="form-alert">{(summaryQuery.error ?? invoicesQuery.error ?? filterOptionsQuery.error)?.message}</div>}
 
     {receipt && <div role="status" className="pickup-receipt">{receipt}</div>}
-    <PhoneSummary label="Doanh thu hôm nay" value={summary ? currency.format(summary.invoiceTotalToday) : '…'}>
-    <section className="invoice-metrics">
-      {([
-        ['done','Doanh thu hôm nay',currency.format(summary?.invoiceTotalToday ?? 0),CircleDollarSign],
-        ['paid','Thực thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
-        ['debt','Công nợ cần thu',currency.format(summary?.outstanding ?? 0),Clock3],
-        ['busy','Máy đang xử lý', (summary?.activeRepairs ?? 0)+' máy',Wrench]
-      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key,true)}>
-        <Icon size={21}/><span>{title}<strong className={summary && key !== 'busy' ? 'invoice-money' : undefined}>{summary ? value : '…'}</strong></span>
-        {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
-        {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
-    </section>
-    </PhoneSummary>
-
-    <section className={'panel sales-browser invoice-index'+(compact?' compact':'')+(tableOnPhone?'':' phone-cards')}>
+    {!phone && metrics}
+    <section className={phone ? 'bill-browser' : 'panel sales-browser invoice-index'+(compact?' compact':'')+(tableOnPhone?'':' phone-cards')}>
       {!phone && <>
       <div className="invoice-tabs-quick">
         <div role="group" aria-label="Loại phiếu">
@@ -484,12 +494,8 @@ export function SalesPage() {
       {!phone && columnOptions}
       {showFilters && <FilterSheet title="Bộ lọc hóa đơn" close={() => setShowFilters(false)} reset={clearFilters}>
       {phone && <>
+        {metrics}
         <div className="phone-invoice-quick">
-        <select aria-label="Loại phiếu" value={type} onChange={e => selectType(e.target.value)}>
-          <option value="">Tất cả · {counts.data?.all ?? '…'}</option>
-          <option value="Sale">Bán hàng · {counts.data?.sale ?? '…'}</option>
-          <option value="Repair">Sửa chữa · {counts.data?.repair ?? '…'}</option>
-        </select>
         <select aria-label="Lọc nhanh" value={quick} onChange={e => choose(e.target.value)}>
           <option value="all">Trạng thái</option>
           {(['received','working','pickup','late','completed','closed','archived'] as const).map(k =>
@@ -500,8 +506,7 @@ export function SalesPage() {
         </select>
         <button type="button" aria-pressed={outstandingOnly} onClick={() => choose('debt')}>Còn nợ</button>
       </div>
-        <div className="phone-invoice-options" data-cards={narrow && !tableOnPhone}>{toolbarOptions}</div>
-        {(!narrow || tableOnPhone) && columnOptions}
+        <div className="phone-invoice-options">{toolbarOptions}</div>
       </>}
       <div className="sales-filter-panel" id="sales-filter-panel">
         <div className="sales-filter-panel-head">
@@ -527,7 +532,12 @@ export function SalesPage() {
       {phone && catalogButton}
       </FilterSheet>}
 
-      <div className="data-table-wrap sales-table-wrap" aria-busy={loadingList} role="region" aria-label="Danh sách hóa đơn" tabIndex={0}>
+      {phone ? <InvoiceCards rows={invoices?.items} total={total} loading={loadingList}
+        refreshing={invoicesQuery.isFetching} refresh={() => void invoicesQuery.refetch()}
+        open={row => setPreview({id: row.id, row})} filtered={hasFilters} reset={clearFilters}
+        sort={sort === 'date' && asc ? 'oldest' : sort}
+        changeSort={value => {setSort(value === 'oldest' ? 'date' : value); setAsc(value === 'oldest'); setPage(1)}}/>
+      : <div className="data-table-wrap sales-table-wrap" aria-busy={loadingList} role="region" aria-label="Danh sách hóa đơn" tabIndex={0}>
         <table className="data-table sales-table" style={{minWidth:(small?266:282)+Object.keys(columns).reduce((size,k)=>size+(show(k)?widths[k]??(small?(compact?136:180):240):0),0)}}>
           <colgroup><col style={{width:112}}/><col style={{width:small?154:170}}/>{Object.keys(columns).map(k=>show(k)&&<col key={k} style={{width:widths[k]}}/>)}</colgroup>
           <thead><tr>
@@ -564,8 +574,7 @@ export function SalesPage() {
                 if (window.getSelection()?.isCollapsed !== false) openInvoice(invoice)
               }} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)} ${overdue?"is-late":""}`}>
               <td className="sales-actions-column">
-                {phoneCard ? <div className="card-payment">{payment}</div> :
-                  <button className="icon-button" title={manage?'Chỉnh sửa':'Xem'} onClick={()=>openInvoice(invoice)}>{manage?<Pencil size={16}/>:<Eye size={16}/>}</button>}
+                <button className="icon-button" title={manage?'Chỉnh sửa':'Xem'} onClick={()=>openInvoice(invoice)}>{manage?<Pencil size={16}/>:<Eye size={16}/>}</button>
                 <button className="icon-button" title="In phiếu" onClick={()=>setPrinting({id:invoice.id})}><Printer size={16}/></button>
                 <button className="icon-button" aria-label={'Thao tác khác '+invoice.number} onClick={()=>inspect(invoice,'menu')}><MoreHorizontal size={17}/></button>
                 {pickup && !show('status') && <button className="pickup-link" onClick={()=>startPickup(invoice)}>Trả máy</button>}
@@ -573,7 +582,7 @@ export function SalesPage() {
               <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench style={{color:'#b45309'}} size={14}/>:<FileText style={{color:'#2563eb'}} size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
-                {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone} icon={!phoneCard}>
+                {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone}>
                   <button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>
                 </CustomerPhone>}</td>}
               {show('purpose')&&<td className="ic-purpose-cell">{repair&&<div className="repair-summary"><div className="repair-models" title={models}>
@@ -600,14 +609,14 @@ export function SalesPage() {
               </td>}
               {show('paid')&&<td className="ic-paid invoice-money">{currency.format(invoice.paidAmount)}</td>}
               {show('debt')&&<td data-label="Còn nợ" className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link invoice-money" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
-              {!phoneCard && payment && <td data-label="Thanh toán" className="ic-method">{payment}</td>}
+              {payment && <td data-label="Thanh toán" className="ic-method">{payment}</td>}
               {show('creator')&&<td className="ic-creator">{invoice.createdByName}</td>}
               {show('updated')&&<td className="ic-updated" title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}
             {invoices?.items.length === 0 && <tr><td colSpan={13} className="empty-cell"><CreditCard size={22} /> Chưa có hóa đơn phù hợp.</td></tr>}
           </tbody>
         </table>
-      </div>
+      </div>}
       {totals && <div className="invoice-sums" aria-label="Tổng toàn bộ kết quả lọc" role="group">
         <span>Tất cả kết quả <b>{total.toLocaleString('vi-VN')} phiếu</b></span>
         <span>Tổng giá trị <b className="invoice-money">{currency.format(totals.totalAmount)}</b></span>
@@ -627,6 +636,27 @@ export function SalesPage() {
       </div>
     </section>
 
+    {preview && <InvoicePreview id={preview.id} close={() => setPreview(null)} actions={details => {
+      // The detail endpoint omits list-only fields such as payment sources and update timestamps.
+      const row = preview.row ? {...preview.row, ...details} : details
+      const edit = canEditInvoice(row)
+      const next = invoiceAction(details, {
+        edit, pickup: canPickup(row), archived: recordView === 'archived', waiting: awaitsPickup(row.repairStatus),
+      })
+      function more(mode: string) {
+        setPreview(null)
+        inspect(row, mode)
+      }
+      return <>
+        {edit && <button type="button" onClick={() => { setPreview(null); openInvoice(row) }}><Pencil size={16}/> Sửa</button>}
+        <button type="button" onClick={() => { setPreview(null); setPrinting({id: row.id}) }}><Printer size={17}/> In phiếu</button>
+        <button type="button" className="bill-next" onClick={() => {
+          if (next.mode === 'pickup') { setPreview(null); startPickup(row) }
+          else more(next.mode)
+        }}>{next.label}</button>
+        {preview.row && <button type="button" aria-label="Thao tác khác" onClick={() => more('menu')}><MoreHorizontal size={20}/></button>}
+      </>
+    }}/>}
     {printing && <InvoicePrintDialog invoiceId={printing.id} autoPrintMode={printing.mode} onClose={() => setPrinting(null)} />}
     {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:undefined} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
       onPickup={canDeliver && panel.mode!=='partial' ? startPickup : undefined}
@@ -641,6 +671,15 @@ export function SalesPage() {
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
       {panel.mode==='zalo' && <ZaloOrder key={panel.row.id} id={panel.row.id} settings={hasPermission('settings.manage')} />}
       {panel.mode==='menu' && <>
+        {phone && <>
+          <button onClick={()=>inspect(panel.row,'details')}>Chi tiết phiếu và thanh toán</button>
+          {panel.row.customerId && <button onClick={()=>inspect(panel.row,'customer')}>Lịch sử khách hàng</button>}
+          {panel.row.type==='Repair' && <>
+            <button onClick={()=>inspect(panel.row,'status')}>Tiến độ sửa chữa</button>
+            {canEditInvoice(panel.row) && panel.row.repairPendingCount>0 &&
+              <button onClick={()=>inspect(panel.row,'date')}>Đổi ngày hẹn</button>}
+          </>}
+        </>}
         {hasPermission('sales.manage') &&
           <button onClick={()=>inspect(panel.row,'zalo')}>Gửi thông báo qua Zalo OA</button>}
         {canPickup(panel.row) && <button className="pickup-link" onClick={()=>startPickup(panel.row)}>Trả máy</button>}

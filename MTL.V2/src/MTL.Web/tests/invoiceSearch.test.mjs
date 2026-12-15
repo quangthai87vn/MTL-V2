@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { invoiceSearch, withInvoicePeriod } from '../src/lib/invoiceSearch.ts'
-import { ordersPath, searchTerm } from '../src/mobile/search.ts'
+import { invoiceListParams, searchTerm } from '../src/mobile/search.ts'
 
 test('invoice dates match the entire local day, including Vietnamese New Year at UTC+7', () => {
   for (const term of ['1/1/2027', '01/01/27', '1-01-2027', '01.01.2027', '2027-01-01']) {
@@ -43,10 +43,12 @@ test('product codes, names, prices and phone numbers remain text searches', () =
 
 test('mobile orders use the same invoice date range with type, page and phone', () => {
   const result = invoiceSearch('+84 900 123 456 14/12/2026')
-  const url = new URL(ordersPath(searchTerm(result.term), 'Repair', 2, result), 'https://example.org')
-  assert.equal(url.searchParams.get('search'), '0900123456')
-  assert.equal(url.searchParams.get('type'), 'Repair')
-  assert.equal(url.searchParams.get('from'), '2026-12-14')
-  assert.equal(url.searchParams.get('to'), '2026-12-14')
-  assert.equal(url.searchParams.get('page'), '2')
+  const params = invoiceListParams({
+    ...result, term: searchTerm(result.term), type: 'Repair', page: 2, pageSize: 25, recordView: 'active', sort: 'date', asc: false,
+  })
+  assert.equal(params.get('search'), '0900123456')
+  assert.equal(params.get('type'), 'Repair')
+  assert.equal(params.get('from'), '2026-12-14')
+  assert.equal(params.get('to'), '2026-12-14')
+  assert.equal(params.get('page'), '2')
 })

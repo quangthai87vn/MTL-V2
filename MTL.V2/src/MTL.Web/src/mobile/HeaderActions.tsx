@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { PackagePlus, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
+import { PackagePlus, PackageOpen, Plus, ReceiptText, ScanBarcode, UserPlus, Wrench, X } from 'lucide-react'
 import { ScanDialog } from '../components/SaleScanner'
 import { api } from '../lib/api'
 import type { Launch } from './layout'
@@ -11,6 +11,7 @@ const actions = [
   ['sales', 'Sale', 'Lập hóa đơn bán hàng', ReceiptText],
   ['sales', 'Repair', 'Tiếp nhận sửa chữa', Wrench],
   ['tradeins', 'trade', 'Tạo phiếu thu hàng', PackageOpen],
+  ['customers', 'customer', 'Thêm khách hàng', UserPlus],
 ] as const
 
 type Match = { invoiceId?: string; product: boolean; ambiguous: boolean }
@@ -47,7 +48,7 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
       const { product, invoiceId, ambiguous } = result
       if (ambiguous) setPanel({ message:'Mã trùng nhiều phiếu. Hãy tìm theo số phiếu.', sku:product ? code : undefined })
       else if (invoiceId && product) setPanel({ message:'Mã này khớp cả hóa đơn và sản phẩm.', invoice:invoiceId, sku:code })
-      else if (invoiceId) go('/', { invoice:invoiceId })
+      else if (invoiceId) go('/sales', { invoice:invoiceId })
       else if (product) go('/products', { sku:code })
       else setPanel({ message:'Không tìm thấy phiếu hoặc sản phẩm phù hợp trong phạm vi tra cứu.' })
     } catch {
@@ -68,7 +69,7 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
         : panel === 'loading' ? <p role="status">Đang tra cứu…</p>
         : <>
           <p role="status">{panel.message}</p>
-          {panel.invoice && <button onClick={()=>go('/', {invoice:panel.invoice!})}><ReceiptText/>Xem hóa đơn</button>}
+          {panel.invoice && <button onClick={()=>go('/sales', {invoice:panel.invoice!})}><ReceiptText/>Xem hóa đơn</button>}
           {panel.sku && <button onClick={()=>go('/products', {sku:panel.sku!})}><PackageOpen/>Xem sản phẩm</button>}
           <button onClick={()=>setPanel('scan')}><ScanBarcode/>Quét lại</button>
         </>}

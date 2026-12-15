@@ -2,7 +2,7 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 
 export const MobileLayout = createContext<'web' | 'phone' | 'tablet'>('web')
 
-export type Launch = { create: 'product' | 'Sale' | 'Repair' | 'trade' } | { sku: string } | { invoice: string }
+export type Launch = { create: 'product' | 'Sale' | 'Repair' | 'trade' | 'customer' } | { sku: string } | { invoice: string }
 export const MobileLaunch = createContext<Launch | undefined>(undefined)
 export function useMobileLaunch() { return useContext(MobileLaunch) }
 

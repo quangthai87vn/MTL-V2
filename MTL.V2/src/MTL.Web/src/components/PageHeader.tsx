@@ -12,6 +12,7 @@ type PhoneTools = {
   onSearch: (text: string) => void
   loading: boolean
   scanner?: ReactNode
+  segments?: ReactNode
 }
 
 export function PageHeader({
@@ -29,11 +30,11 @@ export function PageHeader({
 }) {
   const phone = usePhoneLayout()
   if (phone && phoneTools) {
-    const { filterLabel, count, openFilters, search, placeholder, onSearch, loading, scanner } = phoneTools
-    return <div className="phone-page-head">
+    const { filterLabel, count, openFilters, search, placeholder, onSearch, loading, scanner, segments } = phoneTools
+    return <div className={'phone-page-head' + (segments ? ' bill-tools' : '')}>
       <h1>{title}</h1>
       <div className="phone-actions">
-        {actions}
+        {!segments && actions}
         <button type="button" className="secondary-button phone-filter-button" aria-label={filterLabel}
           aria-haspopup="dialog" data-active={count > 0} onClick={openFilters}>
           <Settings2 size={20}/>{count > 0 && <b>{count}</b>}
@@ -42,12 +43,13 @@ export function PageHeader({
       <div className="phone-search">
         {loading ? <span className="search-spinner" role="status" aria-label="Đang tìm"/> : <Search size={19}/>}
         <input type="search" enterKeyHint="search" aria-label={'Tìm ' + title.toLowerCase()} value={search}
-          placeholder={placeholder} onChange={e => {
+          placeholder={placeholder} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} onChange={e => {
             onSearch(e.target.value)
             if (window.scrollY > 0) window.scrollTo(0, 0)
           }}/>
         {scanner}
       </div>
+      {segments}
     </div>
   }
   return (

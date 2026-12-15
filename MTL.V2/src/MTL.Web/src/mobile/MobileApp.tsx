@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { HashRouter, NavLink, Navigate, useLocation, useNavigationType } from 'react-router-dom'
-import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Search, Share, SquarePlus, Users, X } from 'lucide-react'
+import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Share, SquarePlus, Users, X } from 'lucide-react'
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
@@ -10,7 +10,6 @@ import { MobileLayout, MobileLaunch, useMobileLayout } from './layout'
 import { installEditorViewport } from './editorViewport'
 import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
-import { Orders } from './Orders'
 
 const authKey = ['session']
 const client = new QueryClient({
@@ -163,10 +162,9 @@ const Customers = lazy(() => import('../pages/CustomersPage').then(m => ({ defau
 const Sales = lazy(() => import('../pages/SalesPage').then(m => ({ default: m.SalesPage })))
 const TradeIns = lazy(() => import('../pages/TradeInsPage').then(m => ({ default: m.TradeInsPage })))
 const sections = [
-  { path: '/', permission: 'sales.read', icon: Search, label: 'Tra cứu', Page: null },
+  { path: '/sales', permission: 'sales.read', icon: ReceiptText, label: 'Hóa đơn', Page: Sales },
   { path: '/products', permission: 'products.read', icon: Package, label: 'Sản phẩm', Page: Products },
   { path: '/customers', permission: 'customers.read', icon: Users, label: 'Khách hàng', Page: Customers },
-  { path: '/sales', permission: 'sales.read', icon: ReceiptText, label: 'Hóa đơn', Page: Sales },
   { path: '/trade-ins', permission: 'tradeins.read', icon: PackageOpen, label: 'Thu hàng', Page: TradeIns },
 ]
 
@@ -186,18 +184,10 @@ class PageBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
 }
 
 function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
-  const [scrolled, setScrolled] = useState(false)
-  useEffect(() => {
-    if (!title) return
-    const update = () => setScrolled(window.scrollY > 12)
-    update()
-    window.addEventListener('scroll', update, { passive: true })
-    return () => window.removeEventListener('scroll', update)
-  }, [title])
   const dialog = useRef<HTMLDialogElement>(null)
   return <div className="pwa-ui pwa-account">
     <header className="pwa-header">
-      <Logo companyId={user.companyId} title={scrolled ? title : undefined}/>
+      <Logo companyId={user.companyId} title={title}/>
       <HeaderActions permissions={user.permissions}/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
@@ -223,11 +213,10 @@ function Workspace({ user }: {user: UserSession}) {
   if (!section && tabs[0]) return <Navigate to={tabs[0].path} replace/>
   const Page = section?.Page
   return <MobileLayout value={layout}><div className="pwa-shell" data-layout={layout}>
-    <AccountHeader user={user} title={layout === 'phone' && Page ? section?.label : undefined}/>
+    <AccountHeader user={user} title={section?.label}/>
     <MobileLaunch key={key} value={launch}>
-    {!section ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
+    {!Page ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
       <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
-      : !Page ? <div className="pwa-ui"><main className="pwa-lookup"><Orders user={user}/></main></div>
       : <><PageActivity/><main key={pathname} id="workspace-content" className="page-content pwa-workspace">
         <PageBoundary>
           <Suspense fallback={<div className="pwa-ui"><div className="notice" role="status"><i className="spinner"/>Đang mở {section.label}…</div></div>}>
