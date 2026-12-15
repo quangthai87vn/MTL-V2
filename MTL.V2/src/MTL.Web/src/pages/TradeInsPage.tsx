@@ -1,7 +1,8 @@
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
+import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -21,7 +22,9 @@ export function TradeInsPage() {
   const [page, setPage] = useState(1)
   const [showCreate, setShowCreate] = useState(false)
   const [editId, setEditId] = useState<string | null>(null)
+  const [printing, setPrinting] = useState<TradeInReceipt | null>(null)
   const { hasPermission } = useAuth()
+  const canManage = hasPermission('tradeins.manage')
   const queryClient = useQueryClient()
   const summaryQuery = useQuery({ queryKey: ['trade-ins-summary'], queryFn: () => api.get<TradeInSummary>('/api/trade-ins/summary') })
   const listQuery = useQuery({
@@ -69,7 +72,7 @@ export function TradeInsPage() {
     <section className="panel tradein-browser">
       <div className="tradein-toolbar">
         <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
-        <select value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
+        <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
         <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
         <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
@@ -88,7 +91,13 @@ export function TradeInsPage() {
               <td data-label="Tổng tiền thu" className="money">{currency.format(receipt.totalAmount)}</td>
               <td data-label="Người lập"><strong>{receipt.createdByName}</strong></td>
               <td data-label="Cập nhật">{formatDateTime(receipt.updatedAtUtc)}</td>
-              <td data-label="Thao tác"><div className="invoice-row-actions">{hasPermission('tradeins.manage') && <button className="icon-button" type="button" onClick={(e) => { e.stopPropagation(); setEditId(receipt.id) }} title="Sửa phiếu"><Pencil size={16} /></button>}{hasPermission('tradeins.manage') && <button className="icon-button danger" type="button" onClick={(e) => { e.stopPropagation(); remove(receipt) }} title="Xóa phiếu"><Trash2 size={16} /></button>}</div></td>
+              <td data-label="Thao tác"><div className="invoice-row-actions" onClick={e => e.stopPropagation()}>
+                {canManage ? <>
+                  <button className="icon-button" type="button" onClick={() => setEditId(receipt.id)} title="Sửa phiếu"><Pencil size={16} /></button>
+                  <button className="icon-button" type="button" onClick={() => setPrinting(receipt)} title="In phiếu thu hàng" aria-label="In phiếu thu hàng"><Printer size={17} /></button>
+                  <button className="icon-button danger" type="button" onClick={() => remove(receipt)} title="Xóa phiếu"><Trash2 size={16} /></button>
+                </> : <button className="secondary-button" type="button" onClick={() => setEditId(receipt.id)}>Xem phiếu</button>}
+              </div></td>
             </tr>)}
             {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={9} className="empty-cell">Chưa có phiếu thu phù hợp.</td></tr>}
           </tbody>
@@ -97,7 +106,8 @@ export function TradeInsPage() {
       <div className="tradein-pagination"><span>Trang {page} / {totalPages}</span><div><button className="secondary-button" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Trước</button><button className="secondary-button" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Sau</button></div></div>
     </section>
     {showCreate && <TradeInDialog onClose={() => setShowCreate(false)} onSaved={saved} />}
-    {editId && <TradeInDialog receiptId={editId} onClose={() => setEditId(null)} onSaved={saved} />}
+    {editId && <TradeInDialog receiptId={editId} readOnly={!canManage} onClose={() => setEditId(null)} onSaved={saved} />}
+    {printing && canManage && <StoreTradeIn receipt={printing} onClose={() => setPrinting(null)}/>}
   </>
 }
 

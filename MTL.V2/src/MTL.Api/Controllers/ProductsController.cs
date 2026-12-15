@@ -114,13 +114,18 @@ public sealed class ProductsController(
         [FromQuery] string sort = "newest",
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 24,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] string? exactSku = null)
     {
         page = Math.Max(page, 1);
         pageSize = Math.Clamp(pageSize, 1, 100);
 
         var query = db.Products.AsNoTracking();
-        if (!string.IsNullOrWhiteSpace(search))
+        if (exactSku != null)
+        {
+            query = query.Where(x => x.Sku == exactSku);
+        }
+        else if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim();
             query = query.Where(x =>

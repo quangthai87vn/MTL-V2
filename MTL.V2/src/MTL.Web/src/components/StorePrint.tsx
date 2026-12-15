@@ -6,11 +6,11 @@ import './storePrint.css'
 
 export type PrintMode = 'a4' | 'bill' | 'store-a4' | 'store-bill'
 type Kind = 'a4' | 'bill' | 'label'
-type Status = { online: boolean; invoice: boolean; label: boolean; a4: boolean; bill: boolean; barcode: boolean }
+type Status = { online: boolean; invoice: boolean; tradeIn: boolean; label: boolean; a4: boolean; bill: boolean; barcode: boolean }
 type Routes = Record<Kind, string> & { allowReaders: boolean }
 type Settings = { machine: string; online: boolean; seen?: string; printers: string[]; routes: Routes; history: Job[] }
 type Job = { id:string; status:string; error?:string; reference:string; printer:string; operator:string; created:string }
-type Request = { kind:Kind; invoiceId?:string; test?:boolean; products?:string[]; copies?:number }
+type Request = { kind:Kind; invoiceId?:string; tradeInId?:string; test?:boolean; products?:string[]; copies?:number }
 const names = { a4:'A4', bill:'Bill 80 mm', label:'Tem mã vạch 50 × 30 mm' }
 const stages:Record<string,string> = { queued:'Đang chờ máy in', claimed:'Agent đã nhận lệnh', spooled:'Đã chuyển cho Windows',
   expired:'Quá hạn, chưa chuyển lệnh', unknown:'Chưa rõ kết quả. Kiểm tra máy in trước khi in lại.', failed:'In lỗi' }
@@ -27,16 +27,38 @@ function Progress({job}:{job:Job}) {
     <>{stages[item.status]} · {item.printer} {item.error}</>}</p>
 }
 
-export function StoreChoices({choose}:{choose:(mode:'store-a4'|'store-bill')=>void}) {
-  const {data} = useStation()
-  if (!data?.invoice) return null
+function StationButtons({data,choose,airPrint=false}:{data:Status;choose:(kind:'a4'|'bill')=>void;airPrint?:boolean}) {
   return <section className="station-choices">
     <strong>In tại cửa hàng</strong>
     {!data.online ? <p>MTL Print Agent đang ngoại tuyến</p> :
       <div>{(['a4','bill'] as const).map(kind=><button key={kind} type="button" className="secondary-button"
-        disabled={!data[kind]} onClick={()=>choose(kind==='a4'?'store-a4':'store-bill')}><Printer size={16}/>{names[kind]}</button>)}</div>}
-    <strong>AirPrint / Trình duyệt</strong>
+        disabled={!data[kind]} onClick={()=>choose(kind)}><Printer size={16}/>{names[kind]}</button>)}</div>}
+    {data.online && !data.a4 && !data.bill && <p>Chưa chọn máy in A4 hoặc bill trong Cấu hình.</p>}
+    {airPrint && <strong>AirPrint / Trình duyệt</strong>}
   </section>
+}
+
+export function StoreChoices({choose}:{choose:(mode:'store-a4'|'store-bill')=>void}) {
+  const {data} = useStation()
+  return data?.invoice ? <StationButtons data={data} airPrint choose={kind=>choose(kind==='a4'?'store-a4':'store-bill')}/> : null
+}
+
+export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string};onClose:()=>void}) {
+  const station=useStation()
+  const send=useSend()
+  return <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true" aria-label="In phiếu thu hàng">
+    <section className="modal-card save-print-dialog">
+      <h3>In phiếu thu hàng</h3>
+      <span>{receipt.number}</span>
+      {send.data ? <Progress job={send.data}/> : send.error ? <p role="alert">{send.error.message}</p>
+        : send.isPending ? <p role="status">Đang chuyển lệnh in…</p>
+        : station.isError ? <p role="alert">{station.error.message}</p>
+        : !station.data ? <p role="status">Đang kiểm tra máy in…</p>
+        : !station.data.tradeIn ? <p>Chưa có quyền in phiếu thu hàng.</p>
+        : <StationButtons data={station.data} choose={kind=>send.mutate({kind,tradeInId:receipt.id})}/>}
+      <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
+    </section>
+  </div>
 }
 
 export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:'store-a4'|'store-bill'; onClose:()=>void}) {
@@ -112,7 +134,7 @@ export function PrintSettings({onSaved}:{onSaved:()=>void}) {
         onClick={()=>{if(window.confirm('In thử ' + names[kind] + ' trên ' + routes[kind] + '?'))send.mutate({test:true,kind})}}>In thử</button>
     </div>)}
     <label><input type="checkbox" checked={routes.allowReaders} disabled={!s.online||save.isPending} onChange={e=>setDraft({...routes,allowReaders:e.target.checked})}/> Cho phép cả nhân viên chỉ có quyền xem hóa đơn in A4 và bill tại cửa hàng</label>
-    <p>Mặc định cần quyền quản lý hóa đơn hoặc sản phẩm. Quản trị viên có thể in thử.</p>
+    <p>In phiếu thu hàng cần quyền xem và quản lý Thu hàng. In tem cần quyền quản lý sản phẩm. Quản trị viên có thể in thử.</p>
     <button type="button" className="primary-button" disabled={!draft||!s.online||save.isPending} onClick={()=>save.mutate(routes)}>Lưu cấu hình</button>
     {save.isSuccess&&!draft&&<strong>Đã lưu</strong>}
     {send.data && <Progress job={send.data}/>}

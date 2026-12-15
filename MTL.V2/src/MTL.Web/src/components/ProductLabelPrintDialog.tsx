@@ -51,7 +51,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
       return `<div class="label-sheet"><article class="product-price-label size-${sizeKey}">
         <h3 style="font-size:${nameSize}">${escapeHtml(product.name)}</h3>
         <strong>${escapeHtml(price)}</strong>
-        <em>www.mytholaptop.vn</em>
+        <em>mytholaptop.vn</em>
       </article></div>`
     }).join('')
 
@@ -101,7 +101,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
         <div>
           <span className="eyebrow accent">TEM SẢN PHẨM</span>
           <h2 id="label-print-title">Xem trước và in tem</h2>
-          <p>{products.length} sản phẩm · {labels.length} tem. {sizeKey === '50x30' && 'Máy in cửa hàng thay dòng website bằng mã vạch SKU.'}</p>
+          <p>{products.length} sản phẩm · {labels.length} tem. {sizeKey === '50x30' && 'Máy in cửa hàng in thêm mã vạch để quét khi bán hàng.'}</p>
         </div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Đóng cửa sổ in tem"><X size={21} /></button>
       </header>
@@ -136,7 +136,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
           <article className={`product-price-label size-${sizeKey}`}>
             <h3 style={{ fontSize: labelTitleSize(product.name, sizeKey) }}>{product.name}</h3>
             <strong>{product.salePrice > 0 ? `${priceFormat.format(product.salePrice)} đ` : 'Liên hệ'}</strong>
-            <em>www.mytholaptop.vn</em>
+            <em>mytholaptop.vn</em>
           </article>
         </div>)}
       </div>
@@ -146,7 +146,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
         <span><strong>{labels.length}</strong> tem · khổ {size.width} × {size.height} mm</span>
         <div>
           <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
-          <button type="button" className="primary-button" onClick={printLabels}><Printer size={18} /> In tem</button>
+          <button type="button" className="secondary-button" onClick={printLabels}><Printer size={18} /> In tem giá</button>
         </div>
       </footer>
     </section>

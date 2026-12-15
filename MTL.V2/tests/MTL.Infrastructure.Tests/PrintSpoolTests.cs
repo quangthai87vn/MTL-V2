@@ -1,6 +1,15 @@
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using MTL.Api.Controllers;
 using MTL.Api.Printing;
+using MTL.Domain.Identity;
+using MTL.Domain.TradeIns;
+using MTL.Infrastructure.Identity;
+using MTL.Infrastructure.Persistence;
+using System.Security.Claims;
 using Xunit;
 
 namespace MTL.Infrastructure.Tests;
@@ -10,6 +19,55 @@ public class PrintSpoolTests
     private readonly Guid company = Guid.NewGuid();
     private readonly Guid actor = Guid.NewGuid();
     private static readonly PrintDocument Doc = new("HD-TEST", [new("Private customer fixture")], []);
+
+    private sealed record Staff(Guid? CompanyId, Guid? UserId) : ICurrentUser
+    {
+        public bool IsAuthenticated => true;
+        public string? Email => null;
+    }
+
+    [Fact]
+    public async Task Trade_in_cannot_use_sales_print_permission_or_a_mixed_order()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var staff = new Staff(company, actor);
+            using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql().Options, staff);
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+                { ["DataProtection:KeysPath"] = dir.FullName }).Build();
+            var identity = new ClaimsIdentity("test");
+            foreach (var permission in new[] { Permissions.SalesRead, Permissions.SalesManage, Permissions.SettingsManage, Permissions.TradeInsRead })
+                identity.AddClaim(new Claim("permission", permission));
+            var controller = new PrintController(config, new EphemeralDataProtectionProvider(), staff, db) {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }
+            };
+            var order = new PrintController.Order(Guid.NewGuid(), "bill", null, null, TradeInId: Guid.NewGuid());
+            Assert.IsType<ForbidResult>(await controller.Submit(order, default));
+            identity.AddClaim(new Claim("permission", Permissions.TradeInsManage));
+            Assert.IsType<BadRequestResult>(await controller.Submit(order with { InvoiceId = Guid.NewGuid() }, default));
+            Assert.IsType<BadRequestResult>(await controller.Submit(order with { Kind = "label" }, default));
+            Assert.IsType<BadRequestResult>(await controller.Submit(order with { Test = true }, default));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(TradeInReceiptStatus.Completed, "ĐÃ HOÀN TẤT")]
+    [InlineData(TradeInReceiptStatus.Cancelled, "ĐÃ HỦY")]
+    [InlineData(TradeInReceiptStatus.InProgress, "ĐANG XỬ LÝ")]
+    public void Trade_in_prints_the_saved_value_and_local_date_without_claiming_payment(TradeInReceiptStatus status, string expected)
+    {
+        var doc = PrintForms.TradeIn("Cửa hàng", "TH-001", new DateTimeOffset(2026,12,14,17,0,0,TimeSpan.Zero),
+            status, "Khách", [new("Laptop", 2, "Cái", 1000000, 2000000), new("Sạc", 1, "Cái", 50000, 50000)], 2050000);
+        Assert.Equal("TH-001", doc.Reference);
+        Assert.Contains(doc.Lines, x => x.Text == expected);
+        Assert.Contains(doc.Lines, x => x.Text == "Ngày thu: 15/12/2026");
+        Assert.Contains(doc.Lines, x => x.Text == "2 Cái × 1.000.000 đ" && x.Amount == "2.000.000 đ");
+        Assert.Contains(doc.Lines, x => x.Text == "Tổng giá trị" && x.Amount == "2.050.000 đ");
+        Assert.Contains(doc.Lines, x => x.Text.Contains("không xác nhận thanh toán"));
+        Assert.Empty(doc.Labels);
+    }
 
     [Fact]
     public async Task Device_is_scoped_and_claim_is_durable_even_on_lost_response()

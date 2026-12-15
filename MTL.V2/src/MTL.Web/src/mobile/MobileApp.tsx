@@ -1,7 +1,7 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { HashRouter, NavLink, Navigate, useLocation } from 'react-router-dom'
-import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, ReceiptText, Search, Share, SquarePlus, Users, X } from 'lucide-react'
+import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Search, Share, SquarePlus, Users, X } from 'lucide-react'
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
@@ -159,11 +159,13 @@ function Logout() {
 const Products = lazy(() => import('../pages/ProductsPage').then(m => ({ default: m.ProductsPage })))
 const Customers = lazy(() => import('../pages/CustomersPage').then(m => ({ default: m.CustomersPage })))
 const Sales = lazy(() => import('../pages/SalesPage').then(m => ({ default: m.SalesPage })))
+const TradeIns = lazy(() => import('../pages/TradeInsPage').then(m => ({ default: m.TradeInsPage })))
 const sections = [
   { path: '/', permission: 'sales.read', icon: Search, label: 'Tra cứu', Page: null },
   { path: '/products', permission: 'products.read', icon: Package, label: 'Sản phẩm', Page: Products },
   { path: '/customers', permission: 'customers.read', icon: Users, label: 'Khách hàng', Page: Customers },
   { path: '/sales', permission: 'sales.read', icon: ReceiptText, label: 'Hóa đơn', Page: Sales },
+  { path: '/trade-ins', permission: 'tradeins.read', icon: PackageOpen, label: 'Thu hàng', Page: TradeIns },
 ]
 
 // A failed chunk download (unstable connection or a new web release) must

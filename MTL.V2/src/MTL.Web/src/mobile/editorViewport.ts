@@ -15,7 +15,7 @@ export function installEditorViewport() {
 
       const field = document.activeElement
       if (!(field instanceof HTMLElement) || !field.matches('input,select,textarea,[contenteditable=true]')) return
-      const form = field.closest<HTMLElement>('dialog.quick-product,.sales-editor,.product-editor-modal,.customer-editor-dialog')
+      const form = field.closest<HTMLElement>('dialog.quick-product,.sales-editor,.product-editor-modal,.customer-editor-dialog,.tradein-editor-layout')
       if (!form) return
       const bounds = form.getBoundingClientRect()
       const header = form.querySelector(':scope > header, :scope > form > header')

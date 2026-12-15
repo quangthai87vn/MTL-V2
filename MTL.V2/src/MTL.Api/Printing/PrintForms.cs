@@ -1,6 +1,7 @@
 using System.Globalization;
 using MTL.Api.Controllers;
 using MTL.Domain.Sales;
+using MTL.Domain.TradeIns;
 
 namespace MTL.Api.Printing;
 
@@ -9,6 +10,31 @@ public static class PrintForms
     private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
     public static string Money(decimal value) => value.ToString("N0", Vietnamese) + " đ";
     private static string Date(DateTimeOffset date) => date.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", Vietnamese);
+    public sealed record TradeInLine(string Name, decimal Quantity, string Unit, decimal Price, decimal Total);
+
+    public static PrintDocument TradeIn(string company, string number, DateTimeOffset received, TradeInReceiptStatus status,
+        string customer, IReadOnlyList<TradeInLine> lines, decimal total)
+    {
+        var state = status switch {
+            TradeInReceiptStatus.Completed => "ĐÃ HOÀN TẤT",
+            TradeInReceiptStatus.Cancelled => "ĐÃ HỦY",
+            _ => "ĐANG XỬ LÝ"
+        };
+        var rows = new List<PrintLine> {
+            new(company, "title"), new("PHIẾU THU HÀNG", "heading"), new(number, "center"),
+            new(state, "bold"), new("Ngày thu: " + Date(received)[..10]), new("Khách hàng: " + customer)
+        };
+        foreach (var line in lines)
+        {
+            rows.Add(new(line.Name, "bold"));
+            rows.Add(new($"{line.Quantity.ToString("0.###", Vietnamese)} {line.Unit} × {Money(line.Price)}", "body", Money(line.Total)));
+        }
+        rows.Add(new("Tổng giá trị", "heading", Money(total)));
+        rows.Add(new("Phiếu này không xác nhận thanh toán.", "center"));
+        if (status != TradeInReceiptStatus.Cancelled) rows.Add(new("Khách hàng                   Người lập", "center"));
+        return new(number, rows.ToArray(), []);
+    }
+
     public static PrintDocument Invoice(SalesInvoiceDetails invoice)
     {
         var rows = new List<PrintLine> { new(invoice.Company.Name, "title") };

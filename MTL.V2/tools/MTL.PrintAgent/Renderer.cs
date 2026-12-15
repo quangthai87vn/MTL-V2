@@ -66,13 +66,13 @@ internal static class Renderer
                 g.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;
                 using var title = new Font("Arial", h * .083f, FontStyle.Bold, GraphicsUnit.Pixel);
                 using var price = new Font("Arial", h * .13f, FontStyle.Bold, GraphicsUnit.Pixel);
-                using var sku = new Font("Arial", h * .085f, FontStyle.Regular, GraphicsUnit.Pixel);
+                using var website = new Font("Arial", h * .085f, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
                     Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.LineLimit };
                 g.DrawString(item.Name, title, Brushes.Black, new RectangleF(8, 2, w - 16, h * .26f), center);
                 g.DrawString(item.Price, price, Brushes.Black, new RectangleF(8, h * .27f, w - 16, h * .18f), center);
                 Barcode.Draw(g, item.Sku, w, (int)(h * .48), (int)(h * .32));
-                g.DrawString(item.Sku, sku, Brushes.Black, new RectangleF(4, h * .80f, w - 8, h * .17f), center);
+                g.DrawString("mytholaptop.vn", website, Brushes.Black, new RectangleF(4, h * .80f, w - 8, h * .17f), center);
                 for (int i = 0; i < doc.Copies; i++) yield return bitmap;
             }
             yield break;
@@ -133,7 +133,7 @@ internal static class Renderer
         var doc = new Document("MTL-123", [new("MỸ THO LAPTOP", "title"), new("HÓA ĐƠN BÁN HÀNG", "title"),
             new("Khách hàng: Nguyễn Minh An", "bold"), new("Máy tính Dell Latitude 7420 • 16GB RAM • 512GB SSD", "body"),
             new("1 Cái × 12.345.000 đ", "body", "12.345.000 đ"), new("Tổng cộng", "heading", "12.345.000 đ")],
-            [new("Dell Latitude 7420 • 16GB RAM • 512GB SSD", "WOO-20115", "12.345.000 đ")]);
+            [new("HP 240 G8 | Core i3 1005G1 | Ram 8GB | SSD 256GB | 14 inch FHD", "WOO-7201", "5.490.000 đ")]);
         foreach (var (kind, w, h) in new[] { ("label", 400, 240), ("bill", 575, 540), ("a4", 2300, 3300) })
             foreach (var page in Pages(doc, kind, w, h)) page.Save(Path.Combine(folder, kind + ".png"), ImageFormat.Png);
         var many = doc with { Lines = Enumerable.Repeat(doc.Lines, 8).SelectMany(x => x).ToArray() };

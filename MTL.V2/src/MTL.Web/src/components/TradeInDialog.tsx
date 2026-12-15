@@ -10,7 +10,7 @@ type IdentitySide = 'front' | 'back'
 type BarcodeResult = { rawValue?: string }
 type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => { detect(source: ImageBitmapSource): Promise<BarcodeResult[]> }
 
-export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: string; onClose: () => void; onSaved: () => void }) {
+export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }: { receiptId?: string; readOnly?: boolean; onClose: () => void; onSaved: () => void }) {
   const [customerId, setCustomerId] = useState<string | undefined>()
   const [phone, setPhone] = useState('')
   const [fullName, setFullName] = useState('')
@@ -23,11 +23,12 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
   const [backImage, setBackImage] = useState('')
   const [lines, setLines] = useState<DraftLine[]>([emptyLine()])
   const [qrNotice, setQrNotice] = useState('')
+  const [pendingImages, setPendingImages] = useState(0)
   const [customerNotice, setCustomerNotice] = useState('')
   const frontInput = useRef<HTMLInputElement>(null)
   const backInput = useRef<HTMLInputElement>(null)
 
-  const detailsQuery = useQuery({ queryKey: ['trade-in', receiptId], queryFn: () => api.get<TradeInDetails>(`/api/trade-ins/${receiptId}`), enabled: Boolean(receiptId) })
+  const detailsQuery = useQuery({ queryKey: ['trade-in', receiptId], queryFn: () => api.get<TradeInDetails>(`/api/trade-ins/${receiptId}`), enabled: Boolean(receiptId), gcTime: 0, refetchOnWindowFocus: false })
   useEffect(() => {
     const data = detailsQuery.data
     if (!data) return
@@ -59,11 +60,14 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
   const total = useMemo(() => lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0), [lines])
   const totalQuantity = useMemo(() => lines.reduce((sum, line) => sum + line.quantity, 0), [lines])
   const error = detailsQuery.error ?? saveMutation.error
+  const locked = readOnly || saveMutation.isPending || Boolean(receiptId && !detailsQuery.data)
+  const cannotSave = locked || pendingImages > 0 || lookupMutation.isPending
 
   function patchLine(key: string, patch: Partial<DraftLine>) { setLines((items) => items.map((line) => line.key === key ? { ...line, ...patch } : line)) }
   function addLine() { setLines((items) => [...items, emptyLine()]) }
   function submit(event: FormEvent) {
     event.preventDefault()
+    if (cannotSave) return
     saveMutation.mutate({
       customer: { id: customerId, fullName, phone, address, citizenId },
       receivedAtUtc: fromLocalDate(receivedDate), status, notes,
@@ -76,6 +80,7 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
+    setPendingImages(count => count + 1)
     try {
       setQrNotice('Đang tối ưu ảnh và đọc mã QR trên CCCD…')
       const [dataUrl, qr] = await Promise.all([compressImage(file), readQr(file)])
@@ -91,17 +96,19 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
       }
     } catch (imageError) {
       setQrNotice(imageError instanceof Error ? imageError.message : 'Không thể xử lý ảnh CCCD.')
+    } finally {
+      setPendingImages(count => count - 1)
     }
   }
 
-  return <div className="tradein-editor-backdrop" role="dialog" aria-modal="true" aria-label={receiptId ? 'Sửa phiếu thu hàng' : 'Tạo phiếu thu hàng'}>
+  return <div className="tradein-editor-backdrop" role="dialog" aria-modal="true" aria-label={readOnly ? 'Xem phiếu thu hàng' : receiptId ? 'Sửa phiếu thu hàng' : 'Tạo phiếu thu hàng'}>
     <form className="tradein-editor" onSubmit={submit}>
       <header className="tradein-editor-head">
-        <div><span>PHIẾU THU HÀNG</span><h2>{receiptId ? `Sửa ${detailsQuery.data?.number ?? 'phiếu thu'}` : 'Tạo phiếu thu mới'}</h2></div>
-        <div><button className="primary-button" disabled={saveMutation.isPending || detailsQuery.isLoading}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : receiptId ? 'Cập nhật phiếu thu' : 'Lưu phiếu thu'}</button><button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button></div>
+        <div><span>PHIẾU THU HÀNG</span><h2>{receiptId ? `${readOnly ? 'Xem' : 'Sửa'} ${detailsQuery.data?.number ?? 'phiếu thu'}` : 'Tạo phiếu thu mới'}</h2></div>
+        <div>{!readOnly && <button className="primary-button" disabled={cannotSave}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : pendingImages ? 'Đang xử lý ảnh…' : receiptId ? 'Cập nhật phiếu thu' : 'Lưu phiếu thu'}</button>}<button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button></div>
       </header>
-      {error && <div className="form-alert tradein-alert">{error.message}</div>}
-      <div className="tradein-editor-layout">
+      {error && <div role="alert" className="form-alert tradein-alert">{error.message}</div>}
+      <fieldset className="tradein-editor-layout" disabled={locked}>
         <main>
           <section className="tradein-form-card">
             <div className="tradein-card-title"><span className="tradein-card-icon"><ShieldCheck size={20} /></span><div><h3>THÔNG TIN KHÁCH HÀNG</h3><p>Tra cứu khách cũ theo số điện thoại hoặc nhập mới. Dữ liệu sẽ được lưu vào hồ sơ khách hàng.</p></div></div>
@@ -158,7 +165,7 @@ export function TradeInDialog({ receiptId, onClose, onSaved }: { receiptId?: str
           <div className="tradein-summary-total"><span>TỔNG TIỀN THU</span><strong>{formatCurrency(total)}</strong></div>
           <p>Giá trị này là số tiền cửa hàng chi để thu hàng; chưa tự động cộng vào tồn kho.</p>
         </aside>
-      </div>
+      </fieldset>
     </form>
   </div>
 }

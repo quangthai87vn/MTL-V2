@@ -26,15 +26,37 @@
     min-height:0; padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right))
   }
   .pwa-shell .page-activity { top:env(safe-area-inset-top) }
-  .pwa-workspace .sales-editor-backdrop, .media-modal-backdrop,
+  .pwa-workspace :is(.sales-editor-backdrop,.tradein-editor-backdrop), .media-modal-backdrop,
   .modal-backdrop:is(.product-editor-backdrop,.customer-editor-backdrop,.save-print-backdrop) {
     top:var(--editor-top,0px); bottom:auto; height:var(--editor-height,100dvh);
     grid-template:minmax(0,1fr) / minmax(0,1fr)
   }
-  .pwa-workspace .sales-editor, .pwa-workspace .product-editor-modal.wordpress-editor {
+  .pwa-workspace :is(.sales-editor,.tradein-editor), .pwa-workspace .product-editor-modal.wordpress-editor {
     height:100%; width:100%; padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)
   }
   .pwa-workspace .sales-editor .sales-editor-head { position:sticky; top:0 }
+  .pwa-workspace .tradein-editor-backdrop { padding:0 }
+  .pwa-workspace .tradein-editor { border-radius:0; grid-template-columns:minmax(0,1fr) }
+  .pwa-workspace .tradein-editor-head {
+    min-height:0; padding:calc(8px + env(safe-area-inset-top)) 12px 8px; gap:8px;
+    flex-direction:row; flex-wrap:wrap; align-items:center
+  }
+  .pwa-workspace .tradein-editor-head h2 { font-size:17px; margin:0; overflow-wrap:anywhere }
+  .pwa-workspace .tradein-editor-head > div:first-child span,
+  [data-compact-editor] .pwa-workspace .tradein-editor-head > div:first-child { display:none }
+  .pwa-workspace .tradein-editor-head > div:last-child { margin-left:auto; flex-wrap:nowrap }
+  .pwa-workspace .tradein-editor-head button { min-height:44px; flex:auto; padding:8px; white-space:nowrap }
+  .pwa-workspace .tradein-editor-layout {
+    overscroll-behavior:contain; padding-bottom:calc(20px + env(safe-area-inset-bottom)); scroll-padding-block:12px
+  }
+  .pwa-workspace .tradein-editor :is(input,select,textarea), .pwa-workspace .tradein-toolbar :is(input,select) {
+    min-width:0; max-width:100%; font-size:16px
+  }
+  .pwa-workspace .tradein-editor :is(label > span,.tradein-card-title p,.identity-privacy-note) { font-size:13px }
+  .pwa-workspace .tradein-editor:has(.tradein-alert) { grid-template-rows:auto auto minmax(0,1fr) }
+  .pwa-workspace .tradein-alert { position:static; margin:0; max-height:calc(var(--editor-height,100dvh) * .25); overflow:auto }
+  .pwa-workspace .tradein-editor :is(.tradein-customer-found,.tradein-qr-notice) { font-size:13px }
+  .pwa-workspace .tradein-row .icon-button { width:44px; height:44px }
   .pwa-workspace :is(.sales-editor-head,.wordpress-editor-head) :is(button,a) { min-height:44px }
   .pwa-workspace .sales-editor .sales-editor-head,
   .pwa-workspace .product-editor-modal .wordpress-editor-head { padding-top:calc(10px + env(safe-area-inset-top)) }
@@ -120,7 +142,26 @@
 @media screen and (min-width:768px) {
   .pwa-shell .pwa-workspace:has(> :is(.product-browser,.customer-table-panel)) { height:var(--available) }
 }
+@media screen and (min-width:768px) and (max-width:1024px) {
+  .pwa-shell .pwa-workspace .tradein-toolbar { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)) }
+  .pwa-workspace .tradein-toolbar .search-box { grid-column:span 2; min-width:0 }
+  .pwa-workspace .tradein-toolbar > span { grid-column:auto }
+}
 @media screen and (max-width:767px) {
+  .pwa-tabs a { font-size:clamp(10px,2.95vw,12px); white-space:nowrap }
+  .pwa-workspace .tradein-editor-head > div:last-child { flex:1 0 100% }
+  .pwa-workspace .tradein-editor-layout { grid-template-columns:minmax(0,1fr) }
+  .pwa-workspace .tradein-phone-control { grid-template-columns:minmax(0,1fr) auto }
+  .pwa-workspace .tradein-toolbar .tradein-date-filter { flex:1 1 45%; min-width:0 }
+  .pwa-workspace .tradein-date-filter input { width:100%; padding-inline:4px }
+  .pwa-workspace .tradein-pagination { flex-wrap:wrap; padding:10px }
+  .pwa-workspace .tradein-metrics article p { display:none }
+  .pwa-shell .pwa-workspace .tradein-table td > small { max-width:100%; white-space:normal; overflow-wrap:anywhere; font-size:12px }
+  .pwa-shell .pwa-workspace .tradein-table tbody .tradein-row > td:is(:nth-child(1),:nth-child(2),:nth-child(5),:nth-child(7),:nth-child(8)) {
+    grid-column:auto; align-self:start
+  }
+  .pwa-shell .pwa-workspace .tradein-table tbody .tradein-row > td.money { white-space:normal; text-align:right }
+  .pwa-shell .pwa-workspace .tradein-table td { overflow-wrap:anywhere; min-width:0 }
   .pwa-shell .pwa-workspace .page-header { align-items:flex-start; gap:10px; margin-bottom:12px }
   .pwa-shell .pwa-workspace .page-header h1 { text-transform:none; font:750 24px/1.2 system-ui,sans-serif }
   .pwa-workspace .page-header p { display:none }

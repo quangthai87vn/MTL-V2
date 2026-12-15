@@ -17,12 +17,13 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
     private Guid Company => user.CompanyId ?? throw new UnauthorizedAccessException();
     private Guid Actor => user.UserId ?? throw new UnauthorizedAccessException();
     private bool Can(string permission) => User.HasClaim("permission", permission);
+    private bool CanPrintTradeIn => Can(Permissions.TradeInsRead) && Can(Permissions.TradeInsManage);
     private bool Allowed(string kind, PrintState state) => Can(kind == "label" ? Permissions.ProductsRead : Permissions.SalesRead)
         && ((kind != "label" && state.Routes.AllowReaders) || Can(kind == "label" ? Permissions.ProductsManage : Permissions.SalesManage) || Can(Permissions.SettingsManage));
 
     [Authorize, HttpGet("status")]
     public IActionResult Status() => spool.Use(Company, (s, now) => Ok(new {
-        online = s.Online(now), invoice = Allowed("a4", s), label = Allowed("label", s),
+        online = s.Online(now), invoice = Allowed("a4", s), label = Allowed("label", s), tradeIn = CanPrintTradeIn,
         a4 = s.Printers.Contains(s.Routes.A4), bill = s.Printers.Contains(s.Routes.Bill),
         barcode = s.Printers.Contains(s.Routes.Label)
     }));
@@ -48,18 +49,37 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         return NoContent();
     });
 
-    public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false);
+    public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false, Guid? TradeInId = null);
 
     [Authorize, HttpPost("jobs")]
     public async Task<IActionResult> Submit(Order input, CancellationToken ct)
     {
         if (input.Kind is not ("a4" or "bill" or "label") || input.Id == Guid.Empty) return BadRequest();
-        if (input.Test ? !Can(Permissions.SettingsManage) : !spool.Use(Company, (s, _) => Allowed(input.Kind, s))) return Forbid();
+        if (input.TradeInId.HasValue && (input.TradeInId == Guid.Empty || input.Test || input.Kind == "label" ||
+            input.InvoiceId.HasValue || input.Products != null || input.Copies != 1)) return BadRequest();
+        bool Authorized(PrintState state) => input.Test ? Can(Permissions.SettingsManage)
+            : input.TradeInId.HasValue ? CanPrintTradeIn : Allowed(input.Kind, state);
+        if (!spool.Use(Company, (s, _) => Authorized(s))) return Forbid();
         PrintDocument document;
         if (input.Test)
         {
             document = new("TEST", [new("MTL TECHNOLOGY", "title"), new("IN THỬ · " + input.Kind.ToUpperInvariant(), "bold"),
                 new("Kiểm tra tiếng Việt • 123.456 đ")], [new("MTL • In thử", "MTL-123", "123.456 đ")]);
+        }
+        else if (input.TradeInId is Guid tradeInId)
+        {
+            // Project only printable fields. Identity scans, identifiers and private notes stay out of the spool.
+            var receipt = await db.TradeInReceipts.AsNoTracking()
+                .Where(x => x.Id == tradeInId && x.CompanyId == Company && x.Customer.CompanyId == Company)
+                .Select(x => new {
+                    x.Number, x.ReceivedAtUtc, x.Status, x.Customer.FullName, x.TotalAmount,
+                    Lines = x.Lines.OrderBy(l => l.CreatedAtUtc).ThenBy(l => l.Id)
+                        .Select(l => new PrintForms.TradeInLine(l.ProductName, l.Quantity, l.UnitName, l.UnitPrice, l.LineTotal)).ToList()
+                }).SingleOrDefaultAsync(ct);
+            if (receipt == null) return NotFound();
+            var companyName = await db.Companies.Where(c => c.Id == Company).Select(c => c.Name).SingleAsync(ct);
+            document = PrintForms.TradeIn(companyName, receipt.Number, receipt.ReceivedAtUtc, receipt.Status,
+                receipt.FullName, receipt.Lines, receipt.TotalAmount);
         }
         else if (input.Kind == "label")
         {
@@ -87,7 +107,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         try
         {
             return spool.Use<IActionResult>(Company, (s, now) => {
-                if (!input.Test && !Allowed(input.Kind, s)) return Forbid();
+                if (!Authorized(s)) return Forbid();
                 return Ok(s.Queue(input.Id, Actor, User.Identity?.Name ?? user.Email ?? Actor.ToString(), input.Kind, document, now).Summary());
             });
         }

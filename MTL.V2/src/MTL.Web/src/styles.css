@@ -2184,6 +2184,7 @@ html:has(.product-editor-modal), body:has(.product-editor-modal) { overflow: hid
 .tradein-editor-head > div:last-child { display: flex; gap: 9px; }
 .tradein-alert { position: absolute; z-index: 2; top: 88px; left: 28px; right: 28px; }
 .tradein-editor-layout { min-height: 0; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 330px; align-items: start; gap: 15px; overflow-y: auto; }
+.tradein-editor-layout { margin: 0; border: 0; min-width: 0; }
 .tradein-editor-layout > main { min-width: 0; display: grid; gap: 14px; }
 .tradein-form-card, .tradein-summary-card { background: #fff; border: 1px solid var(--line); border-radius: 15px; box-shadow: 0 7px 22px #1418200b; }
 .tradein-form-card { padding: 18px; }

@@ -1,4 +1,5 @@
 import { StoreChoices, type PrintMode } from './StorePrint'
+import { SaleScanner } from './SaleScanner'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { PaymentHistory } from './PaymentHistory'
 import { RepairModelHistory } from './RepairModelHistory'
@@ -809,7 +810,14 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   }
 
   const productSection = <section inert={reviewing || fieldsLocked} className="sales-section">
-    <div className="sales-section-title"><span><PackagePlus size={19} /></span><div><h3>SẢN PHẨM & DỊCH VỤ</h3></div></div>
+    <div className="sales-section-title"><span><PackagePlus size={19} /></span><div><h3>SẢN PHẨM & DỊCH VỤ</h3></div>
+      {invoiceType === 'Sale' && !reviewing && !fieldsLocked && hasPermission('products.read') &&
+        <SaleScanner onAdd={product => {
+          dirty.current = true
+          setSavedMessage('')
+          addProduct(product)
+        }}/>}
+    </div>
     <div className="product-entry-toolbar"><label className="sale-product-search"><Search size={18} /><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Nhập ít nhất 2 ký tự để tìm sản phẩm…" /></label><button type="button" className="secondary-button" onClick={() => setShowManualLine((current) => !current)}><Plus size={16} /> Thêm dịch vụ nhập tay</button></div>
     {showManualLine && <div className="manual-line-entry">
       <label><span>Tên sản phẩm / dịch vụ *</span><input value={manualLineName} onChange={(event) => setManualLineName(event.target.value)} placeholder="Ví dụ: Cài Windows và phần mềm" /></label>
