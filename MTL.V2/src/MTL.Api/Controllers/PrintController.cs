@@ -34,6 +34,16 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         history = s.Jobs.Take(40).Select(j => j.Summary()).ToArray()
     }));
 
+    [Authorize(Policy = Permissions.SettingsManage), HttpGet("installer")]
+    public IActionResult Installer()
+    {
+        const string fileName = "MTL-Print-Agent-Service-win-x64.zip";
+        var path = Path.Combine(AppContext.BaseDirectory, "downloads", fileName);
+        if (!System.IO.File.Exists(path))
+            return NotFound(new { message = "Chưa có bộ cài MTL Print Agent trên máy chủ." });
+        return PhysicalFile(path, "application/zip", fileName, enableRangeProcessing: true);
+    }
+
     [Authorize(Policy = Permissions.SettingsManage), HttpPost("pair")]
     public IActionResult Pair()
     {

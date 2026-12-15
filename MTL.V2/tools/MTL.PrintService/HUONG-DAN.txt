@@ -1,0 +1,52 @@
+﻿MTL PRINT AGENT • WINDOWS SERVICE • x64
+========================================
+
+Chỉ dùng trên một máy Windows 64-bit tại cửa hàng, có Internet và ở cùng mạng với máy in.
+Bộ cài đã có .NET. Không cần đăng nhập Windows sau khi khởi động. Máy phải bật và không Sleep.
+
+1. Chuẩn bị trước khi chuyển máy
+- Cài đúng driver của nhà sản xuất trên máy mới. Thêm máy in cục bộ qua Standard TCP/IP
+  hoặc USB, không dùng máy in chia sẻ từ máy cũ. In thử Windows Test Page từng máy.
+- HP LaserJet MFP M130nw, A4, TCP/IP RAW 9100, hiện tại 192.168.1.45.
+- POSPrinter POS80, bill 80 mm, TCP/IP RAW 9100, hiện tại 192.168.1.111.
+- Máy tem Xprinter XP-420B (USB có thể hiện 4BARCODE 4B-2054L). Cắm trực tiếp vào máy mới.
+  Dùng đúng driver Xprinter và khổ tem 50 × 30 mm một hàng.
+- Nếu IP thay đổi, dùng địa chỉ thực tế của máy in. Nên giữ cố định IP qua DHCP của cửa hàng.
+- Chỉnh giấy dọc cho toàn máy tại Printer properties > Advanced > Printing Defaults.
+  Chỉ chỉnh Printing Preferences của tài khoản đăng nhập có thể không áp dụng cho dịch vụ.
+  Trong Printer properties > Security, dịch vụ cần quyền Print. Nếu thiếu, thêm riêng
+  NT SERVICE\MTLPrintAgent sau khi cài và chỉ cấp quyền Print.
+- Tắt chế độ Sleep và Hibernate khi cắm nguồn. Có thể để màn hình tự tắt.
+
+2. Cài đặt
+- Giải nén ZIP vào thư mục riêng. Đừng chạy trực tiếp từ trong ZIP.
+- Chạy Kiem-tra.cmd. Công cụ chỉ kiểm tra driver và khổ giấy, không in giấy.
+- Nhấn phải Cai-dat.cmd > Run as administrator. Kiểm tra đúng tên từng máy, nhập OK.
+  Bộ cài đăng ký dịch vụ MTLPrintAgent khởi động tự động cùng Windows, phụ thuộc Print Spooler.
+  Dịch vụ kiểm tra lại cả ba hàng đợi ở chế độ chạy nền trước khi hỏi khóa.
+- Nếu chưa sẵn sàng chuyển máy, Enter bỏ qua bước nhập khóa. Sau đó có thể chạy
+  Ghep-noi.cmd bằng quyền quản trị. Chưa tạo khóa mới thì Agent cũ vẫn giữ kết nối.
+
+3. Chuyển máy và in thử
+- Chờ in xong, kiểm tra cả lịch sử trên web và hàng đợi Windows.
+  Mỗi công ty chỉ ghép một Agent. Tạo khóa mới ngắt máy cũ, xóa lựa chọn máy in và
+  hủy lệnh chưa được nhận. Không dùng chung khóa, không gửi khóa cho người khác.
+- Trên https://admin.mtl.vn/settings?tab=print chọn Ghép nối máy tính Windows >
+  Tạo khóa kết nối mới. Dán vào ô nhập ẩn của bộ cài rồi Enter.
+- Chọn lại đúng ba máy A4, bill và tem trong Cấu hình > Máy in, lưu lại.
+- Khởi động lại máy mới, chờ ở màn hình đăng nhập. Trên điện thoại, chờ Đã kết nối
+  rồi in thử một A4, một bill và một tem. Kiểm tra nội dung, khổ giấy, cắt bill và quét tem.
+- Sau khi chuyển xong, tắt Agent cũ và bỏ shortcut MTL Print Agent trong shell:startup
+  ở máy cũ để tránh lặp kết nối với khóa đã hết hiệu lực.
+
+4. Vận hành
+- Chạy Trang-thai.cmd bằng quyền quản trị. Xem dịch vụ trong services.msc.
+  Chẩn đoán nằm ở C:\Program Files\MTL Print Agent\state\printers.txt và status.txt.
+  "OK" chỉ có nghĩa driver mở được đúng khổ giấy. "Đã chuyển cho Windows" không xác nhận ra giấy.
+- Lỗi mạng sẽ tự thử lại. Khi không in được, kiểm tra máy in, giấy, Spooler và lịch sử
+  lệnh trước khi gửi lại. Nếu khóa sai, chạy Ghep-noi.cmd bằng quyền quản trị.
+- Nếu đổi tên máy in hoặc cập nhật bản mới, chạy lại Cai-dat.cmd, giữ nguyên khóa
+  và kiểm tra lựa chọn trên web. Không chạy đồng thời bản Startup và bản Service trên một máy.
+- Để gỡ, chờ hết lệnh, chạy Go-cai-dat.cmd bằng quyền quản trị rồi nhập GO.
+  Thao tác chỉ gỡ dịch vụ, cấu hình và khóa cục bộ. Không xóa driver và dữ liệu bán hàng.
+  Muốn chuyển về máy cũ cần ghép nối lại và chọn lại máy in trên web.

@@ -2,6 +2,12 @@
   .station-settings { padding:clamp(14px,3vw,28px); min-width:0; overflow-wrap:anywhere }
   .station-settings header,.station-settings article,.station-route { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
   .station-settings h2 { margin:0 }
+  .station-installer { display:flex; align-items:center; flex-wrap:wrap; gap:14px 24px; padding:16px; margin-top:18px; border:1px solid var(--line); border-radius:10px }
+  .station-installer > div { flex:1 1 320px; min-width:0 }
+  .station-installer p { margin:4px 0 0; font-size:14px }
+  .station-installer .primary-button { text-decoration:none; max-width:100%; min-height:44px }
+  .station-settings details ol { padding-left:22px; line-height:1.6 }
+  @media (max-width:600px) { .station-installer .primary-button { width:100% } }
   .station-settings h3 { margin-top:32px }
   .station-settings article,.station-settings details,.station-route { padding-block:16px; border-bottom:1px solid var(--line) }
   .station-settings article span { font-weight:600 }

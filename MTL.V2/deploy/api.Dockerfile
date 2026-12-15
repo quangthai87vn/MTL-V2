@@ -1,3 +1,10 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS print-service
+WORKDIR /src
+COPY global.json Directory.Build.props Directory.Packages.props ./
+COPY tools/MTL.PrintAgent/Barcode.cs tools/MTL.PrintAgent/PrintClient.cs tools/MTL.PrintAgent/
+COPY tools/MTL.PrintService/ tools/MTL.PrintService/
+RUN pwsh -NoProfile -File tools/MTL.PrintService/Package.ps1
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 
@@ -23,6 +30,7 @@ RUN apt-get update \
     && chown -R app:app /app /keys
 
 COPY --from=build --chown=app:app /app/publish .
+COPY --from=print-service /src/artifacts/MTL-Print-Agent-Service-win-x64.zip /app/downloads/
 USER app
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "MTL.Api.dll"]

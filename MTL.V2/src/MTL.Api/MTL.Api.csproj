@@ -5,6 +5,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../../artifacts/MTL-Print-Agent-Service-win-x64.zip"
+          Condition="Exists('../../artifacts/MTL-Print-Agent-Service-win-x64.zip')"
+          Link="downloads/MTL-Print-Agent-Service-win-x64.zip"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\MTL.Application\MTL.Application.csproj" />
     <ProjectReference Include="..\MTL.Domain\MTL.Domain.csproj" />
     <ProjectReference Include="..\MTL.Infrastructure\MTL.Infrastructure.csproj" />

@@ -71,7 +71,7 @@ internal static class Renderer
                     Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.LineLimit };
                 g.DrawString(item.Name, title, Brushes.Black, new RectangleF(8, 2, w - 16, h * .26f), center);
                 g.DrawString(item.Price, price, Brushes.Black, new RectangleF(8, h * .27f, w - 16, h * .18f), center);
-                Barcode.Draw(g, item.Sku, w, (int)(h * .48), (int)(h * .32));
+                Barcode.Draw(item.Sku, w, (x, pixels) => g.FillRectangle(Brushes.Black, x, (int)(h * .48), pixels, (int)(h * .32)));
                 g.DrawString("mytholaptop.vn", website, Brushes.Black, new RectangleF(4, h * .80f, w - 8, h * .17f), center);
                 for (int i = 0; i < doc.Copies; i++) yield return bitmap;
             }

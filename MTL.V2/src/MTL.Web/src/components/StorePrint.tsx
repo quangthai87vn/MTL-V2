@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Printer } from 'lucide-react'
+import { Download, Printer } from 'lucide-react'
 import { api } from '../lib/api'
 import './storePrint.css'
 
@@ -116,9 +116,22 @@ export function PrintSettings({onSaved}:{onSaved:()=>void}) {
   const routes=draft??s.routes
   return <section className="panel station-settings">
     <header><h2>Máy in cửa hàng</h2><strong className={s.online?'is-connected':''}>{s.online?'Đã kết nối':'Ngoại tuyến'} {s.machine}</strong></header>
-    <p>Máy tính Windows cần mở MTL Print Agent và có kết nối Internet. Mỗi lệnh in chỉ được giao một lần.</p>
+    <div className="station-installer">
+      <div>
+        <strong>MTL Print Agent · Windows 64-bit</strong>
+        <p>Dịch vụ tự chạy khi bật máy, kể cả trước khi đăng nhập Windows. Giữ máy tính kết nối Internet và tắt chế độ ngủ.</p>
+      </div>
+      <a className="primary-button" href="/api/print/installer" download="MTL-Print-Agent-Service-win-x64.zip">
+        <Download size={18} aria-hidden="true"/> Tải bộ cài (.zip)
+      </a>
+    </div>
     <details><summary>Ghép nối máy tính Windows</summary>
-      <p>Chạy Install.ps1 trên máy tính đã cài driver và nhập khóa bên dưới khi được hỏi. Chỉ tạo khóa mới để cài đặt hoặc đổi máy.</p>
+      <ol>
+        <li>Cài driver cho máy A4, máy bill và máy tem. Giải nén bộ cài rồi chạy <b>Kiem-tra.cmd</b>.</li>
+        <li>Nhấp phải <b>Cai-dat.cmd</b>, chọn <b>Run as administrator</b> và kiểm tra tên ba máy in.</li>
+        <li>Khi bộ cài yêu cầu, tạo khóa và dán vào cửa sổ cài đặt. Sau đó chọn lại ba máy in bên dưới và lưu.</li>
+      </ol>
+      <p>Cập nhật trên cùng máy sẽ giữ khóa hiện tại. Tạo khóa mới sẽ ngắt máy cũ, xóa lựa chọn máy in và hủy các lệnh chưa nhận.</p>
       <button type="button" className="secondary-button" disabled={pair.isPending} onClick={()=>{
         if(window.confirm('Khóa mới sẽ ngắt máy cũ, xóa lựa chọn máy in và hủy các lệnh chưa nhận. Tiếp tục?')) {showKey('');pair.mutate()}
       }}>Tạo khóa kết nối mới</button>

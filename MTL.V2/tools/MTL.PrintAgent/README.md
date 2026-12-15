@@ -1,5 +1,10 @@
 # MTL Print Agent cho Windows
 
+**Máy in dùng chung cần chạy trước khi đăng nhập Windows** — Dùng [bản Windows Service x64](../MTL.PrintService/HUONG-DAN.txt).
+Để tạo ZIP có sẵn runtime, chạy `./tools/MTL.PrintService/Package.ps1` trên Windows với .NET 10 SDK.
+Bản dịch vụ dùng cùng API, chạy bằng LocalService, chỉ nhận ba hàng đợi đã chọn và dùng khóa riêng được bảo vệ trên máy.
+Không cài song song hai bản cho cùng công ty. Các bước bên dưới dành cho bản chạy sau khi đăng nhập.
+
 Agent dùng driver Windows của tài khoản đăng nhập. Máy phải bật, chưa ngủ, có Internet và truy cập được https://admin.mtl.vn. Agent chỉ kết nối HTTPS ra ngoài. Không cần chuyển tiếp cổng máy in.
 
 ## Vận hành

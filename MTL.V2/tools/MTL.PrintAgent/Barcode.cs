@@ -16,7 +16,7 @@ internal static class Barcode
         "214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 " +
         "114131 311141 411131 211412 211214 211232 2331112").Split(' ');
 
-    internal static void Draw(Graphics g, string sku, int width, int top, int height)
+    internal static void Draw(string sku, int width, Action<int, int> drawBar)
     {
         if (sku.Length is < 1 or > 12 || sku.Any(c => c is < ' ' or > '~')) throw new InvalidDataException("SKU không vừa tem.");
         var codes = sku.Select(c => c - 32).ToList();
@@ -33,7 +33,7 @@ internal static class Barcode
         foreach (char c in pattern)
         {
             int pixels = (c - '0') * unit;
-            if (black) g.FillRectangle(Brushes.Black, x, top, pixels, height);
+            if (black) drawBar(x, pixels);
             x += pixels;
             black = !black;
         }
