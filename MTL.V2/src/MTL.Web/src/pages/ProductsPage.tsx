@@ -1,3 +1,4 @@
+import { usePhoneLayout } from '../mobile/layout'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
 import { MarketingLink } from '../components/MarketingLink'
@@ -44,10 +45,12 @@ type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 export function ProductsPage() {
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
+  const phone = usePhoneLayout()
+  const [savedView, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem('mtl-products-view')
     return saved==='card' || (!saved && window.innerWidth<768) ? 'card' : 'grid'
   })
+  const viewMode = phone ? 'card' : savedView
   const [stock, setStock] = useState<StockFilter>('all')
   const [status, setStatus] = useState('')
   const [syncState, setSyncState] = useState('')
@@ -123,6 +126,7 @@ export function ProductsPage() {
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
+  const sortField = <FilterSelect label="Sắp xếp" value={sort} onChange={(value) => { setSort(value); setPage(1) }}><option value="newest">Mới xuất bản gần đây</option><option value="updated">Mới cập nhật</option><option value="oldest">Cũ nhất trước</option><option value="price_desc">Giá cao đến thấp</option><option value="price_asc">Giá thấp đến cao</option><option value="name_asc">Tên A–Z</option><option value="stock_desc">Tồn kho nhiều nhất</option></FilterSelect>
   const activeFilterCount = [stock !== 'all', Boolean(status), Boolean(syncState), Boolean(category), Boolean(brand), warning !== 'all', sort !== 'newest'].filter(Boolean).length
 
   function changeView(mode: ViewMode) {
@@ -253,22 +257,22 @@ export function ProductsPage() {
               }}>{label} <span>{counts.data?.[key]?.toLocaleString('vi-VN')}</span></button>
             })}
           </nav>
-          <FilterSelect label="Sắp xếp" value={sort} onChange={(value) => { setSort(value); setPage(1) }}><option value="newest">Mới xuất bản gần đây</option><option value="updated">Mới cập nhật</option><option value="oldest">Cũ nhất trước</option><option value="price_desc">Giá cao đến thấp</option><option value="price_asc">Giá thấp đến cao</option><option value="name_asc">Tên A–Z</option><option value="stock_desc">Tồn kho nhiều nhất</option></FilterSelect>
+          {!phone && sortField}
         </div>
         <div className="product-toolbar">
           <label className="search-box product-search">
             {search.trim() !== deferredSearch || query.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={19} />}
-            <input aria-label="Tìm sản phẩm" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…" />
+            <input aria-label="Tìm sản phẩm" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder={phone ? "Tên, SKU, mã Woo…" : "Tìm tên, SKU, mã Woo, thương hiệu hoặc danh mục…"} />
             {search && <button type="button" className="search-clear" onClick={() => { setSearch(''); setPage(1) }} aria-label="Xóa nội dung tìm kiếm"><X size={16} /></button>}
           </label>
 
           <div className="product-toolbar-right">
             <span className="product-total"><strong>{total.toLocaleString('vi-VN')}</strong> sản phẩm</span>
-            <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="product-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
-            <div className="view-switcher" aria-label="Kiểu hiển thị">
+            <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-label="Bộ lọc sản phẩm" aria-controls="product-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
+            {!phone && <div className="view-switcher" aria-label="Kiểu hiển thị">
               <button className={viewMode === 'grid' ? 'is-active' : ''} onClick={() => changeView('grid')} aria-pressed={viewMode === 'grid'} title="Hiển thị dạng danh sách"><Rows3 size={17} /> Danh sách</button>
               <button className={viewMode === 'card' ? 'is-active' : ''} onClick={() => changeView('card')} aria-pressed={viewMode === 'card'} title="Hiển thị dạng thẻ"><LayoutGrid size={17} /> Thẻ</button>
-            </div>
+            </div>}
           </div>
         </div>
 
@@ -278,6 +282,7 @@ export function ProductsPage() {
             {activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={resetFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
           </div>
           <div className="sales-filter-grid product-filter-grid">
+            {phone && sortField}
             <FilterSelect label="Tồn kho" value={stock} onChange={(value) => { setStock(value as StockFilter); setPage(1) }}><option value="all">Tất cả tồn kho</option><option value="in_stock">Còn hàng</option><option value="out_of_stock">Hết hàng</option><option value="on_backorder">Cho phép đặt trước</option></FilterSelect>
             <FilterSelect label="Trạng thái" value={status} onChange={(value) => { setStatus(value); setPage(1) }}><option value="">Tất cả trạng thái</option><option value="Active">Đang bán</option><option value="Draft">Bản nháp</option><option value="Inactive">Tạm ẩn</option><option value="Discontinued">Ngừng kinh doanh</option></FilterSelect>
             <FilterSelect label="Đồng bộ" value={syncState} onChange={(value) => { setSyncState(value); setPage(1) }}><option value="">Tất cả đồng bộ</option><option value="Synced">Đã đồng bộ</option><option value="NotLinked">Chưa liên kết</option><option value="PendingPush">Chờ đẩy lên Woo</option><option value="PendingPull">Chờ lấy từ Woo</option><option value="Conflict">Xung đột</option><option value="Failed">Đồng bộ lỗi</option></FilterSelect>
@@ -293,7 +298,7 @@ export function ProductsPage() {
         <div className="product-results" key={JSON.stringify([viewMode, page, pageSize, deferredSearch, stock, status, syncState, category, brand, warning, sort])}>
           {viewMode === 'grid'
             ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onMore={setMore} />
-            : <ProductCards onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
+            : <ProductCards onPrint={p => setLabelProducts([p])} onQuick={openQuick} products={query.data?.items ?? []} isLoading={query.isLoading} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
 
           {!query.isLoading && query.data?.items.length === 0 && viewMode === 'grid' && <EmptyProducts onResetFilters={resetFilters} />}
         </div>
@@ -370,13 +375,18 @@ function ProductTaxonomy({ values, empty, compact = false }: { values: string[];
   return <div className={`product-taxonomy${compact ? ' compact' : ''}`}>{visible.map((value) => <span key={value}>{value}</span>)}{values.length > visible.length && <small>+{values.length - visible.length}</small>}</div>
 }
 
-function ProductCards({ onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onEdit, onMore, onResetFilters }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onMore: (product: Product) => void; onResetFilters: () => void }) {
+function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onEdit, onMore, onResetFilters }: { onPrint: (p: Product) => void; onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onMore: (product: Product) => void; onResetFilters: () => void }) {
+  const phone = usePhoneLayout()
   if (isLoading) return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{Array.from({ length: 12 }, (_, index) => <div className="product-card skeleton-card" key={index} />)}</div>
   if (products.length === 0) return <EmptyProducts onResetFilters={onResetFilters} />
 
   return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{products.map((product) => {
     const outOfStock = product.availability === 'OutOfStock'
     const onBackorder = product.availability === 'OnBackorder'
+    const details = <>
+      <button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button>
+      <span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span>
+    </>
     return <article className={`product-card${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}${selectedIds.has(product.id) ? ' is-selected' : ''}`} key={product.id}>
       {canEdit && <label className="card-selector"><input type="checkbox" checked={selectedIds.has(product.id)} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /><span><CheckSquare size={15} /></span></label>}
       {canEdit ? <button type="button" className="product-card-media product-media-edit" onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">
@@ -393,8 +403,10 @@ function ProductCards({ onQuick, products, isLoading, canPush, canEdit, selected
         <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit} title={product.name}>{product.name}</button>
         <ProductWarnings product={product} />
         <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={!canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
+        {phone && <div className="phone-product-details">{details}</div>}
       </div>
-      <footer className="product-card-footer"><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button><span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span><span className="card-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
+      <footer className="product-card-footer">{!phone && details}<span className="card-actions">
+        {canEdit && phone && <button type="button" className="icon-button" title="In tem" aria-label="In tem" onClick={() => onPrint(product)}><Printer size={18}/></button>}<MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }

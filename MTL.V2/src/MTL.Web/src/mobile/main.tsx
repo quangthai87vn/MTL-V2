@@ -6,6 +6,7 @@ import '../flat.css'
 import '../appearance.css'
 import './mobile.css'
 import './workspace.css'
+import './phone.css'
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   // The public proxy can retain sw.js even when nginx requests revalidation.

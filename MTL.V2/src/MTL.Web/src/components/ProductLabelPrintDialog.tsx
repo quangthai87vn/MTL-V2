@@ -142,7 +142,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
       </div>
 
       <footer className="label-print-actions">
-        {sizeKey === '50x30' && <StoreLabels ids={products.map(p=>p.id)} copies={copies}/>}
+        {sizeKey === '50x30' && <StoreLabels ids={products.map(p=>p.id)} copies={copies} onClose={onClose}/>}
         <span><strong>{labels.length}</strong> tem · khổ {size.width} × {size.height} mm</span>
         <div>
           <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>

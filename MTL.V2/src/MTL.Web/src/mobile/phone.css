@@ -1,0 +1,105 @@
+/* Phone workspace only. Dialogs and print documents keep their own layouts. */
+@media screen {
+  /* Keep one page scroll on landscape phones, even past the desktop breakpoint. */
+  .pwa-shell[data-layout=phone] .pwa-workspace:has(> :is(.product-browser,.customer-table-panel)) { height:auto }
+  .pwa-shell[data-layout=phone] .pwa-workspace :is(.product-browser,.product-results,.customer-table-panel) { flex:none }
+  .pwa-shell[data-layout=phone] .pwa-workspace .product-toolbar { min-height:0 }
+  .phone-summary { min-width:0 }
+  .phone-summary summary {
+    display:flex; align-items:center; gap:8px; min-height:44px;
+    padding:6px 10px; font-size:13px; font-weight:600; color:var(--muted);
+    background:var(--surface); border:1px solid var(--line); border-radius:10px;
+    list-style:none; cursor:pointer
+  }
+  .phone-summary summary::-webkit-details-marker { display:none }
+  .phone-summary summary strong { margin-left:auto; color:var(--accent-text); font-size:15px }
+  .phone-summary summary svg { flex:none }
+  .phone-summary[open] summary { margin-bottom:6px }
+  .phone-summary[open] summary svg { transform:rotate(180deg) }
+  .phone-invoice-quick {
+    display:grid; grid-template-columns:1fr 1.08fr auto; gap:6px; padding:8px 8px 0
+  }
+  .phone-invoice-quick :is(select,button) {
+    min-width:0; min-height:44px; padding:4px 6px; border:1px solid var(--line);
+    font-size:13px; font-weight:600; background:var(--surface); color:inherit; border-radius:8px
+  }
+  .phone-invoice-quick button[aria-pressed=true],
+  .phone-invoice-quick select:has(option:checked:not(:first-child)),
+  .phone-trade-filter[aria-expanded=true] { border-color:var(--accent); color:var(--accent-text) }
+
+  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-toolbar,.product-toolbar,.tradein-toolbar) {
+    display:flex; flex-flow:row wrap; gap:6px; padding:8px; align-items:center
+  }
+  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-toolbar,.product-toolbar,.tradein-toolbar) > .search-box {
+    order:-1; flex:1 1 0; width:auto; min-width:0; height:44px; padding-inline:10px; gap:6px
+  }
+  .pwa-shell[data-layout=phone] .pwa-workspace .search-box input { min-width:0; font-size:16px }
+  .pwa-shell[data-layout=phone] .product-toolbar .product-toolbar-right { flex:none; order:-1 }
+  .pwa-shell[data-layout=phone] .pwa-workspace :is(.product-total,.sales-total,.tradein-toolbar > span),
+  .pwa-shell[data-layout=phone] .sales-filter-toggle > span {
+    position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden
+  }
+  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-filter-toggle,.sales-clear-filters,.phone-trade-filter) {
+    order:-1; flex:none; min-width:44px; min-height:44px; padding:6px; gap:3px; font-size:0
+  }
+  .pwa-shell[data-layout=phone] :is(.sales-filter-toggle,.sales-clear-filters,.phone-trade-filter) svg {
+    width:19px; height:19px
+  }
+  .pwa-shell[data-layout=phone] :is(.sales-filter-toggle,.phone-trade-filter) b { font-size:12px }
+  .pwa-shell[data-layout=phone] .sales-filter-toggle .sales-filter-toggle-chevron { display:none }
+  .pwa-shell[data-layout=phone] .tradein-toolbar > select { flex:1 0 100% }
+  .phone-invoice-options { display:grid; flex:1 0 100%; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+  .pwa-shell[data-layout=phone] .phone-invoice-options :is(select,button,input[type=date]) {
+    min-width:0; min-height:44px; width:100%; padding-inline:6px
+  }
+  .pwa-shell[data-layout=phone] .sales-filter-panel { max-height:min(48dvh,420px); overflow:auto; padding:10px }
+  .pwa-shell[data-layout=phone] .sales-filter-panel-head > div > span { display:none }
+  .pwa-shell[data-layout=phone] .sales-filter-grid { grid-template-columns:minmax(0,1fr); gap:8px }
+  .pwa-shell[data-layout=phone] .sales-filter-grid select { width:100%; min-width:0; min-height:44px; font-size:16px }
+
+  .pwa-shell[data-layout=phone] .catalog-shortcuts { display:block; padding:4px 8px; overflow:hidden }
+  .pwa-shell[data-layout=phone] .catalog-shortcuts nav {
+    display:flex; flex-wrap:nowrap; gap:4px; overflow-x:auto; scrollbar-width:none
+  }
+  .pwa-shell[data-layout=phone] .catalog-shortcuts nav button {
+    flex:none; min-height:44px; padding:4px 9px; font-size:13px; white-space:nowrap
+  }
+
+  .pwa-shell[data-layout=phone] .product-card-grid {
+    grid-template-columns:minmax(0,1fr); padding:0; gap:0; min-height:0; align-content:start
+  }
+  .pwa-shell[data-layout=phone] .product-card-grid .product-card {
+    display:grid; grid-template-columns:clamp(86px,26vw,118px) minmax(0,1fr);
+    grid-template-rows:auto 1fr auto; column-gap:10px; align-items:start;
+    padding:12px 10px 0; border:0; border-bottom:1px solid var(--line); border-radius:0
+  }
+  .pwa-shell[data-layout=phone] .product-card .product-card-media {
+    grid-area:1 / 1; aspect-ratio:1; height:auto; max-height:none; min-height:0; width:100%;
+    grid-template: minmax(0,1fr) / minmax(0,1fr); padding:0; border-radius:8px; background:white
+  }
+  .pwa-shell[data-layout=phone] .product-card .product-card-media > img {
+    min-height:0; min-width:0; width:100%; height:100%; object-fit:contain;
+    mix-blend-mode:normal; opacity:1; filter:none
+  }
+  .pwa-shell[data-layout=phone] .product-image-fallback { font-size:12px; text-align:center; color:#596577 }
+  .pwa-shell[data-layout=phone] .product-card .catalog-stock {
+    grid-area:2 / 1; position:static; min-height:44px; justify-self:center; box-shadow:none
+  }
+  .pwa-shell[data-layout=phone] .product-card .card-status { position:static; grid-area:3 / 1; justify-self:center }
+  .pwa-shell[data-layout=phone] .product-card-body { grid-area:1 / 2 / 4; min-width:0; padding:0 }
+  .pwa-shell[data-layout=phone] .product-card-title {
+    font-size:15px; margin:5px 0; min-height:0; max-height:none; -webkit-line-clamp:unset; overflow-wrap:anywhere
+  }
+  .pwa-shell[data-layout=phone] .product-card .card-price { margin:0; gap:2px 6px }
+  .pwa-shell[data-layout=phone] .card-price .sale-price { font-size:17px }
+  .phone-product-details { display:flex; align-items:center; flex-wrap:wrap; gap:0 6px }
+  .phone-product-details span[title] { display:flex }
+  .pwa-shell[data-layout=phone] .product-card-footer { grid-column:1/-1; padding:0; margin-top:4px; min-height:46px }
+  .pwa-shell[data-layout=phone] .product-card .card-selector {
+    top:auto; bottom:1px; left:0; width:44px; height:44px; opacity:1; border:0; background:none; box-shadow:none
+  }
+  .pwa-shell[data-layout=phone] .card-selector:focus-within { outline:2px solid var(--accent) }
+  .pwa-shell[data-layout=phone] .product-card-footer .card-actions { gap:0 }
+  .pwa-shell[data-layout=phone] .product-card-footer .card-actions .icon-button { width:44px; height:44px }
+  .pwa-shell[data-layout=phone] .product-card-footer .card-actions svg { width:19px; height:19px }
+}

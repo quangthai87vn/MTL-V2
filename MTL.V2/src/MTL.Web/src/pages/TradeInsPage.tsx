@@ -1,7 +1,9 @@
+import { usePhoneLayout } from '../mobile/layout'
+import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Settings2, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -14,6 +16,8 @@ import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from 
 
 
 export function TradeInsPage() {
+  const phone = usePhoneLayout()
+  const [filterOpen, setFilterOpen] = useState(false)
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
   const [status, setStatus] = useState('')
@@ -62,19 +66,29 @@ export function TradeInsPage() {
     <PageHeader eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
     {error && <div className="form-alert">{error.message}</div>}
 
+    <PhoneSummary label="Giá trị thu hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
     <section className="tradein-metrics">
       <article><span className="tradein-metric-icon red"><CircleDollarSign size={22} /></span><div><small>Tổng giá trị đã thu</small><strong>{currency.format(summary?.completedValue ?? 0)}</strong><p>Chỉ tính các phiếu đã hoàn tất</p></div></article>
       <article><span className="tradein-metric-icon green"><PackageOpen size={22} /></span><div><small>Giá trị thu hôm nay</small><strong>{currency.format(summary?.todayValue ?? 0)}</strong><p>Theo ngày thu trên phiếu</p></div></article>
       <article><span className="tradein-metric-icon amber"><Clock3 size={22} /></span><div><small>Phiếu đang xử lý</small><strong>{summary?.inProgressCount ?? 0}</strong><p>Đang kiểm tra hoặc thương lượng</p></div></article>
       <article><span className="tradein-metric-icon blue"><CheckCircle2 size={22} /></span><div><small>Phiếu đã hoàn tất</small><strong>{summary?.completedCount ?? 0}</strong><p>Đã xác nhận thu hàng</p></div></article>
     </section>
+    </PhoneSummary>
 
     <section className="panel tradein-browser">
       <div className="tradein-toolbar">
         <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
-        <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
-        <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
-        <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
+        {phone && <button type="button" className="secondary-button phone-trade-filter" aria-label="Bộ lọc thu hàng"
+          aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
+          <Settings2 size={18}/>{(status || from || to) && <b>{[status, from, to].filter(Boolean).length}</b>}
+        </button>}
+        {(!phone || filterOpen) && <>
+          <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
+          <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
+          <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
+          {phone && (status || from || to) && <button type="button" className="sales-filter-reset"
+            onClick={() => changeFilter(() => {setStatus('');setFrom('');setTo('')})}>Đặt lại bộ lọc</button>}
+        </>}
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
       </div>
       <div className="data-table-wrap">

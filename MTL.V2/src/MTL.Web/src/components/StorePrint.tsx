@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { MobileLayout } from '../mobile/layout'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, Printer } from 'lucide-react'
 import { api } from '../lib/api'
@@ -19,12 +20,24 @@ function useStation() {
   return useQuery({queryKey:['print-station'], queryFn:()=>api.get<Status>('/api/print/status'), retry:false, refetchInterval:10000})
 }
 
-function Progress({job}:{job:Job}) {
+function Progress({job,onClose,retry}:{job:Job;onClose?:()=>void;retry?:()=>void}) {
+  const mobile = useContext(MobileLayout) !== 'web'
+  const close = useEffectEvent(() => onClose?.())
   const query = useQuery({queryKey:['print-job',job.id], queryFn:()=>api.get<Job>('/api/print/jobs/'+job.id),
     initialData:job, refetchInterval:q=>['queued','claimed'].includes(q.state.data?.status ?? '') ? 1800 : false})
   const item = query.data
-  return <p role="status" className="station-message">{query.isError ? 'Chưa nhận được trạng thái. Kiểm tra máy in trước khi gửi lại.' :
-    <>{stages[item.status]} · {item.printer} {item.error}</>}</p>
+  const completed = mobile && !!onClose && !query.isError && item.status === 'spooled' && !item.error
+  useEffect(() => {
+    if (!completed) return
+    const dismiss = window.setTimeout(() => close(), 900)
+    return () => window.clearTimeout(dismiss)
+  }, [completed, job.id])
+  return <>
+    <p role="status" className="station-message">{query.isError ? 'Chưa nhận được trạng thái. Kiểm tra máy in trước khi gửi lại.' :
+      <>{stages[item.status]} · {item.printer} {item.error}</>}</p>
+    {retry && !query.isError && ['failed','expired'].includes(item.status) &&
+      <button type="button" className="secondary-button" onClick={retry}>Quay lại chọn tem</button>}
+  </>
 }
 
 function StationButtons({data,choose,airPrint=false}:{data:Status;choose:(kind:'a4'|'bill')=>void;airPrint?:boolean}) {
@@ -50,7 +63,7 @@ export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string
     <section className="modal-card save-print-dialog">
       <h3>In phiếu thu hàng</h3>
       <span>{receipt.number}</span>
-      {send.data ? <Progress job={send.data}/> : send.error ? <p role="alert">{send.error.message}</p>
+      {send.data ? <Progress job={send.data} onClose={onClose}/> : send.error ? <p role="alert">{send.error.message}</p>
         : send.isPending ? <p role="status">Đang chuyển lệnh in…</p>
         : station.isError ? <p role="alert">{station.error.message}</p>
         : !station.data ? <p role="status">Đang kiểm tra máy in…</p>
@@ -74,7 +87,7 @@ export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:'s
   return <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true">
     <section className="modal-card save-print-dialog">
       <h3>In tại cửa hàng · {names[kind]}</h3>
-      {result.data ? <Progress job={result.data}/> : <p>{result.error?.message ?? 'Đang chuyển lệnh in…'}</p>}
+      {result.data ? <Progress job={result.data} onClose={onClose}/> : <p>{result.error?.message ?? 'Đang chuyển lệnh in…'}</p>}
       <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
     </section>
   </div>
@@ -84,9 +97,13 @@ function useSend() {
   return useMutation({ mutationFn:(request:Request)=>api.post<Job>('/api/print/jobs',{...request,id:crypto.randomUUID()}), retry:false })
 }
 
-export function StoreLabels({ids,copies}:{ids:string[];copies:number}) {
+export function StoreLabels({ids,copies,onClose}:{ids:string[];copies:number;onClose:()=>void}) {
+  const mobile = useContext(MobileLayout) !== 'web'
   const {data}=useStation()
   const send=useSend()
+  if (mobile && send.data) return <section className="station-labels">
+    <Progress job={send.data} onClose={onClose} retry={send.reset}/>
+  </section>
   if (!data?.label) return null
   return <section className="station-labels">
     <button type="button" className="primary-button" disabled={!data.online||!data.barcode||send.isPending||ids.length*copies>100}

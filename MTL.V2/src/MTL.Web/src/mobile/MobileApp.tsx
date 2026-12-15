@@ -5,6 +5,7 @@ import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, 
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
+import { MobileLayout, useMobileLayout } from './layout'
 import { installEditorViewport } from './editorViewport'
 import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
@@ -185,7 +186,7 @@ class PageBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
 
 function AccountHeader({ user }: {user: UserSession}) {
   const dialog = useRef<HTMLDialogElement>(null)
-  return <div className="pwa-ui">
+  return <div className="pwa-ui pwa-account">
     <header className="pwa-header">
       <Logo companyId={user.companyId}/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
@@ -201,6 +202,7 @@ function AccountHeader({ user }: {user: UserSession}) {
 }
 
 function Workspace({ user }: {user: UserSession}) {
+  const layout = useMobileLayout()
   useEffect(installEditorViewport, [])
   const { pathname } = useLocation()
   const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
@@ -208,7 +210,7 @@ function Workspace({ user }: {user: UserSession}) {
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
   if (!section && tabs[0]) return <Navigate to={tabs[0].path} replace/>
   const Page = section?.Page
-  return <div className="pwa-shell">
+  return <MobileLayout value={layout}><div className="pwa-shell" data-layout={layout}>
     <AccountHeader user={user}/>
     {!section ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
       <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
@@ -225,7 +227,7 @@ function Workspace({ user }: {user: UserSession}) {
         <Icon size={22} aria-hidden="true"/>{label}
       </NavLink>)}
     </nav>}
-  </div>
+  </div></MobileLayout>
 }
 
 function SignedIn({ user }: {user: UserSession}) {

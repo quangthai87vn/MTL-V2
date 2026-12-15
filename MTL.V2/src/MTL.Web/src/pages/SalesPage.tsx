@@ -1,3 +1,5 @@
+import { usePhoneLayout } from '../mobile/layout'
+import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
@@ -43,6 +45,7 @@ import { api } from '../lib/api'
 import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, SalesOrderStatus, SalesPaymentSource, SalesSummary, ServiceType } from '../types'
 
 
+const invoiceRanges: Record<string,string> = { today:'Hôm nay', yesterday:'Hôm qua', week:'7 ngày qua', month:'Tháng này', custom:'Tùy chọn' }
 const tabs = { all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', completed:'Đã hoàn thành', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
 const desktopWidths:Record<string,number>={customer:203,completed:145,picked:145,status:224,total:132,paid:132,debt:128,method:156,creator:132,updated:146}
 const columns = {customer:'Khách hàng', purpose:'Nội dung', status:'Trạng thái', completed:'Hoàn thành sửa', picked:'Khách nhận máy', total:'Tổng tiền', paid:'Đã ghi nhận', debt:'Còn nợ', method:'Thanh toán', creator:'Người lập', updated:'Cập nhật'}
@@ -69,6 +72,7 @@ function actionName(invoice:SalesInvoice, archived:boolean) {
 }
 
 export function SalesPage() {
+  const phone = usePhoneLayout()
   const { user, hasPermission } = useAuth()
   const storageKey = 'invoice-list-v2:'+user?.companyId+':'+user?.id
   const reportInvoice = new URLSearchParams(window.location.search).get('invoice')
@@ -77,9 +81,9 @@ export function SalesPage() {
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {} } catch { return {} }
   })
   const [small,setSmall]=useState(()=>window.innerWidth<1680)
-  const [phone,setPhone]=useState(()=>window.innerWidth<768)
+  const [narrow,setNarrow]=useState(()=>window.innerWidth<768)
   useEffect(()=>{
-    function resize(){setSmall(window.innerWidth<1680);setPhone(window.innerWidth<768)}
+    function resize(){setSmall(window.innerWidth<1680);setNarrow(window.innerWidth<768)}
     window.addEventListener('resize',resize)
     return ()=>window.removeEventListener('resize',resize)
   },[])
@@ -110,7 +114,7 @@ export function SalesPage() {
   const [hidden,setHidden] = useState((saved.hidden ?? 'paid,creator,updated').split(',').filter(Boolean))
   const [quick,setQuick] = useState(['sale','repair','debt'].includes(saved.quick ?? '') ? 'all' : saved.quick || 'all')
   const [tableOnPhone,setTableOnPhone] = useState(saved.tableOnPhone === 'true')
-  const show = (key:string) => phone && !tableOnPhone
+  const show = (key:string) => narrow && !tableOnPhone
     ? ['customer','status','picked','total','debt','method','purpose'].includes(key)
     : !hidden.includes(key)
   const [range,setRange] = useState(saved.range || '')
@@ -298,6 +302,8 @@ export function SalesPage() {
   const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
   const lastItem = Math.min(page * pageSize, total)
   const filters = [
+    {value: phone ? range : '', label: range === 'custom' ? [from,to].filter(Boolean).join(' – ') || 'Tùy chọn' : invoiceRanges[range],
+      clear: () => { setRange(''); setFrom(''); setTo('') }},
     {value: waitingForSearch ? '' : lookup.label ?? '', label: lookup.label, clear: () => setSearch(lookup.term)},
     {value:recordView==='active'?'':recordView, label:({all:'Mọi phiếu',archived:'Lưu trữ',cancelled:'Đã hủy',returned:'Đã trả hàng'} as Record<string,string>)[recordView], clear:()=>{setRecordView('active');setQuick('all')}},
     {value:serviceTypeId,label:serviceTypesQuery.data?.find(s=>s.id===serviceTypeId)?.name || 'Loại dịch vụ',clear:()=>setServiceTypeId('')},
@@ -373,6 +379,17 @@ export function SalesPage() {
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
   }
 
+  const toolbarOptions = <>
+    <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
+    <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
+    <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
+      <option value="">Mọi ngày lập</option>
+      {Object.entries(invoiceRanges).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+    </select>
+    {range==='custom' && <><input type="date" aria-label="Từ ngày" value={from} max={to} onChange={e=>{setFrom(e.target.value);setPage(1)}}/><input type="date" aria-label="Đến ngày" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></>}
+    <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>
+  </>
+
   function deleteInvoice(invoice: SalesInvoiceDetails) {
     const question = invoice.archiveOnDelete
       ? `Hủy phiếu ${invoice.number} và chuyển vào Lưu trữ? Lịch sử doanh thu và kho sẽ được giữ nguyên.`
@@ -398,6 +415,7 @@ export function SalesPage() {
     {(summaryQuery.isError || invoicesQuery.isError || filterOptionsQuery.isError) && <div className="form-alert">{(summaryQuery.error ?? invoicesQuery.error ?? filterOptionsQuery.error)?.message}</div>}
 
     {receipt && <div role="status" className="pickup-receipt">{receipt}</div>}
+    <PhoneSummary label="Doanh thu hôm nay" value={summary ? currency.format(summary.invoiceTotalToday) : '…'}>
     <section className="invoice-metrics">
       {([
         ['done','Doanh thu hôm nay',currency.format(summary?.invoiceTotalToday ?? 0),CircleDollarSign],
@@ -409,9 +427,25 @@ export function SalesPage() {
         {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
         {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
     </section>
+    </PhoneSummary>
 
     <section className={'panel sales-browser invoice-index'+(compact?' compact':'')+(tableOnPhone?'':' phone-cards')}>
-      <div className="invoice-tabs-quick">
+      {phone ? <div className="phone-invoice-quick">
+        <select aria-label="Loại phiếu" value={type} onChange={e => selectType(e.target.value)}>
+          <option value="">Tất cả · {counts.data?.all ?? '…'}</option>
+          <option value="Sale">Bán hàng · {counts.data?.sale ?? '…'}</option>
+          <option value="Repair">Sửa chữa · {counts.data?.repair ?? '…'}</option>
+        </select>
+        <select aria-label="Lọc nhanh" value={quick} onChange={e => choose(e.target.value)}>
+          <option value="all">Trạng thái</option>
+          {(['received','working','pickup','late','completed','closed','archived'] as const).map(k =>
+            <option key={k} value={k}>{tabs[k]} · {counts.data?.[k] ?? '…'}</option>)}
+          {quick === 'done' && <option value="done">Doanh thu hôm nay</option>}
+          {quick === 'paid' && <option value="paid">Thực thu hôm nay</option>}
+          {quick === 'busy' && <option value="busy">Máy đang xử lý</option>}
+        </select>
+        <button type="button" aria-pressed={outstandingOnly} onClick={() => choose('debt')}>Còn nợ</button>
+      </div> : <div className="invoice-tabs-quick">
         <div role="group" aria-label="Loại phiếu">
           {(['all','sale','repair'] as const).map(key=><button key={key}
             aria-pressed={key==='all'?!type:type.toLowerCase()===key}
@@ -428,25 +462,19 @@ export function SalesPage() {
             {(['received','completed','closed','archived'] as const).map(key=><option key={key} value={key}>{tabs[key]} · {counts.data?.[key]??'…'}</option>)}
           </select>
         </div>
-      </div>
+      </div>}
       <div className="sales-toolbar">
-        <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, ngày lập (14/12, 12/2026), sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm hoặc ngày lập" title="Nhập ngày/tháng, ngày/tháng/năm hoặc tháng/năm. Có thể kết hợp với tên, SĐT hoặc sản phẩm." /></label>
-        <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>
-        <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>
-        <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
-          <option value="">Mọi ngày lập</option><option value="today">Hôm nay</option><option value="yesterday">Hôm qua</option><option value="week">7 ngày qua</option><option value="month">Tháng này</option><option value="custom">Tùy chọn</option>
-        </select>
-        {range==='custom' && <><input type="date" aria-label="Từ ngày" value={from} max={to} onChange={e=>{setFrom(e.target.value);setPage(1)}}/><input type="date" aria-label="Đến ngày" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></>}
-        <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>
-        <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
-        {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
+        <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder={phone ? "Mã phiếu, tên, SĐT, ngày…" : "Tìm mã phiếu, tên, SĐT, ngày lập (14/12, 12/2026), sản phẩm…"} aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm hoặc ngày lập" title="Nhập ngày/tháng, ngày/tháng/năm hoặc tháng/năm. Có thể kết hợp với tên, SĐT hoặc sản phẩm." /></label>
+        {phone ? showFilters && <div className="phone-invoice-options">{toolbarOptions}</div> : toolbarOptions}
+        <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-label="Bộ lọc hóa đơn" aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
+        {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters} aria-label="Xóa điều kiện"><RotateCcw size={phone ? 18 : 15} />{!phone && " Xóa điều kiện"}</button>}
         <span className="sales-total" role="status">{loadingList ? 'Đang tìm hóa đơn…' : invoices && <><strong>{total.toLocaleString('vi-VN')}</strong> hóa đơn</>}</span>
       </div>
       {!waitingForSearch && lookup.error && <div role="alert" className="form-alert">{lookup.error}</div>}
       {filters.length>0 && <div className="applied-filters">{filters.map(({value,label,clear},i)=>
         <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
       {range==='custom' && from && to && from>to && <div className="form-alert">Ngày kết thúc phải từ ngày bắt đầu.</div>}
-      {showColumns && <div className="invoice-columns">
+      {showColumns && (!phone || showFilters) && <div className="invoice-columns">
         <div role="group" aria-label="Bộ cột"><strong>Bộ cột</strong>
           <button onClick={()=>setHidden(['completed','creator','updated'])}>Bán hàng</button>
           <button onClick={()=>setHidden(['creator','updated'])}>Sửa chữa</button>
@@ -458,7 +486,7 @@ export function SalesPage() {
       {showFilters && <div className="sales-filter-panel" id="sales-filter-panel">
         <div className="sales-filter-panel-head">
           <div><strong>Bộ lọc hóa đơn</strong><span>Thu hẹp danh sách theo nghiệp vụ, nguồn tiền và người lập phiếu.</span></div>
-          {activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearAdvancedFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
+          {filters.length > 0 && <button type="button" className="sales-filter-reset" onClick={clearAdvancedFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}
         </div>
         <div className="sales-filter-grid">
           <label className="sales-filter-field"><span>Danh sách phiếu</span><div className="sales-filter"><select value={recordView} onChange={e => { setQuick('all');setRecordView(e.target.value); setPage(1) }}>
