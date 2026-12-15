@@ -1,4 +1,5 @@
 import { usePhoneLayout } from '../mobile/layout'
+import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
@@ -566,7 +567,9 @@ export function SalesPage() {
               <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench style={{color:'#b45309'}} size={14}/>:<FileText style={{color:'#2563eb'}} size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
-                {invoice.customerPhone&&<button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>}</td>}
+                {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone}>
+                  <button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>
+                </CustomerPhone>}</td>}
               {show('purpose')&&<td className="ic-purpose-cell">{repair&&<div className="repair-summary"><div className="repair-models" title={models}>
                 <b>{invoice.repairDeviceCount??invoice.machines?.length??0} máy</b> {models}
               </div>
@@ -679,7 +682,7 @@ export function SalesPage() {
       </form>}
       {panel.mode==='customer'&&<>
         <div className="client-tools">
-          <strong>{panel.row.customerPhone}</strong>
+          <strong><CustomerPhone number={panel.row.customerPhone}/></strong>
           <button onClick={async e=>{
             const b=e.currentTarget
             try{await navigator.clipboard.writeText(panel.row.customerPhone??'');b.textContent='Đã sao chép'}

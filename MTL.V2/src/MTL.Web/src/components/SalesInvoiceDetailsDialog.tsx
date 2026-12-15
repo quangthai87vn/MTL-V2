@@ -1,4 +1,5 @@
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
+import { CustomerPhone } from '../mobile/CustomerPhone'
 import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { Banknote, Building2, CalendarClock, CheckCircle2, CircleX, CreditCard, FileText, PackageCheck, Phone, ReceiptText, RotateCcw, Wrench } from 'lucide-react'
@@ -324,7 +325,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
       {invoiceQuery.isError && <div className="form-alert">{invoiceQuery.error.message}</div>}
       {invoiceQuery.isLoading && <div className="sales-details-loading">Đang tải hóa đơn…</div>}
       {invoice && <>
-        {drawer && <div className="ic-summary"><strong>{invoice.customerName} · {invoice.customerPhone}</strong>
+        {drawer && <div className="ic-summary"><strong>{invoice.customerName} · <CustomerPhone number={invoice.customerPhone}/></strong>
           {invoice.lines.map(line=><div key={line.id}><span>{line.quantity} × {line.productName}</span><b>{currency.format(line.lineTotal)}</b></div>)}
           <div>Tổng cộng <b>{currency.format(invoice.totalAmount)}</b></div>
           <div>Đã ghi nhận <b>{currency.format(invoice.paidAmount)}</b></div>
@@ -376,7 +377,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           </div>
         </details></section>}
         {!drawer && <div className="sales-details-overview">
-          <article><small>Khách hàng</small><strong>{invoice.customerName}</strong><span><Phone size={14} /> {invoice.customerPhone || 'Chưa có số điện thoại'}</span>{invoice.customerAddress && <span>{invoice.customerAddress}</span>}</article>
+          <article><small>Khách hàng</small><strong>{invoice.customerName}</strong><span><Phone size={14} /> <CustomerPhone number={invoice.customerPhone} icon={false}>{invoice.customerPhone || 'Chưa có số điện thoại'}</CustomerPhone></span>{invoice.customerAddress && <span>{invoice.customerAddress}</span>}</article>
           <article><small>Nghiệp vụ</small><strong>{invoice.type === 'Sale' ? 'Bán sản phẩm' : 'Tiếp nhận sửa chữa'}</strong>{invoice.type === 'Sale' ? <StatusBadge tone={salesOrderStatusTone(invoice.salesOrderStatus)}>{salesOrderStatusLabel(invoice.salesOrderStatus)}</StatusBadge> : <StatusBadge tone={repairStatusTone(invoiceRepairStatus)}>{repairStatusLabel(invoiceRepairStatus)}</StatusBadge>}</article>
           <article><small>Tổng hóa đơn</small><strong className="details-total">{currency.format(invoice.totalAmount)}</strong><span>Đã thanh toán: {currency.format(invoice.paidAmount)}</span></article>
           <article className={outstanding > 0 || scheduledAmount > 0 ? 'has-debt' : ''}><small>{invoice.isInstallment ? 'Banking đã lên lịch' : 'Còn phải thu'}</small><strong>{currency.format(invoice.isInstallment ? scheduledAmount : outstanding)}</strong>{nextScheduledPayment && <span><CalendarClock size={14} /> Dự kiến {dateTime.format(new Date(nextScheduledPayment.paidAtUtc))}</span>}</article>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, CircleAlert, Phone, RefreshCw, Search, SearchX, ShoppingBag, Wrench, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search, SearchX, ShoppingBag, Wrench, X } from 'lucide-react'
+import { CustomerPhone } from './CustomerPhone'
 import { apiFetch, ApiError } from '../lib/api'
 import { currency, formatDateTime } from '../lib/displayFormat'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
@@ -30,7 +31,7 @@ function Status({ order }: {order: SalesInvoice}) {
 function OrderCard({ order, open }: {order: SalesInvoice; open: () => void}) {
   const repair = order.type === 'Repair'
   const summary = order.repairDeviceModel || order.notes
-  return <button className="panel order-card" onClick={open}>
+  return <div className="panel order-card">
     <span className="row">
       <strong className={'reference ' + (repair ? 'repair' : '')}>
         {repair ? <Wrench size={16} aria-label="Sửa chữa"/> : <ShoppingBag size={16} aria-label="Bán hàng"/>}
@@ -40,24 +41,27 @@ function OrderCard({ order, open }: {order: SalesInvoice; open: () => void}) {
     </span>
     <span className="row order-contact">
       <strong className="customer">{order.customerName}</strong>
-      {order.customerPhone && <span className="phone">{order.customerPhone}</span>}
-      <ChevronRight size={19} className="muted"/>
+      {order.customerPhone && <CustomerPhone number={order.customerPhone} className="phone" icon={false}>
+        <span className="phone">{order.customerPhone}</span>
+      </CustomerPhone>}
+      <button type="button" className="order-open muted" aria-label={`Xem phiếu ${order.number} của ${order.customerName}`} onClick={open}>
+        <ChevronRight size={19}/>
+      </button>
     </span>
     {summary && <span className="summary">{summary}</span>}
     <span className="row card-bottom"><Status order={order}/><strong>{currency.format(order.totalAmount)}</strong></span>
-  </button>
+  </div>
 }
 
 function Invoice({ order }: {order: SalesInvoiceDetails}) {
   const repair = order.type === 'Repair'
   const devices = order.repairs?.length ? order.repairs : order.repair ? [order.repair] : []
-  const phone = order.customerPhone?.replace(/[^+0-9]/g, '')
   return <>
     <section className="panel">
       <div className="row"><b>{repair ? 'Sửa chữa' : 'Bán hàng'}</b><Status order={order}/></div>
       <div className="row order-contact">
         <h2 className="customer">{order.customerName}</h2>
-        {phone && <a className="call phone" href={'tel:' + phone}><Phone size={17}/>{order.customerPhone}</a>}
+        <CustomerPhone number={order.customerPhone} className="phone"/>
       </div>
       <div className="row separator"><span>Ngày lập</span>{formatDateTime(order.invoiceDateUtc)}</div>
       {order.deliveredAtUtc && <div className="row"><span>{repair ? 'Đã trả máy' : 'Đã giao hàng'}</span>{formatDateTime(order.deliveredAtUtc)}</div>}

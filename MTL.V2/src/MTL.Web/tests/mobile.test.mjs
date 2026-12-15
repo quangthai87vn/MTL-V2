@@ -2,6 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { ordersPath, searchTerm } from '../src/mobile/search.ts'
+import { dialHref } from '../src/mobile/dial.ts'
+
+test('customer calling preserves leading zero and international prefix, rejects ambiguous numbers', () => {
+  assert.equal(dialHref('0900.123.456'), 'tel:0900123456')
+  assert.equal(dialHref(' +84 900-123-456 '), 'tel:+84900123456')
+  assert.equal(dialHref('(0273) 123 4567'), 'tel:02731234567')
+  for (const value of [undefined, null, '', '—', '123', '*123#', '0900123456 / 0900654321', '0900123456 0900654321', '0900123456,123']) {
+    assert.equal(dialHref(value), null)
+  }
+})
 
 test('mobile employee search normalizes phone numbers and preserves invoice and product text', () => {
   assert.equal(searchTerm('+84 900 123 456'), '0900123456')

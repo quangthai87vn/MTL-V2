@@ -1,4 +1,5 @@
 import { usePhoneLayout } from '../mobile/layout'
+import { CustomerPhone } from '../mobile/CustomerPhone'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { ActivityButtons, CustomerActivityDialog, type Activity } from '../components/CustomerActivity'
@@ -158,11 +159,13 @@ export function CustomersPage() {
             <div className="person-cell">
               <span className="avatar light">{customer.fullName.slice(0, 1)}</span>
               <span><strong>{customer.fullName}</strong><small>{customer.code}</small></span>
-              {phone && customer.phone && <strong className="customer-phone">{customer.phone}</strong>}
+              {phone && customer.phone && <CustomerPhone number={customer.phone} className="customer-phone" icon={false}>
+                <strong className="customer-phone">{customer.phone}</strong>
+              </CustomerPhone>}
             </div>
             {phone && customer.email && <small className="table-subline">{customer.email}</small>}
           </td>
-          {!phone && <td data-label="Liên hệ"><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>}
+          {!phone && <td data-label="Liên hệ"><CustomerPhone number={customer.phone}><strong>{customer.phone || '—'}</strong></CustomerPhone>{customer.email && <small className="table-subline">{customer.email}</small>}</td>}
           <td data-label="Giao dịch"><ActivityButtons customer={customer} onOpen={setActivity} /></td>
           {!phone && <>
             <td data-label="Địa chỉ"><span className="customer-address-cell">{customer.address || '—'}</span></td>

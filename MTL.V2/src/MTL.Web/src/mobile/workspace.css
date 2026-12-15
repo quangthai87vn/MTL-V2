@@ -4,6 +4,15 @@
   :root { -webkit-text-size-adjust:100%; --pwa-tabs:calc(60px + env(safe-area-inset-bottom,0px)) }
   .pwa-shell { --pwa-top:calc(61px + env(safe-area-inset-top,0px)); padding-bottom:var(--pwa-tabs); min-height:100dvh }
   .pwa-account { position:sticky; top:0; z-index:13 }
+  .customer-call {
+    display:inline-flex; align-items:center; gap:5px; min-height:44px; max-width:100%;
+    color:var(--blue); font-size:15px; font-weight:650; font-variant-numeric:tabular-nums;
+    text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px;
+    overflow-wrap:anywhere; touch-action:manipulation
+  }
+  .customer-call svg { flex:none }
+  .client-cell .customer-call { margin-inline-start:8px }
+  .person-cell a.customer-call { margin-block:-10px; font-weight:700 }
   .pwa-ui .pwa-lookup .filters { top:var(--pwa-top); margin-top:0; padding-top:9px }
   .pwa-ui .pwa-header {
     padding:calc(8px + var(--safe)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));

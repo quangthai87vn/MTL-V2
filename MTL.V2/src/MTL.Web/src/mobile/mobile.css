@@ -77,11 +77,14 @@ label { display: block; font-weight: 600; font-size: 15px; margin: 0 0 8px 2px }
 .segments button[aria-pressed=true] { background: var(--active); color: var(--ink); box-shadow: 0 2px 5px rgb(0 0 0 / 11%); font-weight: 650 }
 .count { margin: 7px 1px 12px; font-size: 13px }
 .panel { background: var(--paper); box-shadow: var(--shadow); border-radius: 19px; margin-bottom: 13px; padding: 17px; overflow-wrap: anywhere }
-.order-card { display: block; width: 100%; text-align: left; color: inherit; font-weight: 400; font-size: 15px; animation: enter .2s ease-out }
+.order-card { position: relative; width: 100%; text-align: left; color: inherit; font-weight: 400; font-size: 15px; animation: enter .2s ease-out }
+/* The open button covers the card except for the separate call link. */
+.order-open::after { content: ""; position: absolute; inset: 0; border-radius: 19px }
+.order-card .customer-call { position: relative; z-index: 1 }
 .reference { color: var(--accent); font-size: 14px; text-align: left }
 .repair { color: var(--secondary) }
 time { font-size: 12px; flex: none }
-.order-contact { margin-top: 13px; gap: 6px }
+.order-card .order-contact { margin-top: 3px; gap: 6px }
 .order-contact .customer { flex: 1; min-width: 0; font-size: 18px; letter-spacing: -.3px; margin: 0; color: var(--accent) }
 .order-contact .phone { flex: none; max-width: 55%; margin-left: auto; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums }
 .summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 9px; font-size: 14px; line-height: 1.42 }
@@ -113,7 +116,6 @@ dialog li svg { vertical-align: middle; color: var(--accent) }
 .detail .row { font-size: 15px; margin-top: 10px; flex-wrap: wrap }
 .detail .row:first-child { margin-top: 0 }
 .detail .row > span:first-child { color: var(--secondary) }
-.detail .call { text-decoration: none }
 .detail p { font-size: 15px; white-space: pre-line }
 @media (display-mode: standalone) { .install { display: none } }
 @media (min-width: 650px) {

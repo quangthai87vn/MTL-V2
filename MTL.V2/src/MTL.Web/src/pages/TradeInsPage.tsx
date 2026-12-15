@@ -1,4 +1,5 @@
 import { usePhoneLayout } from '../mobile/layout'
+import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
@@ -101,7 +102,10 @@ export function TradeInsPage() {
             {listQuery.data?.items.map((receipt) => <tr key={receipt.id} className={`tradein-row is-${receipt.status.toLowerCase()}`} onClick={() => setEditId(receipt.id)}>
               <td data-label="Ngày thu">{dateFormat.format(new Date(receipt.receivedAtUtc))}</td>
               <td data-label="Phiếu thu"><strong>{receipt.number}</strong><small>{receipt.notes || 'Không có ghi chú'}</small></td>
-              <td data-label="Khách hàng"><strong>{receipt.customerName}</strong><small>{receipt.customerPhone || 'Chưa có SĐT'}{receipt.citizenId ? ` · CCCD ${receipt.citizenId}` : ''}</small></td>
+              <td data-label="Khách hàng"><strong>{receipt.customerName}</strong><small>
+                <CustomerPhone number={receipt.customerPhone}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
+                {receipt.citizenId ? ` · CCCD ${receipt.citizenId}` : ''}
+              </small></td>
               <td data-label="Hàng hóa thu"><strong>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</strong><small>{receipt.lineCount} dòng · {receipt.totalQuantity} sản phẩm</small></td>
               <td data-label="Trạng thái"><StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge></td>
               <td data-label="Tổng tiền thu" className="money">{currency.format(receipt.totalAmount)}</td>

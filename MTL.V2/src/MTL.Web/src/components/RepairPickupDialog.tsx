@@ -1,4 +1,5 @@
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
+import { CustomerPhone } from '../mobile/CustomerPhone'
 import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { PaymentHistory } from './PaymentHistory'
 import { useState } from 'react'
@@ -117,7 +118,7 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
     <header><h2 id="pickup-title">Trả máy cho khách</h2>
       <button className="icon-button" aria-label="Đóng" disabled={submit.isPending} onClick={onClose}><X size={19}/></button></header>
     {details.isError ? <p role="alert">{details.error.message}</p> : !invoice || details.isFetching ? <p>Đang kiểm tra phiếu…</p> : <>
-      <small>{invoice.number} · {invoice.customerPhone}</small>
+      <small>{invoice.number} · <CustomerPhone number={invoice.customerPhone}/></small>
       <strong>{invoice.customerName}</strong>
       <div className="pickup-grid"><div>
       <fieldset disabled={submit.isPending}>
