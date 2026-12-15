@@ -4,6 +4,42 @@
   .pwa-shell[data-layout=phone] .pwa-workspace:has(> :is(.product-browser,.customer-table-panel)) { height:auto }
   .pwa-shell[data-layout=phone] .pwa-workspace :is(.product-browser,.product-results,.customer-table-panel) { flex:none }
   .pwa-shell[data-layout=phone] .product-browser .pagination-bar :is(select,button) { min-height:44px }
+  .pwa-shell[data-layout=phone] .wordpress-editor-head .editor-head-actions {
+    margin-inline-start:auto; justify-content:flex-end; flex-wrap:wrap; max-width:100%
+  }
+  .pwa-shell[data-layout=phone] .customer-table .person-cell {
+    min-width:0; gap:8px; white-space:normal; overflow-wrap:anywhere
+  }
+  .pwa-shell[data-layout=phone] .person-cell strong { font-size:16px }
+  .pwa-shell[data-layout=phone] .person-cell .customer-phone {
+    flex:none; max-width:54%; margin-left:auto; align-self:flex-start; text-align:right;
+    font-size:clamp(17px,4.6vw,19px); font-variant-numeric:tabular-nums; color:var(--money)
+  }
+  /* A landscape phone can cross the desktop table breakpoint. */
+  @media (min-width:768px) {
+    .pwa-shell[data-layout=phone] .customer-table {
+      display:block; width:100%; min-width:0;
+      thead { display:none }
+      tbody { display:block }
+      tr {
+        display:grid; grid-template-columns:minmax(0,1fr) auto auto auto;
+        align-items:center; gap:6px 16px; padding:10px; border-bottom:1px solid var(--line)
+      }
+      tbody tr > td {
+        position:static; min-width:0; width:auto; height:auto; padding:0; box-shadow:none;
+        border:none; white-space:normal; overflow-wrap:anywhere
+      }
+      td:first-child { grid-column:1/-1 }
+      td:is(.money,.customer-last-purchase)::before {
+        content:attr(data-label); display:block; color:var(--muted); font:500 12px/1.5 system-ui
+      }
+      .icon-button { min-width:44px; min-height:44px }
+    }
+  }
+  @media (max-width:370px) {
+    .pwa-shell[data-layout=phone] .person-cell .avatar { display:none }
+    .pwa-shell[data-layout=phone] .wordpress-editor-head .editor-head-actions > * { padding-inline:6px }
+  }
   .phone-summary { min-width:0 }
   .phone-summary summary {
     display:flex; align-items:center; gap:8px; min-height:44px;
@@ -115,6 +151,7 @@
     .phone-filter-sheet footer button { padding-inline:6px }
   }
   @media (max-height:500px) {
+    .pwa-shell[data-layout=phone] .pwa-lookup .filters { position:static }
     .phone-page-head { display:flex; align-items:center; gap:10px; padding-block:5px }
     .phone-actions { flex:1.2 }
     .phone-search { flex:1 }

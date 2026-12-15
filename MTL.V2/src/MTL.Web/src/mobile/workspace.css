@@ -169,10 +169,8 @@
   .pwa-workspace .page-header p { display:none }
   .pwa-shell .pwa-workspace .page-actions button { border-radius:11px }
   .pwa-workspace .panel { border-radius:15px }
-  .pwa-shell .pwa-workspace .customer-table tbody tr > td:is(:nth-child(6),:nth-child(7),:nth-child(8),:nth-child(9)) { grid-column:auto }
-  .pwa-shell .pwa-workspace .customer-table .person-cell strong { font-size:16px }
+  .pwa-shell .pwa-workspace .customer-table tbody tr > td.customer-last-purchase { grid-column:auto; align-self:start }
   .pwa-shell .pwa-workspace .customer-table td:first-child::before { display:none }
-  .pwa-shell .pwa-workspace .customer-table td .date-cell { white-space:normal }
   .modal-backdrop:not(.product-editor-backdrop,.customer-editor-backdrop) {
     padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))
   }

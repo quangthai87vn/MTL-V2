@@ -17,6 +17,7 @@ import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 export function CustomersPage() {
   const phone = usePhoneLayout()
+  const columnCount = phone ? 5 : 10
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
   const [page, setPage] = useState(1)
@@ -143,22 +144,39 @@ export function CustomersPage() {
         </div>
       </div>
       </FilterSheet>}
-      <div className="data-table-wrap customer-table-wrap" aria-busy={searching} inert={search.trim() !== deferredSearch || query.isPlaceholderData}><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Giao dịch</th><th>Địa chỉ</th><th>CCCD</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody ref={resultsRef}>
-        {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
-        {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}
+      <div className="data-table-wrap customer-table-wrap" aria-busy={searching} inert={search.trim() !== deferredSearch || query.isPlaceholderData}><table className="data-table record-table customer-table"><thead><tr>
+        <th>Khách hàng</th>{!phone && <th>Liên hệ</th>}<th>Giao dịch</th>
+        {!phone && <><th>Địa chỉ</th><th>CCCD</th></>}
+        <th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th>
+        {!phone && <><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th></>}
+        <th>Thao tác</th>
+      </tr></thead><tbody ref={resultsRef}>
+        {query.isLoading && <tr><td colSpan={columnCount} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
+        {query.isError && <tr><td colSpan={columnCount} className="empty-cell">{query.error.message}</td></tr>}
         {query.data?.items.map((customer) => <tr key={customer.id} className={canManage ? 'customer-row-clickable' : undefined} onClick={() => openEditor(customer.id)} onKeyDown={(event) => { if (canManage && event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openEditor(customer.id) } }} tabIndex={canManage ? 0 : undefined}>
-          <td data-label="Khách hàng"><div className="person-cell"><span className="avatar light">{customer.fullName.slice(0, 1)}</span><span><strong>{customer.fullName}</strong><small>{customer.code}</small></span></div></td>
-          <td data-label="Liên hệ"><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>
+          <td data-label="Khách hàng">
+            <div className="person-cell">
+              <span className="avatar light">{customer.fullName.slice(0, 1)}</span>
+              <span><strong>{customer.fullName}</strong><small>{customer.code}</small></span>
+              {phone && customer.phone && <strong className="customer-phone">{customer.phone}</strong>}
+            </div>
+            {phone && customer.email && <small className="table-subline">{customer.email}</small>}
+          </td>
+          {!phone && <td data-label="Liên hệ"><strong>{customer.phone || '—'}</strong>{customer.email && <small className="table-subline">{customer.email}</small>}</td>}
           <td data-label="Giao dịch"><ActivityButtons customer={customer} onOpen={setActivity} /></td>
-          <td data-label="Địa chỉ"><span className="customer-address-cell">{customer.address || '—'}</span></td>
-          <td data-label="CCCD">{customer.citizenId || '—'}</td>
+          {!phone && <>
+            <td data-label="Địa chỉ"><span className="customer-address-cell">{customer.address || '—'}</span></td>
+            <td data-label="CCCD">{customer.citizenId || '—'}</td>
+          </>}
           <td data-label="Tổng mua" className="money">{currency.format(customer.totalSpent)}</td>
-          <td data-label="Lần mua gần nhất">{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : '—'}</td>
-          <td data-label="Nhân viên cập nhật"><span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span></td>
-          <td data-label="Thời gian cập nhật"><span className="date-cell">{customer.updatedAtUtc ? formatDateTime(customer.updatedAtUtc) : '—'}</span></td>
+          <td className="customer-last-purchase" data-label="Lần mua gần nhất">{customer.lastPurchaseAtUtc ? dateFormat.format(new Date(customer.lastPurchaseAtUtc)) : '—'}</td>
+          {!phone && <>
+            <td data-label="Nhân viên cập nhật"><span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span></td>
+            <td data-label="Thời gian cập nhật"><span className="date-cell">{customer.updatedAtUtc ? formatDateTime(customer.updatedAtUtc) : '—'}</span></td>
+          </>}
           <td data-label="Thao tác"><div className="row-actions">{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div></td>
         </tr>)}
-        {!query.isLoading && !query.isError && query.data?.items.length === 0 && <tr><td colSpan={10} className="empty-cell"><Users /> Chưa có khách hàng phù hợp.</td></tr>}
+        {!query.isLoading && !query.isError && query.data?.items.length === 0 && <tr><td colSpan={columnCount} className="empty-cell"><Users /> Chưa có khách hàng phù hợp.</td></tr>}
       </tbody></table></div>
       <div className="pagination-bar">
         <div className="pagination-summary"><span>Hiển thị <strong>{firstItem}–{lastItem}</strong> trên <strong>{total.toLocaleString('vi-VN')}</strong></span><label><span>Mỗi trang</span><select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1) }}><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label></div>

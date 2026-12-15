@@ -38,9 +38,9 @@ function OrderCard({ order, open }: {order: SalesInvoice; open: () => void}) {
       </strong>
       <time>{formatDateTime(order.invoiceDateUtc)}</time>
     </span>
-    <span className="row">
-      <span><strong className="customer">{order.customerName}</strong>
-        {order.customerPhone && <span className="muted phone">{order.customerPhone}</span>}</span>
+    <span className="row order-contact">
+      <strong className="customer">{order.customerName}</strong>
+      {order.customerPhone && <span className="phone">{order.customerPhone}</span>}
       <ChevronRight size={19} className="muted"/>
     </span>
     {summary && <span className="summary">{summary}</span>}
@@ -55,8 +55,10 @@ function Invoice({ order }: {order: SalesInvoiceDetails}) {
   return <>
     <section className="panel">
       <div className="row"><b>{repair ? 'Sửa chữa' : 'Bán hàng'}</b><Status order={order}/></div>
-      <h2>{order.customerName}</h2>
-      {phone && <a className="call" href={'tel:' + phone}><Phone size={17}/>{order.customerPhone}</a>}
+      <div className="row order-contact">
+        <h2 className="customer">{order.customerName}</h2>
+        {phone && <a className="call phone" href={'tel:' + phone}><Phone size={17}/>{order.customerPhone}</a>}
+      </div>
       <div className="row separator"><span>Ngày lập</span>{formatDateTime(order.invoiceDateUtc)}</div>
       {order.deliveredAtUtc && <div className="row"><span>{repair ? 'Đã trả máy' : 'Đã giao hàng'}</span>{formatDateTime(order.deliveredAtUtc)}</div>}
       {!devices.length && !order.deliveredAtUtc && order.expectedReturnAtUtc &&
@@ -76,14 +78,14 @@ function Invoice({ order }: {order: SalesInvoiceDetails}) {
       <h3>Sản phẩm và dịch vụ</h3>
       {order.lines.map(line => <div className="separator" key={line.id}>
         <strong>{line.productName}</strong>
-        <div className="row"><span>{line.quantity} {line.unitName}</span>{currency.format(line.lineTotal)}</div>
+        <div className="row"><span>{line.quantity} {line.unitName}</span><span className="money">{currency.format(line.lineTotal)}</span></div>
         {line.warrantyPeriod && <p>Bảo hành · {line.warrantyPeriod}</p>}
       </div>)}
     </section>}
     <section className="panel"><h3>Thanh toán</h3>
-      <div className="row separator"><span>Tổng cộng</span><strong>{currency.format(order.totalAmount)}</strong></div>
-      <div className="row"><span>Đã ghi nhận</span>{currency.format(order.paidAmount)}</div>
-      <div className="row"><span>Còn lại</span><strong className={order.outstandingAmount > 0 ? 'money' : ''}>{currency.format(order.outstandingAmount)}</strong></div>
+      <div className="row separator"><span>Tổng cộng</span><strong className="money">{currency.format(order.totalAmount)}</strong></div>
+      <div className="row"><span>Đã ghi nhận</span><span className="money">{currency.format(order.paidAmount)}</span></div>
+      <div className="row"><span>Còn lại</span><strong className="money">{currency.format(order.outstandingAmount)}</strong></div>
     </section>
     {order.notes && order.notes !== order.lines[0]?.productName && <section className="panel"><h3>Ghi chú</h3><p>{order.notes}</p></section>}
   </>
