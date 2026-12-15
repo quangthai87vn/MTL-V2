@@ -1,16 +1,55 @@
-import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useEffect, useRef, type ReactNode } from 'react'
+import { Search, Settings2, X } from 'lucide-react'
+import { usePhoneLayout } from '../mobile/layout'
+
+type PhoneTools = {
+  filterLabel: string
+  count: number
+  openFilters: () => void
+  search: string
+  placeholder: string
+  onSearch: (text: string) => void
+  loading: boolean
+  scanner?: ReactNode
+}
 
 export function PageHeader({
   eyebrow,
   title,
   description,
   actions,
+  phoneTools,
 }: {
   eyebrow: string
   title: string
   description: string
   actions?: ReactNode
+  phoneTools?: PhoneTools
 }) {
+  const phone = usePhoneLayout()
+  if (phone && phoneTools) {
+    const { filterLabel, count, openFilters, search, placeholder, onSearch, loading, scanner } = phoneTools
+    return <div className="phone-page-head">
+      <h1>{title}</h1>
+      <div className="phone-actions">
+        {actions}
+        <button type="button" className="secondary-button phone-filter-button" aria-label={filterLabel}
+          aria-haspopup="dialog" data-active={count > 0} onClick={openFilters}>
+          <Settings2 size={20}/>{count > 0 && <b>{count}</b>}
+        </button>
+      </div>
+      <div className="phone-search">
+        {loading ? <span className="search-spinner" role="status" aria-label="Đang tìm"/> : <Search size={19}/>}
+        <input type="search" enterKeyHint="search" aria-label={'Tìm ' + title.toLowerCase()} value={search}
+          placeholder={placeholder} onChange={e => {
+            onSearch(e.target.value)
+            if (window.scrollY > 0) window.scrollTo(0, 0)
+          }}/>
+        {scanner}
+      </div>
+    </div>
+  }
   return (
     <div className="page-header">
       <div>
@@ -21,5 +60,29 @@ export function PageHeader({
       {actions && <div className="page-actions">{actions}</div>}
     </div>
   )
+}
+
+// The same filter fields render inline on desktop and in a native modal on phones.
+export function FilterSheet({ title, close, reset, children }: {
+  title: string; close: () => void; reset: () => void; children: ReactNode
+}) {
+  const phone = usePhoneLayout()
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [phone])
+  if (!phone) return children
+  // Keep the sheet outside scrollable panels when the result list shrinks.
+  return createPortal(<dialog ref={ref} className="phone-filter-sheet" aria-label={title} onCancel={close}>
+    <header><strong>{title}</strong><button type="button" className="icon-button" aria-label="Đóng bộ lọc" onClick={close}><X size={20}/></button></header>
+    <div className="phone-filter-body">{children}</div>
+    <footer>
+      <button type="button" className="secondary-button" onClick={reset}>Đặt lại</button>
+      <button type="button" className="primary-button" onClick={() => { close(); window.scrollTo(0, 0) }}>Xem kết quả</button>
+    </footer>
+  </dialog>, document.body)
 }
 

@@ -27,7 +27,10 @@ export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
   </>
 }
 
-function ScanDialog({ onClose, onMatch }: { onClose: () => void; onMatch: (p: Product) => void }) {
+type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
+  | { onCode: (code: string) => void; onMatch?: never }
+
+export function ScanDialog({ onClose, onMatch, onCode }: ScanTarget & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
@@ -38,7 +41,12 @@ function ScanDialog({ onClose, onMatch }: { onClose: () => void; onMatch: (p: Pr
   const [looking, setLooking] = useState(false)
   const [candidate, setCandidate] = useState<Product>()
   const [choosing, setChoosing] = useState(false)
-  const match = useEffectEvent(onMatch)
+  const match = useEffectEvent((product: Product) => onMatch?.(product))
+  const lookupInCatalog = useEffectEvent((code: string) => {
+    if (!onCode) return false
+    onCode(code)
+    return true
+  })
   const close = useEffectEvent(onClose)
 
   useEffect(() => {
@@ -68,6 +76,7 @@ function ScanDialog({ onClose, onMatch }: { onClose: () => void; onMatch: (p: Pr
     }
     async function lookup(code: string) {
       stop()
+      if (lookupInCatalog(code)) return
       setLooking(true)
       setMessage('Đang tìm sản phẩm…')
       try {
@@ -152,7 +161,7 @@ function ScanDialog({ onClose, onMatch }: { onClose: () => void; onMatch: (p: Pr
     {error ? <p role="alert">{error}</p> : <p role="status">{message || (file ? 'Đang đọc ảnh…' : 'Đang mở camera…')}</p>}
     <footer>
       {(error || candidate || choosing) && <button type="button" className="secondary-button" onClick={() => restart()}>Quét lại</button>}
-      {candidate && <button type="button" className="primary-button" onClick={() => onMatch(candidate)}>Thêm vào phiếu</button>}
+      {candidate && onMatch && <button type="button" className="primary-button" onClick={() => onMatch(candidate)}>Thêm vào phiếu</button>}
       {!candidate && <button type="button" className="secondary-button" disabled={looking} onClick={() => {
         setChoosing(true)
         setError('')

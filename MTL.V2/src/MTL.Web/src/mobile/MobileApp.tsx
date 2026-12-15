@@ -184,11 +184,19 @@ class PageBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
   }
 }
 
-function AccountHeader({ user }: {user: UserSession}) {
+function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    if (!title) return
+    const update = () => setScrolled(window.scrollY > 12)
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    return () => window.removeEventListener('scroll', update)
+  }, [title])
   const dialog = useRef<HTMLDialogElement>(null)
   return <div className="pwa-ui pwa-account">
     <header className="pwa-header">
-      <Logo companyId={user.companyId}/>
+      <Logo companyId={user.companyId} title={scrolled ? title : undefined}/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
       </button>
@@ -211,7 +219,7 @@ function Workspace({ user }: {user: UserSession}) {
   if (!section && tabs[0]) return <Navigate to={tabs[0].path} replace/>
   const Page = section?.Page
   return <MobileLayout value={layout}><div className="pwa-shell" data-layout={layout}>
-    <AccountHeader user={user}/>
+    <AccountHeader user={user} title={layout === 'phone' && Page ? section?.label : undefined}/>
     {!section ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
       <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
       : !Page ? <div className="pwa-ui"><main className="pwa-lookup"><Orders user={user}/></main></div>

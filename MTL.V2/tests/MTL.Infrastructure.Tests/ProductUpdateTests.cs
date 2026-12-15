@@ -15,6 +15,37 @@ namespace MTL.Infrastructure.Tests;
 public sealed class ProductUpdateTests
 {
     [Fact]
+    public async Task Catalog_ReturnsLargePagesAndLooksUpSoldOutLabelsByExactSku()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var prefix = Guid.NewGuid().ToString("N")[..8];
+        scope.Db.Products.AddRange(Enumerable.Range(0, 201).Select(i => new Product
+        {
+            CompanyId = scope.CompanyId, Sku = $"{prefix}-{i:D3}", Name = "Laptop",
+            Availability = ProductAvailability.OutOfStock, TrackInventory = true, SalePrice = 5490000
+        }));
+        await scope.Db.SaveChangesAsync();
+        var controller = new ProductsController(scope.Db, scope.CurrentUser, new FailingWooSyncService());
+        async Task<PagedResult<ProductListItem>> List(int size, int page = 1, string? sku = null)
+        {
+            var result = await controller.GetAll(prefix, sort: "name_asc", page: page, pageSize: size, exactSku: sku);
+            return Assert.IsType<PagedResult<ProductListItem>>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        }
+
+        var first = await List(200);
+        Assert.Equal(200, first.Items.Count);
+        var last = Assert.Single((await List(200, 2)).Items);
+        Assert.DoesNotContain(first.Items, item => item.Id == last.Id);
+        Assert.Equal(201, (await List(500)).Items.Count);
+        Assert.Equal(500, (await List(501)).PageSize);
+        var scanned = Assert.Single((await List(100, sku: $"{prefix}-001")).Items);
+        Assert.Equal(ProductAvailability.OutOfStock, scanned.Availability);
+        Assert.Equal(5490000m, scanned.SalePrice);
+    }
+
+    [Fact]
     public async Task QuickStock_RejectsFutureDateAndPreservesDateForOldClients()
     {
         var fixture = await TestFixture.CreateAsync();

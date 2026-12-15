@@ -1,3 +1,4 @@
+import { usePhoneLayout } from '../mobile/layout'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { ActivityButtons, CustomerActivityDialog, type Activity } from '../components/CustomerActivity'
@@ -8,13 +9,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
-import { PageHeader } from '../components/PageHeader'
+import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
 import { api } from '../lib/api'
 import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 
 export function CustomersPage() {
+  const phone = usePhoneLayout()
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
   const [page, setPage] = useState(1)
@@ -109,19 +111,23 @@ export function CustomersPage() {
   }
 
   return <>
-    <PageHeader eyebrow="CRM" title="Khách hàng" description="Theo dõi mua hàng, sửa chữa và thu hàng. Chọn loại giao dịch để xem phiếu." actions={canManage && <>
-      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> Đồng bộ danh bạ</button>
-      <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button></>} />
+    <PageHeader phoneTools={{
+      filterLabel: 'Bộ lọc khách hàng', count: activeFilterCount, openFilters: () => setShowFilters(true),
+      search, placeholder: 'Tên, SĐT, CCCD, email…', onSearch: text => { setSearch(text); setPage(1) }, loading: searching,
+    }} eyebrow="CRM" title="Khách hàng" description="Theo dõi mua hàng, sửa chữa và thu hàng. Chọn loại giao dịch để xem phiếu." actions={canManage && <>
+      <button className="secondary-button" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> {phone ? 'Đồng bộ' : 'Đồng bộ danh bạ'}</button>
+      <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> {phone ? 'Thêm khách' : 'Thêm khách hàng'}</button></>} />
     {notice && <div className="form-success customer-save-notice"><CheckCircle2 size={18} /> {notice}</div>}
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
-      <div className="sales-toolbar customer-filter-toolbar">
+      {!phone && <div className="sales-toolbar customer-filter-toolbar">
         <label className="search-box sales-search">{searching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="customer-filter-panel"><Settings2 size={16} /><span>Bộ lọc CRM</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
         <span className="sales-total" role="status">{searching ? 'Đang tìm khách hàng…' : <><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</>}</span>
-      </div>
-      {showFilters && <div className="sales-filter-panel" id="customer-filter-panel">
+      </div>}
+      {showFilters && <FilterSheet title="Bộ lọc khách hàng" close={() => setShowFilters(false)} reset={clearFilters}>
+      <div className="sales-filter-panel" id="customer-filter-panel">
         <div className="sales-filter-panel-head"><div><strong>Phân nhóm và tìm khách hàng</strong><span>Mặc định hiển thị hồ sơ mới tạo gần nhất. Có thể kết hợp nhiều điều kiện.</span></div>{activeFilterCount > 0 && <button type="button" className="sales-filter-reset" onClick={clearFilters}><RotateCcw size={14} /> Đặt lại bộ lọc</button>}</div>
         <div className="sales-filter-grid customer-filter-grid">
           <label className="sales-filter-field"><span>Sắp xếp</span><div className="sales-filter"><select value={sort} onChange={(event) => { setSort(event.target.value); setPage(1) }}><option value="newest">Khách hàng mới nhất</option><option value="revenue-desc">Doanh thu cao nhất</option><option value="last-purchase-desc">Mua hàng gần nhất</option><option value="updated-desc">Cập nhật gần nhất</option><option value="name-asc">Tên A → Z</option></select><ChevronDown size={15} /></div></label>
@@ -135,7 +141,8 @@ export function CustomersPage() {
           <label className="sales-filter-field"><span>Lần mua từ ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseFrom} onChange={(event) => { setLastPurchaseFrom(event.target.value); setPage(1) }} /></label>
           <label className="sales-filter-field"><span>Lần mua đến ngày</span><input className="customer-filter-input" type="date" value={lastPurchaseTo} onChange={(event) => { setLastPurchaseTo(event.target.value); setPage(1) }} /></label>
         </div>
-      </div>}
+      </div>
+      </FilterSheet>}
       <div className="data-table-wrap customer-table-wrap" aria-busy={searching} inert={search.trim() !== deferredSearch || query.isPlaceholderData}><table className="data-table record-table customer-table"><thead><tr><th>Khách hàng</th><th>Liên hệ</th><th>Giao dịch</th><th>Địa chỉ</th><th>CCCD</th><th className="money-head">Tổng mua</th><th>Lần mua gần nhất</th><th>Nhân viên cập nhật</th><th>Thời gian cập nhật</th><th>Thao tác</th></tr></thead><tbody ref={resultsRef}>
         {query.isLoading && <tr><td colSpan={10} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
         {query.isError && <tr><td colSpan={10} className="empty-cell">{query.error.message}</td></tr>}

@@ -3,7 +3,7 @@
   /* Keep one page scroll on landscape phones, even past the desktop breakpoint. */
   .pwa-shell[data-layout=phone] .pwa-workspace:has(> :is(.product-browser,.customer-table-panel)) { height:auto }
   .pwa-shell[data-layout=phone] .pwa-workspace :is(.product-browser,.product-results,.customer-table-panel) { flex:none }
-  .pwa-shell[data-layout=phone] .pwa-workspace .product-toolbar { min-height:0 }
+  .pwa-shell[data-layout=phone] .product-browser .pagination-bar :is(select,button) { min-height:44px }
   .phone-summary { min-width:0 }
   .phone-summary summary {
     display:flex; align-items:center; gap:8px; min-height:44px;
@@ -24,45 +24,102 @@
     font-size:13px; font-weight:600; background:var(--surface); color:inherit; border-radius:8px
   }
   .phone-invoice-quick button[aria-pressed=true],
-  .phone-invoice-quick select:has(option:checked:not(:first-child)),
-  .phone-trade-filter[aria-expanded=true] { border-color:var(--accent); color:var(--accent-text) }
+  .phone-invoice-quick select:has(option:checked:not(:first-child)) { border-color:var(--accent); color:var(--accent-text) }
 
-  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-toolbar,.product-toolbar,.tradein-toolbar) {
-    display:flex; flex-flow:row wrap; gap:6px; padding:8px; align-items:center
+  .pwa-shell[data-layout=phone] .pwa-workspace { padding-top:0 }
+  .phone-page-head {
+    position:sticky; top:var(--pwa-top); z-index:10; flex:none;
+    display:grid; gap:8px; padding:8px 12px 10px; margin:0 -12px 10px;
+    background:var(--surface); border-bottom:1px solid var(--line)
   }
-  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-toolbar,.product-toolbar,.tradein-toolbar) > .search-box {
-    order:-1; flex:1 1 0; width:auto; min-width:0; height:44px; padding-inline:10px; gap:6px
+  .phone-page-head h1 { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .phone-actions { display:flex; gap:6px; min-width:0 }
+  .pwa-shell .phone-actions button {
+    flex:1 1 auto; min-width:0; min-height:44px; padding:6px; font-size:13px;
+    gap:5px; border-radius:10px; white-space:normal; line-height:1.15
   }
-  .pwa-shell[data-layout=phone] .pwa-workspace .search-box input { min-width:0; font-size:16px }
-  .pwa-shell[data-layout=phone] .product-toolbar .product-toolbar-right { flex:none; order:-1 }
-  .pwa-shell[data-layout=phone] .pwa-workspace :is(.product-total,.sales-total,.tradein-toolbar > span),
-  .pwa-shell[data-layout=phone] .sales-filter-toggle > span {
-    position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden
+  .pwa-shell .phone-actions .phone-filter-button { position:relative; flex:0 0 44px; margin-left:auto }
+  .phone-filter-button[data-active=true] { border-color:var(--accent); color:var(--accent-text) }
+  .phone-filter-button b {
+    position:absolute; top:-4px; right:-3px; min-width:18px; height:18px;
+    padding-inline:4px; background:var(--accent); color:white; border-radius:10px; font:700 11px/18px system-ui
   }
-  .pwa-shell[data-layout=phone] .pwa-workspace :is(.sales-filter-toggle,.sales-clear-filters,.phone-trade-filter) {
-    order:-1; flex:none; min-width:44px; min-height:44px; padding:6px; gap:3px; font-size:0
+  .phone-search {
+    display:flex; align-items:center; gap:8px; min-width:0; height:46px; padding-left:12px;
+    background:var(--canvas,#f4f5f8); color:var(--muted); border:1px solid var(--line); border-radius:11px
   }
-  .pwa-shell[data-layout=phone] :is(.sales-filter-toggle,.sales-clear-filters,.phone-trade-filter) svg {
-    width:19px; height:19px
+  .phone-search:focus-within { border-color:var(--accent) }
+  .phone-search > svg { flex:none }
+  .pwa-shell .phone-search input {
+    flex:1; width:0; min-width:0; height:100%; font-size:16px; padding:0 8px 0 0;
+    border:0; border-radius:0; background:transparent; color:var(--ink); outline:none; box-shadow:none
   }
-  .pwa-shell[data-layout=phone] :is(.sales-filter-toggle,.phone-trade-filter) b { font-size:12px }
-  .pwa-shell[data-layout=phone] .sales-filter-toggle .sales-filter-toggle-chevron { display:none }
-  .pwa-shell[data-layout=phone] .tradein-toolbar > select { flex:1 0 100% }
-  .phone-invoice-options { display:grid; flex:1 0 100%; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
-  .pwa-shell[data-layout=phone] .phone-invoice-options :is(select,button,input[type=date]) {
-    min-width:0; min-height:44px; width:100%; padding-inline:6px
+  .phone-search button {
+    display:grid; place-items:center; flex:none; min-height:44px; width:48px;
+    background:none; border:0; border-left:1px solid var(--line); color:var(--accent-text)
   }
-  .pwa-shell[data-layout=phone] .sales-filter-panel { max-height:min(48dvh,420px); overflow:auto; padding:10px }
-  .pwa-shell[data-layout=phone] .sales-filter-panel-head > div > span { display:none }
-  .pwa-shell[data-layout=phone] .sales-filter-grid { grid-template-columns:minmax(0,1fr); gap:8px }
-  .pwa-shell[data-layout=phone] .sales-filter-grid select { width:100%; min-width:0; min-height:44px; font-size:16px }
-
-  .pwa-shell[data-layout=phone] .catalog-shortcuts { display:block; padding:4px 8px; overflow:hidden }
-  .pwa-shell[data-layout=phone] .catalog-shortcuts nav {
-    display:flex; flex-wrap:nowrap; gap:4px; overflow-x:auto; scrollbar-width:none
+  :root[data-theme=dark] .phone-search { background:var(--surface) }
+  body:has(.phone-filter-sheet[open], .sale-scanner[open]) { overflow:hidden }
+  dialog.phone-filter-sheet {
+    width:min(100%,540px); max-width:100%; max-height:calc(100dvh - env(safe-area-inset-top) - 12px);
+    margin:auto auto 0; padding:0; border:0; border-radius:20px 20px 0 0;
+    color:var(--ink); background:var(--surface); overflow:hidden
   }
-  .pwa-shell[data-layout=phone] .catalog-shortcuts nav button {
-    flex:none; min-height:44px; padding:4px 9px; font-size:13px; white-space:nowrap
+  .phone-filter-sheet[open] { display:flex; flex-direction:column }
+  .phone-filter-sheet::backdrop { background:rgb(15 22 36 / 42%) }
+  .phone-filter-sheet > :is(header,footer) {
+    display:flex; align-items:center; justify-content:space-between; flex:none;
+    padding:8px 16px; gap:10px; font-size:18px
+  }
+  .phone-filter-sheet header { border-bottom:1px solid var(--line) }
+  .phone-filter-sheet header .icon-button { width:44px; height:44px }
+  .phone-filter-sheet footer {
+    border-top:1px solid var(--line); padding-bottom:calc(12px + env(safe-area-inset-bottom))
+  }
+  .phone-filter-sheet footer button { min-height:44px; flex:1 }
+  .phone-filter-body { overflow:auto; overscroll-behavior:contain; padding:12px 16px 16px }
+  .phone-filter-body .sales-filter-panel { max-height:none; overflow:visible; padding:0; border:0; background:none }
+  .phone-filter-sheet .sales-filter-panel-head { display:none }
+  .phone-filter-body .sales-filter-grid { grid-template-columns:minmax(0,1fr); gap:12px }
+  .phone-filter-body .sales-filter-field > span:first-child { font-size:12px }
+  .phone-filter-body .sales-filter-field { min-width:0; grid-column:1/-1 }
+  .phone-filter-sheet .phone-filter-body :is(select,input:not([type=checkbox])) {
+    font-size:16px;
+    min-height:44px; min-width:0; max-width:100%; width:100%; border:1px solid var(--line);
+    background:var(--surface); border-radius:9px; padding-inline:8px; color:inherit
+  }
+  .phone-filter-body .sales-filter select { padding-right:26px }
+  .phone-filter-body :is(.phone-invoice-options,.tradein-toolbar) {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0 14px; padding:0
+  }
+  .phone-filter-body .tradein-toolbar > select { grid-column:1/-1 }
+  .phone-filter-body button { min-height:44px }
+  .phone-filter-body .phone-invoice-options[data-cards=true] :is(.column-toggle,.table-density) { display:none }
+  .phone-filter-body .sales-catalog { margin-top:14px; width:100% }
+  .phone-filter-sheet .phone-invoice-quick { padding:0 }
+  .phone-filter-sheet .invoice-columns { flex-wrap:wrap }
+  .phone-filter-sheet .phone-filter-body .catalog-shortcuts { padding:0 0 10px; margin-bottom:12px }
+  .phone-filter-sheet .catalog-shortcuts nav {
+    display:flex; flex-wrap:wrap; gap:4px
+  }
+  .phone-filter-sheet .catalog-shortcuts nav button {
+    flex:auto; min-height:44px; padding:4px 9px; font-size:13px; white-space:nowrap
+  }
+  .pwa-shell[data-layout=phone] .product-card { content-visibility:auto; contain-intrinsic-size:auto 210px }
+  @media (max-width:389px) {
+    .phone-invoice-quick { grid-template-columns:repeat(2,minmax(0,1fr)) }
+    .phone-invoice-quick button { grid-column:1/-1 }
+  }
+  @media (max-width:359px) {
+    .phone-actions button:not(.phone-filter-button) svg { display:none }
+    .phone-filter-sheet footer button { padding-inline:6px }
+  }
+  @media (max-height:500px) {
+    .phone-page-head { display:flex; align-items:center; gap:10px; padding-block:5px }
+    .phone-actions { flex:1.2 }
+    .phone-search { flex:1 }
+    .phone-filter-sheet > :is(header,footer) { padding-block:4px }
+    .phone-filter-sheet footer { padding-bottom:max(4px,env(safe-area-inset-bottom)) }
   }
 
   .pwa-shell[data-layout=phone] .product-card-grid {

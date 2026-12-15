@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { squareIcon, useCompanyLogo } from '../lib/branding'
 
-export function Logo({ companyId }: {companyId?: string}) {
+export function Logo({ companyId, title = 'MTL TECHNOLOGY' }: {companyId?: string; title?: string}) {
   const logo = useCompanyLogo(companyId)
 
   useEffect(() => {
@@ -46,6 +46,6 @@ export function Logo({ companyId }: {companyId?: string}) {
     <img src={logo || '/mobile/icon-180.png'} alt="" onError={event => {
       if (event.currentTarget.src.startsWith('data:')) event.currentTarget.src = '/mobile/icon-180.png'
     }}/>
-    MTL TECHNOLOGY
+    {title}
   </strong>
 }

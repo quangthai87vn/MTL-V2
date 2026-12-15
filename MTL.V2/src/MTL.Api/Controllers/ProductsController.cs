@@ -118,7 +118,7 @@ public sealed class ProductsController(
         [FromQuery] string? exactSku = null)
     {
         page = Math.Max(page, 1);
-        pageSize = Math.Clamp(pageSize, 1, 100);
+        pageSize = Math.Clamp(pageSize, 1, 500);
 
         var query = db.Products.AsNoTracking();
         if (exactSku != null)
@@ -182,9 +182,9 @@ public sealed class ProductsController(
         };
 
         var total = await query.CountAsync(cancellationToken);
-        query = sort.ToLowerInvariant() switch
+        var ordered = sort.ToLowerInvariant() switch
         {
-            "updated" => query.OrderByDescending(x => x.UpdatedAtUtc).ThenBy(x => x.Id),
+            "updated" => query.OrderByDescending(x => x.UpdatedAtUtc),
             "oldest" => query.OrderBy(x => x.PublishedAtUtc ?? (x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null) ?? x.CreatedAtUtc).ThenBy(x => x.Name),
             "price_asc" => query.OrderBy(x => x.SalePrice).ThenBy(x => x.Name),
             "price_desc" => query.OrderByDescending(x => x.SalePrice).ThenBy(x => x.Name),
@@ -193,12 +193,16 @@ public sealed class ProductsController(
             _ => query.OrderByDescending(x => x.PublishedAtUtc ?? (x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null) ?? x.CreatedAtUtc).ThenBy(x => x.Name)
         };
 
-        var rows = await query
+        var rows = await ordered
+            .ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new
             {
-                Product = x,
+                x.Id, x.Sku, x.Name, x.Slug, x.SalePrice, x.RegularPrice, x.CostPrice,
+                x.StockQuantity, x.TrackInventory, x.Availability, x.Status, x.SyncState,
+                x.PrimaryImageUrl, x.Brand, x.CategoryName, x.TagsJson, x.WooCategoryId,
+                x.PublishedAtUtc, x.CreatedAtUtc, x.UpdatedAtUtc, x.ConcurrencyToken,
                 CategoryNames = x.CategoryAssignments.OrderBy(category => category.Name).Select(category => category.Name).ToList(),
                 WooProductId = x.WooLink != null ? (long?)x.WooLink.WooProductId : null,
                 WooPermalink = x.WooLink != null ? x.WooLink.WooPermalink : null,
@@ -206,29 +210,29 @@ public sealed class ProductsController(
             })
             .ToListAsync(cancellationToken);
         var items = rows.Select(row => new ProductListItem(
-            row.Product.Id,
-            row.Product.Sku,
-            row.Product.Name,
-            row.Product.Slug,
-            row.Product.SalePrice,
-            row.Product.RegularPrice,
-            row.Product.CostPrice,
-            row.Product.StockQuantity,
-            row.Product.TrackInventory,
-            row.Product.Availability,
-            row.Product.Status,
-            row.Product.SyncState,
-            row.Product.PrimaryImageUrl,
-            row.Product.Brand,
-            row.Product.CategoryName,
-            row.CategoryNames.Count > 0 ? row.CategoryNames : row.Product.CategoryName is null ? [] : [row.Product.CategoryName],
-            ProductTagCollection.Deserialize(row.Product.TagsJson),
-            row.Product.WooCategoryId,
+            row.Id,
+            row.Sku,
+            row.Name,
+            row.Slug,
+            row.SalePrice,
+            row.RegularPrice,
+            row.CostPrice,
+            row.StockQuantity,
+            row.TrackInventory,
+            row.Availability,
+            row.Status,
+            row.SyncState,
+            row.PrimaryImageUrl,
+            row.Brand,
+            row.CategoryName,
+            row.CategoryNames.Count > 0 ? row.CategoryNames : row.CategoryName is null ? [] : [row.CategoryName],
+            ProductTagCollection.Deserialize(row.TagsJson),
+            row.WooCategoryId,
             row.WooProductId,
             row.WooPermalink,
-            row.Product.PublishedAtUtc ?? row.WooCreatedAtUtc ?? row.Product.CreatedAtUtc,
-            row.Product.UpdatedAtUtc,
-            row.Product.ConcurrencyToken)).ToList();
+            row.PublishedAtUtc ?? row.WooCreatedAtUtc ?? row.CreatedAtUtc,
+            row.UpdatedAtUtc,
+            row.ConcurrencyToken)).ToList();
 
         return Ok(new PagedResult<ProductListItem>(items, total, page, pageSize));
     }

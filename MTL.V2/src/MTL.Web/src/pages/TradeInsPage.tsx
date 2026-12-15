@@ -3,12 +3,12 @@ import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Settings2, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
-import { PageHeader } from '../components/PageHeader'
+import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
 import { TradeInDialog } from '../components/TradeInDialog'
 import { api } from '../lib/api'
@@ -58,12 +58,21 @@ export function TradeInsPage() {
   }
   function changeFilter(action: () => void) { action(); setPage(1) }
 
+  const tradeFields = <>
+    <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
+    <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
+    <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
+  </>
   const summary = summaryQuery.data
   const totalPages = Math.max(1, Math.ceil((listQuery.data?.total ?? 0) / 50))
   const error = summaryQuery.error ?? listQuery.error ?? deleteMutation.error
 
   return <>
-    <PageHeader eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
+    <PageHeader phoneTools={{
+      filterLabel: 'Bộ lọc thu hàng', count: [status, from, to].filter(Boolean).length, openFilters: () => setFilterOpen(true),
+      search, placeholder: 'Mã phiếu, tên, SĐT, sản phẩm…', onSearch: text => changeFilter(() => setSearch(text)),
+      loading: search.trim() !== deferredSearch || listQuery.isFetching,
+    }} eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
     {error && <div className="form-alert">{error.message}</div>}
 
     <PhoneSummary label="Giá trị thu hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
@@ -76,21 +85,14 @@ export function TradeInsPage() {
     </PhoneSummary>
 
     <section className="panel tradein-browser">
-      <div className="tradein-toolbar">
+      {phone ? filterOpen && <FilterSheet title="Bộ lọc thu hàng" close={() => setFilterOpen(false)}
+        reset={() => changeFilter(() => {setStatus(''); setFrom(''); setTo('')})}>
+        <div className="tradein-toolbar">{tradeFields}</div>
+      </FilterSheet> : <div className="tradein-toolbar">
         <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
-        {phone && <button type="button" className="secondary-button phone-trade-filter" aria-label="Bộ lọc thu hàng"
-          aria-expanded={filterOpen} onClick={() => setFilterOpen(!filterOpen)}>
-          <Settings2 size={18}/>{(status || from || to) && <b>{[status, from, to].filter(Boolean).length}</b>}
-        </button>}
-        {(!phone || filterOpen) && <>
-          <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
-          <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
-          <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
-          {phone && (status || from || to) && <button type="button" className="sales-filter-reset"
-            onClick={() => changeFilter(() => {setStatus('');setFrom('');setTo('')})}>Đặt lại bộ lọc</button>}
-        </>}
+        {tradeFields}
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
-      </div>
+      </div>}
       <div className="data-table-wrap">
         <table className="data-table record-table tradein-table">
           <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th className="money-head">Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
