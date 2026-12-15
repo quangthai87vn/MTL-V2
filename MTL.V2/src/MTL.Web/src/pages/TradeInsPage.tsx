@@ -1,10 +1,10 @@
-import { usePhoneLayout } from '../mobile/layout'
+import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
-import { CheckCircle2, CircleDollarSign, Clock3, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
+import { CheckCircle2, CircleDollarSign, Clock3, Ellipsis, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -25,11 +25,13 @@ export function TradeInsPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [page, setPage] = useState(1)
-  const [showCreate, setShowCreate] = useState(false)
-  const [editId, setEditId] = useState<string | null>(null)
-  const [printing, setPrinting] = useState<TradeInReceipt | null>(null)
+  const launch = useMobileLaunch()
   const { hasPermission } = useAuth()
   const canManage = hasPermission('tradeins.manage')
+  const [showCreate, setShowCreate] = useState(!!launch && 'create' in launch && launch.create === 'trade' && canManage)
+  const [more, setMore] = useState<string>()
+  const [editId, setEditId] = useState<string | null>(null)
+  const [printing, setPrinting] = useState<TradeInReceipt | null>(null)
   const queryClient = useQueryClient()
   const summaryQuery = useQuery({ queryKey: ['trade-ins-summary'], queryFn: () => api.get<TradeInSummary>('/api/trade-ins/summary') })
   const listQuery = useQuery({
@@ -95,7 +97,29 @@ export function TradeInsPage() {
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
       </div>}
       <div className="data-table-wrap">
-        <table className="data-table record-table tradein-table">
+        {phone ? <table className="phone-trades" aria-label="Phiếu thu hàng">
+          <tbody ref={resultsRef}>
+            {listQuery.isLoading && <tr><td>Đang tải phiếu thu…</td></tr>}
+            {listQuery.data?.items.map(receipt => <tr key={receipt.id}><td>
+              <div className="trade-contact">
+                <button type="button" className="trade-open" onClick={()=>setEditId(receipt.id)}>{receipt.customerName}</button>
+                <CustomerPhone number={receipt.customerPhone} icon={false}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
+              </div>
+              <p>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</p>
+              <footer>
+                <time dateTime={receipt.receivedAtUtc}>{dateFormat.format(new Date(receipt.receivedAtUtc))}</time>
+                <strong>{currency.format(receipt.totalAmount)}</strong>
+                {canManage && <button type="button" className="icon-button" aria-label="Thao tác phiếu thu"
+                  aria-expanded={more === receipt.id} onClick={()=>setMore(more === receipt.id ? undefined : receipt.id)}><Ellipsis size={20}/></button>}
+              </footer>
+              {canManage && more === receipt.id && <div className="trade-actions">
+                <button className="secondary-button" onClick={()=>setPrinting(receipt)}><Printer size={16}/> In phiếu</button>
+                <button className="secondary-button danger" onClick={()=>remove(receipt)}><Trash2 size={16}/> Xóa phiếu</button>
+              </div>}
+            </td></tr>)}
+            {listQuery.data?.items.length === 0 && <tr><td>Chưa có phiếu thu phù hợp.</td></tr>}
+          </tbody>
+        </table> : <table className="data-table record-table tradein-table">
           <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th className="money-head">Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
           <tbody ref={resultsRef}>
             {listQuery.isLoading && <tr><td colSpan={9} className="empty-cell">Đang tải phiếu thu…</td></tr>}
@@ -121,7 +145,7 @@ export function TradeInsPage() {
             </tr>)}
             {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={9} className="empty-cell">Chưa có phiếu thu phù hợp.</td></tr>}
           </tbody>
-        </table>
+        </table>}
       </div>
       <div className="tradein-pagination"><span>Trang {page} / {totalPages}</span><div><button className="secondary-button" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Trước</button><button className="secondary-button" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Sau</button></div></div>
     </section>

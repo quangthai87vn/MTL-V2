@@ -1,11 +1,12 @@
 import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { MobileLayout } from '../mobile/layout'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Download, Printer } from 'lucide-react'
+import { Download, Printer, ScanBarcode } from 'lucide-react'
 import { api } from '../lib/api'
 import './storePrint.css'
 
-export type PrintMode = 'a4' | 'bill' | 'store-a4' | 'store-bill'
+type StoreMode = 'store-a4' | 'store-bill' | 'store-label'
+export type PrintMode = 'a4' | 'bill' | StoreMode
 type Kind = 'a4' | 'bill' | 'label'
 type Status = { online: boolean; invoice: boolean; tradeIn: boolean; label: boolean; a4: boolean; bill: boolean; barcode: boolean }
 type Routes = Record<Kind, string> & { allowReaders: boolean }
@@ -40,20 +41,24 @@ function Progress({job,onClose,retry}:{job:Job;onClose?:()=>void;retry?:()=>void
   </>
 }
 
-function StationButtons({data,choose,airPrint=false}:{data:Status;choose:(kind:'a4'|'bill')=>void;airPrint?:boolean}) {
+function StationButtons({data,choose,airPrint=false,repair=false}:{data:Status;choose:(kind:Kind)=>void;airPrint?:boolean;repair?:boolean}) {
   return <section className="station-choices">
     <strong>In tại cửa hàng</strong>
     {!data.online ? <p>MTL Print Agent đang ngoại tuyến</p> :
       <div>{(['a4','bill'] as const).map(kind=><button key={kind} type="button" className="secondary-button"
-        disabled={!data[kind]} onClick={()=>choose(kind)}><Printer size={16}/>{names[kind]}</button>)}</div>}
+        disabled={!data[kind]} onClick={()=>choose(kind)}><Printer size={16}/>{names[kind]}</button>)}
+        {repair && <button type="button" className="secondary-button repair-label-choice" disabled={!data.barcode}
+          onClick={()=>choose('label')}><ScanBarcode size={19}/>In tem dán máy · 50 × 30 mm</button>}
+      </div>}
+    {repair && data.online && !data.barcode && <p>Chưa chọn máy in mã vạch trong Cấu hình.</p>}
     {data.online && !data.a4 && !data.bill && <p>Chưa chọn máy in A4 hoặc bill trong Cấu hình.</p>}
     {airPrint && <strong>AirPrint / Trình duyệt</strong>}
   </section>
 }
 
-export function StoreChoices({choose}:{choose:(mode:'store-a4'|'store-bill')=>void}) {
+export function StoreChoices({choose,repair=false}:{choose:(mode:StoreMode)=>void;repair?:boolean}) {
   const {data} = useStation()
-  return data?.invoice ? <StationButtons data={data} airPrint choose={kind=>choose(kind==='a4'?'store-a4':'store-bill')}/> : null
+  return data?.invoice ? <StationButtons data={data} airPrint repair={repair} choose={kind=>choose(`store-${kind}`)}/> : null
 }
 
 export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string};onClose:()=>void}) {
@@ -74,8 +79,8 @@ export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string
   </div>
 }
 
-export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:'store-a4'|'store-bill'; onClose:()=>void}) {
-  const kind=mode==='store-a4'?'a4':'bill'
+export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:StoreMode; onClose:()=>void}) {
+  const kind=mode==='store-label'?'label':mode==='store-a4'?'a4':'bill'
   const result=useSend()
   const submit=result.mutate
   const sent=useRef(false)

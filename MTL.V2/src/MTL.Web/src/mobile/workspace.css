@@ -18,6 +18,23 @@
     padding:calc(8px + var(--safe)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
     background:var(--paper); border-bottom:1px solid var(--stroke)
   }
+  .pwa-ui .pwa-header { gap:2px; padding-inline:max(10px,env(safe-area-inset-left)) max(10px,env(safe-area-inset-right)) }
+  .pwa-header .logo { margin-right:auto; min-width:0; font-size:clamp(14px,4vw,18px) }
+  .pwa-header .logo img { flex:none }
+  .pwa-header .header-tool, .pwa-ui .header-sheet header button {
+    width:44px; flex:none; color:var(--ink); border-radius:50%
+  }
+  .pwa-header .header-tool:active { background:var(--input) }
+  .pwa-ui .header-sheet h3 { margin:0; font-size:20px }
+  .pwa-ui .header-sheet section > button {
+    width:100%; justify-content:flex-start; gap:14px; min-height:54px;
+    color:var(--ink); border-top:1px solid var(--stroke)
+  }
+  .header-sheet section > button svg { color:var(--accent) }
+  @media (max-width:379px) {
+    .pwa-header .logo img { width:32px; height:32px }
+    .pwa-header .logo { max-width:155px }
+  }
   .pwa-header .avatar { height:44px; color:var(--accent); flex:none }
   .pwa-ui .pwa-lookup { padding-block:1px 0; min-height:calc(100dvh - var(--pwa-top) - var(--pwa-tabs)) }
   .pwa-tabs {
@@ -178,7 +195,6 @@
   .pwa-workspace .page-header p { display:none }
   .pwa-shell .pwa-workspace .page-actions button { border-radius:11px }
   .pwa-workspace .panel { border-radius:15px }
-  .pwa-shell .pwa-workspace .customer-table tbody tr > td.customer-last-purchase { grid-column:auto; align-self:start }
   .pwa-shell .pwa-workspace .customer-table td:first-child::before { display:none }
   .modal-backdrop:not(.product-editor-backdrop,.customer-editor-backdrop) {
     padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))

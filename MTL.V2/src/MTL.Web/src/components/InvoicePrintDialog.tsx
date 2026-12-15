@@ -25,7 +25,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
   const wholeForm = title(machines)
 
   useEffect(() => {
-    if (!mode || mode==='store-a4' || mode==='store-bill' || !invoice) return
+    if (!mode || mode==='store-a4' || mode==='store-bill' || mode==='store-label' || !invoice) return
     let cancelled = false
     const logo = document.querySelector<HTMLImageElement>('.invoice-print-template img')
     Promise.allSettled([document.fonts.ready, logo?.decode()]).then(() => {
@@ -43,7 +43,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
     return () => window.removeEventListener('keydown', escape)
   }, [onClose])
 
-  if (mode==='store-a4' || mode==='store-bill') return <StoreInvoice mode={mode} invoiceId={invoiceId} onClose={onClose}/>
+  if (mode==='store-a4' || mode==='store-bill' || mode==='store-label') return <StoreInvoice mode={mode} invoiceId={invoiceId} onClose={onClose}/>
   if (!invoice) return <div className="modal-backdrop save-print-backdrop"><section className="modal-card save-print-dialog">
     <p>{query.error?.message ?? 'Đang tải phiếu…'}</p><button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
   </section></div>
@@ -51,7 +51,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
   return <div className="modal-backdrop save-print-backdrop no-print" role="dialog" aria-modal="true" aria-label="In phiếu" onMouseDown={event => { event.stopPropagation(); onClose() }}>
         <section className="modal-card save-print-dialog" onMouseDown={event => event.stopPropagation()}>
           <h3>{invoice.type === 'Sale' ? 'HOÁ ĐƠN BÁN HÀNG' : wholeForm}</h3>
-          <StoreChoices choose={printInvoice}/>
+          <StoreChoices choose={printInvoice} repair={invoice.type === 'Repair'}/>
           <div className="save-print-options">
             <button type="button" onClick={() => printInvoice('a4')}><Printer size={20} /> In A4</button>
             <button type="button" onClick={() => printInvoice('bill')}><ReceiptText size={20} /> In bill 80 mm</button>

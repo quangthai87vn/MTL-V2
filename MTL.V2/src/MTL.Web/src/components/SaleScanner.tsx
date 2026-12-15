@@ -30,7 +30,7 @@ export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
 type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
   | { onCode: (code: string) => void; onMatch?: never }
 
-export function ScanDialog({ onClose, onMatch, onCode }: ScanTarget & { onClose: () => void }) {
+export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; title?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
@@ -151,8 +151,8 @@ export function ScanDialog({ onClose, onMatch, onCode }: ScanTarget & { onClose:
     setFile(image)
     setAttempt(value => value + 1)
   }
-  return <dialog className="sale-scanner" ref={dialog} aria-label="Quét mã sản phẩm" onCancel={onClose}>
-    <header><strong>Quét mã sản phẩm</strong>
+  return <dialog className="sale-scanner" ref={dialog} aria-label={title} onCancel={onClose}>
+    <header><strong>{title}</strong>
       <button type="button" className="icon-button" aria-label="Đóng máy quét" onClick={onClose}><X size={20}/></button>
     </header>
     <div className="scan-window" hidden={!!error || !!file || looking || choosing}>

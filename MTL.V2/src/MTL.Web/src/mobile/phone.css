@@ -22,7 +22,7 @@
       thead { display:none }
       tbody { display:block }
       tr {
-        display:grid; grid-template-columns:minmax(0,1fr) auto auto auto;
+        display:grid; grid-template-columns:minmax(0,1fr) auto;
         align-items:center; gap:6px 16px; padding:10px; border-bottom:1px solid var(--line)
       }
       tbody tr > td {
@@ -30,15 +30,62 @@
         border:none; white-space:normal; overflow-wrap:anywhere
       }
       td:first-child { grid-column:1/-1 }
-      td:is(.money,.customer-last-purchase)::before {
-        content:attr(data-label); display:block; color:var(--muted); font:500 12px/1.5 system-ui
-      }
       .icon-button { min-width:44px; min-height:44px }
     }
   }
   @media (max-width:370px) {
     .pwa-shell[data-layout=phone] .person-cell .avatar { display:none }
     .pwa-shell[data-layout=phone] .wordpress-editor-head .editor-head-actions > * { padding-inline:6px }
+  }
+  .pwa-shell[data-layout=phone] {
+    .customer-table tbody tr > td[data-label="Thao tác"] {
+      display:flex; align-items:center; flex-wrap:wrap; gap:4px; padding-top:7px
+    }
+    .customer-spend { margin-right:auto; color:var(--muted); font-size:12px }
+    .customer-spend strong, .phone-trades footer strong {
+      display:block; color:var(--money); font-size:18px; line-height:1.35; font-weight:750
+    }
+    .customer-table .row-actions { margin-left:auto }
+    .tradein-browser { background:transparent; border:none; box-shadow:none; overflow:visible }
+    .tradein-browser .data-table-wrap:has(.phone-trades) { max-height:none; overflow:visible }
+    .phone-trades, .phone-trades tr, .phone-trades td { display:block; width:100%; min-width:0 }
+    .phone-trades tbody { display:grid; gap:10px; padding-block:8px }
+    .phone-trades td {
+      position:relative; background:var(--surface); border:1px solid var(--line);
+      padding:10px 14px 6px; border-radius:16px; overflow-wrap:anywhere; color:var(--ink)
+    }
+    .phone-trades :is(.trade-contact,footer,.trade-actions) { display:flex; gap:8px; align-items:center; justify-content:space-between }
+    .phone-trades button.trade-open {
+      padding:0; border:0; background:none; color:var(--ink); font-family:inherit; font-weight:700; font-size:17px; line-height:1.3;
+      text-align:left; min-width:0; min-height:44px; overflow-wrap:anywhere
+    }
+    .trade-open::after { content:""; position:absolute; inset:0; border-radius:16px }
+    .phone-trades p { font-size:15px; color:var(--muted); margin:3px 0 12px; line-height:1.4 }
+    .phone-trades footer { border-top:1px solid var(--line); min-height:48px; flex-wrap:wrap }
+    .phone-trades time { font-size:13px; color:var(--muted); margin-right:auto }
+    .phone-trades :is(a,footer button,.trade-actions button) { position:relative; min-height:44px }
+    .phone-trades footer button { width:44px; margin-right:-6px }
+    .trade-actions { padding-bottom:6px }
+    .trade-actions button { flex:1 }
+    :is(.trade-contact,.client-cell) .customer-call {
+      flex:none; max-width:54%; margin-left:auto; text-align:right; font-size:clamp(17px,4.6vw,19px);
+      color:var(--money); font-weight:700
+    }
+  }
+  @media (max-width:767px) {
+    .pwa-shell .invoice-index.phone-cards .sales-table tbody tr.sales-invoice-row {
+      > td.client-cell {
+        order:-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:0 6px
+      }
+      .client-cell .ic-link { font-size:16px; min-width:0; max-width:100%; overflow-wrap:anywhere }
+      .client-cell .client-count { grid-column:1; justify-self:start; margin:0 }
+      .client-cell .customer-call { grid-area:1/2; max-width:45vw; overflow-wrap:anywhere }
+      .client-cell .ic-link { text-align:left; justify-self:start }
+      > td.sales-actions-column { align-items:center; gap:4px; padding-top:6px }
+      .card-payment { margin-right:auto; min-width:0 }
+      .card-payment .ic-link { min-height:44px; white-space:normal; overflow-wrap:anywhere }
+      .card-payment .payment-method-badge { white-space:normal; max-width:100% }
+    }
   }
   .phone-summary { min-width:0 }
   .phone-summary summary {
@@ -185,7 +232,13 @@
     font-size:15px; margin:5px 0; min-height:0; max-height:none; -webkit-line-clamp:unset; overflow-wrap:anywhere
   }
   .pwa-shell[data-layout=phone] .product-card .card-price { margin:0; gap:2px 6px }
-  .pwa-shell[data-layout=phone] .card-price .sale-price { font-size:17px }
+  .pwa-shell[data-layout=phone] .product-card.is-out-of-stock .product-card-media > img {
+    filter:grayscale(.85); opacity:.52
+  }
+  .pwa-shell[data-layout=phone] .product-card .card-price { flex-wrap:wrap }
+  .pwa-shell[data-layout=phone] .product-card .card-price :is(.sale-price,del) {
+    font-size:17px; color:var(--money); font-weight:700; opacity:1; line-height:1.35
+  }
   .phone-product-details { display:flex; align-items:center; flex-wrap:wrap; gap:0 6px }
   .phone-product-details span[title] { display:flex }
   .pwa-shell[data-layout=phone] .product-card-footer { grid-column:1/-1; padding:0; margin-top:4px; min-height:46px }

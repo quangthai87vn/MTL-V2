@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, CircleAlert, RefreshCw, Search, SearchX, ShoppingBag, Wrench, X } from 'lucide-react'
+import { useMobileLaunch } from './layout'
 import { CustomerPhone } from './CustomerPhone'
 import { apiFetch, ApiError } from '../lib/api'
 import { currency, formatDateTime } from '../lib/displayFormat'
@@ -121,7 +122,8 @@ function Details({ id, user, close }: {id: string; user: UserSession; close: () 
 export function Orders({ user }: {user: UserSession}) {
   const [search, setSearch] = useState('')
   const [type, setType] = useState<SalesInvoiceType | ''>('')
-  const [selected, select] = useState<string>()
+  const launch = useMobileLaunch()
+  const [selected, select] = useState<string | undefined>(launch && 'invoice' in launch ? launch.invoice : undefined)
   const input = useRef<HTMLInputElement>(null)
   const normalized = search.trim()
   const deferred = useDebouncedSearch(normalized)

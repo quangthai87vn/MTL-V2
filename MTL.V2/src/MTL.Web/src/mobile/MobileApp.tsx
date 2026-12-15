@@ -1,11 +1,12 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { HashRouter, NavLink, Navigate, useLocation } from 'react-router-dom'
+import { HashRouter, NavLink, Navigate, useLocation, useNavigationType } from 'react-router-dom'
 import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Search, Share, SquarePlus, Users, X } from 'lucide-react'
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
-import { MobileLayout, useMobileLayout } from './layout'
+import { HeaderActions } from './HeaderActions'
+import { MobileLayout, MobileLaunch, useMobileLayout } from './layout'
 import { installEditorViewport } from './editorViewport'
 import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
@@ -197,6 +198,7 @@ function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
   return <div className="pwa-ui pwa-account">
     <header className="pwa-header">
       <Logo companyId={user.companyId} title={scrolled ? title : undefined}/>
+      <HeaderActions permissions={user.permissions}/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
       </button>
@@ -212,7 +214,9 @@ function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
 function Workspace({ user }: {user: UserSession}) {
   const layout = useMobileLayout()
   useEffect(installEditorViewport, [])
-  const { pathname } = useLocation()
+  const { pathname, state, key } = useLocation()
+  // Only a fresh shortcut can open a form. Back/forward and reload return to the list.
+  const launch = useNavigationType() === 'PUSH' ? state?.launch : undefined
   const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
   const section = tabs.find(tab => tab.path === pathname)
   useEffect(() => { window.scrollTo(0, 0) }, [pathname])
@@ -220,6 +224,7 @@ function Workspace({ user }: {user: UserSession}) {
   const Page = section?.Page
   return <MobileLayout value={layout}><div className="pwa-shell" data-layout={layout}>
     <AccountHeader user={user} title={layout === 'phone' && Page ? section?.label : undefined}/>
+    <MobileLaunch key={key} value={launch}>
     {!section ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
       <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
       : !Page ? <div className="pwa-ui"><main className="pwa-lookup"><Orders user={user}/></main></div>
@@ -230,6 +235,7 @@ function Workspace({ user }: {user: UserSession}) {
           </Suspense>
         </PageBoundary>
       </main></>}
+    </MobileLaunch>
     {tabs.length > 0 && <nav className="pwa-tabs" aria-label="Điều hướng chính">
       {tabs.map(({path, icon: Icon, label}) => <NavLink key={path} to={path} end>
         <Icon size={22} aria-hidden="true"/>{label}

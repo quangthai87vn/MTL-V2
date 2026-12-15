@@ -1,5 +1,5 @@
 import { ScanDialog } from '../components/SaleScanner'
-import { usePhoneLayout } from '../mobile/layout'
+import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
 import { MarketingLink } from '../components/MarketingLink'
@@ -44,9 +44,12 @@ type ViewMode = 'grid' | 'card'
 type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 
 export function ProductsPage() {
-  const [search, setSearch] = useState('')
+  const launch = useMobileLaunch()
+  const initialSku = launch && 'sku' in launch ? launch.sku : ''
+  const { hasPermission } = useAuth()
+  const [search, setSearch] = useState(initialSku)
   const [scanning, setScanning] = useState(false)
-  const [scannedSku, setScannedSku] = useState('')
+  const [scannedSku, setScannedSku] = useState(initialSku)
   const typedSearch = useDebouncedSearch(search.trim())
   const deferredSearch = scannedSku || typedSearch
   const phone = usePhoneLayout()
@@ -65,13 +68,13 @@ export function ProductsPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(100)
   const [showFilters, setShowFilters] = useState(false)
-  const [editorProductId, setEditorProductId] = useState<string | 'new' | null>(null)
+  const [editorProductId, setEditorProductId] = useState<string | 'new' | null>(
+    launch && 'create' in launch && launch.create === 'product' && hasPermission('products.manage') ? 'new' : null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const selectedProductsRef = useRef<Map<string, Product>>(new Map())
   const [labelProducts, setLabelProducts] = useState<Product[] | null>(null)
   const [saveNotice, setSaveNotice] = useState('')
   const [saveWarning, setSaveWarning] = useState('')
-  const { hasPermission } = useAuth()
   const queryClient = useQueryClient()
 
   const [more,setMore] = useState<Product | null>(null)
@@ -458,7 +461,7 @@ function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit,
         {phone && <div className="phone-product-details">{details}</div>}
       </div>
       <footer className="product-card-footer">{!phone && details}<span className="card-actions">
-        {canEdit && phone && <button type="button" className="icon-button" title="In tem" aria-label="In tem" onClick={() => onPrint(product)}><Printer size={18}/></button>}<MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
+        {canEdit && phone && <button type="button" className="icon-button" title="In tem" aria-label="In tem" onClick={() => onPrint(product)}><Printer size={18}/></button>}{!phone && <MarketingLink product={product.id}/>}{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }

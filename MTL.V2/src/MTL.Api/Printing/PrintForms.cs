@@ -12,6 +12,16 @@ public static class PrintForms
     private static string Date(DateTimeOffset date) => date.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", Vietnamese);
     public sealed record TradeInLine(string Name, decimal Quantity, string Unit, decimal Price, decimal Total);
 
+    public static string RepairCode(Guid id) => "R:" + id.ToString("N")[^10..].ToUpperInvariant();
+
+    public static PrintDocument RepairLabel(Guid id, string number, string customer, string? phone, int copies)
+    {
+        // The current agent draws a two-line heading above one prominent line.
+        var contact = string.IsNullOrWhiteSpace(phone) ? "Chưa có SĐT" : phone.Trim();
+        return new($"Tem sửa chữa · {number}", [],
+            [new PrintLabel($"{number} · {customer}", RepairCode(id), contact)], copies);
+    }
+
     public static PrintDocument TradeIn(string company, string number, DateTimeOffset received, TradeInReceiptStatus status,
         string customer, IReadOnlyList<TradeInLine> lines, decimal total)
     {

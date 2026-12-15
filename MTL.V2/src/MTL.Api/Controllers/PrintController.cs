@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MTL.Api.Printing;
 using MTL.Domain.Identity;
+using MTL.Domain.Sales;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
 
@@ -61,14 +62,39 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
 
     public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false, Guid? TradeInId = null);
 
+    // Existing 50 x 30 mm agents accept at most 12 Code 128-B characters.
+    private IQueryable<SalesInvoice> InvoiceMatches(string code)
+    {
+        var invoices = db.SalesInvoices.AsNoTracking().Where(x => x.CompanyId == Company);
+        if (code.Length != 12 || !code.StartsWith("R:", StringComparison.Ordinal) || !code.Skip(2).All(char.IsAsciiHexDigit))
+            return invoices.Where(x => x.Number == code);
+        var suffix = code[2..].ToLowerInvariant();
+        return invoices.Where(x => x.Number == code ||
+            (x.Type == SalesInvoiceType.Repair && x.Id.ToString().EndsWith(suffix)));
+    }
+
+    [Authorize, HttpGet("lookup")]
+    public async Task<IActionResult> Lookup([FromQuery] string code, CancellationToken ct)
+    {
+        if (!Can(Permissions.SalesRead) && !Can(Permissions.ProductsRead)) return Forbid();
+        if (string.IsNullOrWhiteSpace(code) || code.Length > 128 || code.Any(char.IsControl)) return BadRequest();
+        Guid[] matches = Can(Permissions.SalesRead)
+            ? await InvoiceMatches(code).Select(x => x.Id).Take(2).ToArrayAsync(ct) : [];
+        var product = Can(Permissions.ProductsRead) &&
+            await db.Products.AsNoTracking().AnyAsync(x => x.CompanyId == Company && x.Sku == code, ct);
+        return Ok(new { invoiceId = matches.Length == 1 ? (Guid?)matches[0] : null, ambiguous = matches.Length > 1, product });
+    }
+
     [Authorize, HttpPost("jobs")]
     public async Task<IActionResult> Submit(Order input, CancellationToken ct)
     {
         if (input.Kind is not ("a4" or "bill" or "label") || input.Id == Guid.Empty) return BadRequest();
         if (input.TradeInId.HasValue && (input.TradeInId == Guid.Empty || input.Test || input.Kind == "label" ||
             input.InvoiceId.HasValue || input.Products != null || input.Copies != 1)) return BadRequest();
+        var repairLabel = input.Kind == "label" && input.InvoiceId.HasValue;
+        if (repairLabel && (input.Test || input.Products != null || input.Copies is < 1 or > 100)) return BadRequest();
         bool Authorized(PrintState state) => input.Test ? Can(Permissions.SettingsManage)
-            : input.TradeInId.HasValue ? CanPrintTradeIn : Allowed(input.Kind, state);
+            : input.TradeInId.HasValue ? CanPrintTradeIn : Allowed(repairLabel ? "a4" : input.Kind, state);
         if (!spool.Use(Company, (s, _) => Authorized(s))) return Forbid();
         PrintDocument document;
         if (input.Test)
@@ -90,6 +116,17 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             var companyName = await db.Companies.Where(c => c.Id == Company).Select(c => c.Name).SingleAsync(ct);
             document = PrintForms.TradeIn(companyName, receipt.Number, receipt.ReceivedAtUtc, receipt.Status,
                 receipt.FullName, receipt.Lines, receipt.TotalAmount);
+        }
+        else if (repairLabel)
+        {
+            var repair = await db.SalesInvoices.AsNoTracking()
+                .Where(x => x.CompanyId == Company && x.Id == input.InvoiceId && x.Type == SalesInvoiceType.Repair)
+                .Select(x => new { x.Id, x.Number, x.CustomerName, x.CustomerPhone }).SingleOrDefaultAsync(ct);
+            if (repair == null) return NotFound();
+            var code = PrintForms.RepairCode(repair.Id);
+            if (await InvoiceMatches(code).AnyAsync(x => x.Id != repair.Id, ct))
+                return Conflict(new { message = "Mã tem trùng phiếu khác. Vui lòng tra cứu bằng số phiếu." });
+            document = PrintForms.RepairLabel(repair.Id, repair.Number, repair.CustomerName, repair.CustomerPhone, input.Copies);
         }
         else if (input.Kind == "label")
         {

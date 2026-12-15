@@ -5,7 +5,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using MTL.Api.Controllers;
 using MTL.Api.Printing;
+using MTL.Domain.Catalog;
 using MTL.Domain.Identity;
+using MTL.Domain.Sales;
+using System.Text.Json;
 using MTL.Domain.TradeIns;
 using MTL.Infrastructure.Identity;
 using MTL.Infrastructure.Persistence;
@@ -14,6 +17,7 @@ using Xunit;
 
 namespace MTL.Infrastructure.Tests;
 
+[Collection(FinancialPostgresCollection.Name)]
 public class PrintSpoolTests
 {
     private readonly Guid company = Guid.NewGuid();
@@ -42,6 +46,10 @@ public class PrintSpoolTests
             var controller = new PrintController(config, new EphemeralDataProtectionProvider(), staff, db) {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }
             };
+            var label = new PrintController.Order(Guid.NewGuid(), "label", Guid.NewGuid(), null);
+            Assert.IsType<BadRequestResult>(await controller.Submit(label with { Products = [Guid.NewGuid()] }, default));
+            Assert.IsType<BadRequestResult>(await controller.Submit(label with { Test = true }, default));
+            Assert.IsType<BadRequestResult>(await controller.Submit(label with { Copies = 101 }, default));
             var order = new PrintController.Order(Guid.NewGuid(), "bill", null, null, TradeInId: Guid.NewGuid());
             Assert.IsType<ForbidResult>(await controller.Submit(order, default));
             identity.AddClaim(new Claim("permission", Permissions.TradeInsManage));
@@ -50,6 +58,83 @@ public class PrintSpoolTests
             Assert.IsType<BadRequestResult>(await controller.Submit(order with { Test = true }, default));
         }
         finally { dir.Delete(true); }
+    }
+
+    [PostgresFact]
+    public async Task Printed_repair_label_opens_the_saved_invoice_only_with_sales_access()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(PostgresTestEnvironment.GetRequiredConnectionString()).Options;
+        await using var setup = new AppDbContext(options, new Staff(null, null));
+        var tenant = await setup.Companies.Select(x => x.Id).FirstAsync();
+        var staff = new Staff(tenant, actor);
+        await using var db = new AppDbContext(options, staff);
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var invoice = new SalesInvoice {
+            CompanyId = tenant, Type = SalesInvoiceType.Repair, Number = "SC20261214-002",
+            CustomerName = "Khách thử", CustomerPhone = "0900123456"
+        };
+        var sale = new SalesInvoice { CompanyId = tenant, Number = "HD20261214-001", CustomerName = "Khách thử" };
+        db.SalesInvoices.AddRange(invoice, sale);
+        db.Products.Add(new Product { CompanyId = tenant, Sku = "WOO-7201", Name = "Máy thử" });
+        await db.SaveChangesAsync();
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+                { ["DataProtection:KeysPath"] = dir.FullName }).Build();
+            var provider = new EphemeralDataProtectionProvider();
+            var queue = new PrintSpool(config, provider);
+            queue.Use(tenant, (s, now) => {
+                s.Seen = now;
+                s.Printers = ["TEST"];
+                s.Routes = new(Label: "TEST");
+                return true;
+            });
+            var identity = new ClaimsIdentity("test");
+            var controller = new PrintController(config, provider, staff, db) {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) } }
+            };
+            async Task<JsonElement> Lookup(string code) =>
+                JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(await controller.Lookup(code, default)).Value);
+            var order = new PrintController.Order(Guid.NewGuid(), "label", invoice.Id, null);
+            Assert.IsType<ForbidResult>(await controller.Lookup(invoice.Number, default));
+            identity.AddClaim(new Claim("permission", Permissions.ProductsRead));
+            identity.AddClaim(new Claim("permission", Permissions.ProductsManage));
+            Assert.True((await Lookup("WOO-7201")).GetProperty("product").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, (await Lookup(invoice.Number)).GetProperty("invoiceId").ValueKind);
+            Assert.IsType<ForbidResult>(await controller.Submit(order, default));
+            identity.AddClaim(new Claim("permission", Permissions.SalesRead));
+            Assert.Equal(sale.Id, (await Lookup(sale.Number)).GetProperty("invoiceId").GetGuid());
+            Assert.IsType<ForbidResult>(await controller.Submit(order, default));
+            identity.AddClaim(new Claim("permission", Permissions.SalesManage));
+            Assert.IsType<NotFoundResult>(await controller.Submit(order with { InvoiceId = sale.Id }, default));
+            Assert.IsType<OkObjectResult>(await controller.Submit(order, default));
+            var work = Assert.IsType<PrintWork>(queue.Use(tenant, (s, now) => s.Claim(now)));
+            var label = Assert.Single(work.Document.Labels);
+            Assert.Equal(invoice.Id, (await Lookup(label.Sku)).GetProperty("invoiceId").GetGuid());
+
+            sale.Number = label.Sku;
+            await db.SaveChangesAsync();
+            var duplicate = await Lookup(label.Sku);
+            Assert.True(duplicate.GetProperty("ambiguous").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, duplicate.GetProperty("invoiceId").ValueKind);
+            Assert.IsType<ConflictObjectResult>(await controller.Submit(order with { Id = Guid.NewGuid() }, default));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
+    public void Repair_label_fits_existing_agent_and_only_encodes_the_reference()
+    {
+        var id = Guid.Parse("f2b4d8e1-2606-4d8f-9a0c-b6ce5f04a117");
+        var doc = PrintForms.RepairLabel(id, "SC20261214-002", "Anh Thành", "0900123456", 2);
+        var label = Assert.Single(doc.Labels);
+        Assert.Equal("R:CE5F04A117", label.Sku);
+        Assert.Equal("SC20261214-002 · Anh Thành", label.Name);
+        Assert.Equal("0900123456", label.Price);
+        Assert.Equal(2, doc.Copies);
+        Assert.DoesNotContain("0900123456", doc.Reference);
     }
 
     [Theory]

@@ -1,4 +1,4 @@
-import { usePhoneLayout } from '../mobile/layout'
+import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
@@ -115,6 +115,7 @@ export function SalesPage() {
   const [hidden,setHidden] = useState((saved.hidden ?? 'paid,creator,updated').split(',').filter(Boolean))
   const [quick,setQuick] = useState(['sale','repair','debt'].includes(saved.quick ?? '') ? 'all' : saved.quick || 'all')
   const [tableOnPhone,setTableOnPhone] = useState(saved.tableOnPhone === 'true')
+  const phoneCard = phone && narrow && !tableOnPhone
   const show = (key:string) => narrow && !tableOnPhone
     ? ['customer','status','picked','total','debt','method','purpose'].includes(key)
     : !hidden.includes(key)
@@ -166,7 +167,7 @@ export function SalesPage() {
     setHistoryPage(1)
     setHistoryFilter("all")
     appointment.reset()
-    if(mode==='date') setDue(new Date(new Date(row.expectedReturnAtUtc || Date.now()).getTime()+7*3600000).toISOString().slice(0,16))
+    if(mode==='date') setDue(new Date(new Date(row.expectedReturnAtUtc || now).getTime()+7*3600000).toISOString().slice(0,16))
     setPanel({row,mode})
   }
   const [search, setSearch] = useState(saved.search||'')
@@ -189,7 +190,10 @@ export function SalesPage() {
   const [showFilters, setShowFilters] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(Number(saved.pageSize)||25)
-  const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(null)
+  const launch = useMobileLaunch()
+  const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(
+    launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')
+      ? launch.create : null)
   const [showManagement, setShowManagement] = useState(false)
   const [activeInvoice, setDocument] = useState<{
     id: string
@@ -554,12 +558,14 @@ export function SalesPage() {
               const models = invoice.machines?.map(machine=>machine.model).join(' · ') || invoice.repairDeviceModel
               const purpose = repair ? (invoice.notes===models ? '' : invoice.notes) : invoice.notes || 'Bán sản phẩm'
               const manage = canEditInvoice(invoice)
+              const payment = show('method') && <button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button>
               return <tr key={invoice.id} onClick={event=>{
                 if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,label,[role="button"]')) return
                 if (window.getSelection()?.isCollapsed !== false) openInvoice(invoice)
               }} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)} ${overdue?"is-late":""}`}>
               <td className="sales-actions-column">
-                <button className="icon-button" title={manage?'Chỉnh sửa':'Xem'} onClick={()=>openInvoice(invoice)}>{manage?<Pencil size={16}/>:<Eye size={16}/>}</button>
+                {phoneCard ? <div className="card-payment">{payment}</div> :
+                  <button className="icon-button" title={manage?'Chỉnh sửa':'Xem'} onClick={()=>openInvoice(invoice)}>{manage?<Pencil size={16}/>:<Eye size={16}/>}</button>}
                 <button className="icon-button" title="In phiếu" onClick={()=>setPrinting({id:invoice.id})}><Printer size={16}/></button>
                 <button className="icon-button" aria-label={'Thao tác khác '+invoice.number} onClick={()=>inspect(invoice,'menu')}><MoreHorizontal size={17}/></button>
                 {pickup && !show('status') && <button className="pickup-link" onClick={()=>startPickup(invoice)}>Trả máy</button>}
@@ -567,7 +573,7 @@ export function SalesPage() {
               <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench style={{color:'#b45309'}} size={14}/>:<FileText style={{color:'#2563eb'}} size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
-                {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone}>
+                {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone} icon={!phoneCard}>
                   <button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>
                 </CustomerPhone>}</td>}
               {show('purpose')&&<td className="ic-purpose-cell">{repair&&<div className="repair-summary"><div className="repair-models" title={models}>
@@ -594,7 +600,7 @@ export function SalesPage() {
               </td>}
               {show('paid')&&<td className="ic-paid invoice-money">{currency.format(invoice.paidAmount)}</td>}
               {show('debt')&&<td data-label="Còn nợ" className="ic-debt">{invoice.outstandingAmount>0?<button className="ic-link invoice-money" onClick={()=>pickup?startPickup(invoice):inspect(invoice,'collect')}>{currency.format(invoice.outstandingAmount)}</button>:'—'}</td>}
-              {show('method')&&<td data-label="Thanh toán" className="ic-method"><button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button></td>}
+              {!phoneCard && payment && <td data-label="Thanh toán" className="ic-method">{payment}</td>}
               {show('creator')&&<td className="ic-creator">{invoice.createdByName}</td>}
               {show('updated')&&<td className="ic-updated" title={formatDateTime(invoice.updatedAtUtc)}>{relativeTime(invoice.updatedAtUtc,now)}{invoice.updatedByName&&<small style={{display:'block'}}>{invoice.updatedByName}</small>}</td>}
             </tr>})}

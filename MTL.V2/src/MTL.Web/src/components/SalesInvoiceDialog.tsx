@@ -1138,7 +1138,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <span className="eyebrow accent">LƯU VÀ IN PHIẾU</span>
       <h3>Chọn loại máy in</h3>
       <p>Hệ thống sẽ lưu phiếu trước, sau đó mở hộp thoại in để chọn đúng máy in.</p>
-      <StoreChoices choose={saveAndPrint}/>
+      <StoreChoices choose={saveAndPrint} repair={invoiceType === 'Repair'}/>
       <div className="save-print-options">
         <button type="button" onClick={() => saveAndPrint('a4')}><Printer size={24} /><span><strong>In A4</strong><small>Máy in văn phòng · Khổ A4</small></span></button>
         <button type="button" onClick={() => saveAndPrint('bill')}><ReceiptText size={24} /><span><strong>In bill</strong><small>Máy in nhiệt · Khổ 80mm</small></span></button>
