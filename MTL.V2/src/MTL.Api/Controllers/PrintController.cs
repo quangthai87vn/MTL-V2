@@ -1,0 +1,130 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using MTL.Api.Printing;
+using MTL.Domain.Identity;
+using MTL.Infrastructure.Identity;
+using MTL.Infrastructure.Persistence;
+
+namespace MTL.Api.Controllers;
+
+[ApiController, Route("api/print"), ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class PrintController(IConfiguration config, IDataProtectionProvider protection, ICurrentUser user, AppDbContext db) : ControllerBase
+{
+    private readonly PrintSpool spool = new(config, protection);
+    private Guid Company => user.CompanyId ?? throw new UnauthorizedAccessException();
+    private Guid Actor => user.UserId ?? throw new UnauthorizedAccessException();
+    private bool Can(string permission) => User.HasClaim("permission", permission);
+    private bool Allowed(string kind, PrintState state) => Can(kind == "label" ? Permissions.ProductsRead : Permissions.SalesRead)
+        && ((kind != "label" && state.Routes.AllowReaders) || Can(kind == "label" ? Permissions.ProductsManage : Permissions.SalesManage) || Can(Permissions.SettingsManage));
+
+    [Authorize, HttpGet("status")]
+    public IActionResult Status() => spool.Use(Company, (s, now) => Ok(new {
+        online = s.Online(now), invoice = Allowed("a4", s), label = Allowed("label", s),
+        a4 = s.Printers.Contains(s.Routes.A4), bill = s.Printers.Contains(s.Routes.Bill),
+        barcode = s.Printers.Contains(s.Routes.Label)
+    }));
+
+    [Authorize(Policy = Permissions.SettingsManage), HttpGet("settings")]
+    public IActionResult Settings() => spool.Use(Company, (s, now) => Ok(new {
+        online = s.Online(now), s.Seen, s.Machine, s.Printers, s.Routes,
+        history = s.Jobs.Take(40).Select(j => j.Summary()).ToArray()
+    }));
+
+    [Authorize(Policy = Permissions.SettingsManage), HttpPost("pair")]
+    public IActionResult Pair()
+    {
+        var token = Company.ToString("N") + "." + Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        return spool.Use(Company, (_, _) => Ok(new { token }), newKey: token);
+    }
+
+    [Authorize(Policy = Permissions.SettingsManage), HttpPut("settings")]
+    public IActionResult Save(PrintRoutes routes) => spool.Use<IActionResult>(Company, (s, now) => {
+        if (!s.Online(now) || new[] { routes.A4, routes.Bill, routes.Label }.Any(p => p != "" && !s.Printers.Contains(p)))
+            return BadRequest(new { message = "Chỉ chọn máy in mà Agent vừa báo có trên Windows." });
+        s.Routes = routes;
+        return NoContent();
+    });
+
+    public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false);
+
+    [Authorize, HttpPost("jobs")]
+    public async Task<IActionResult> Submit(Order input, CancellationToken ct)
+    {
+        if (input.Kind is not ("a4" or "bill" or "label") || input.Id == Guid.Empty) return BadRequest();
+        if (input.Test ? !Can(Permissions.SettingsManage) : !spool.Use(Company, (s, _) => Allowed(input.Kind, s))) return Forbid();
+        PrintDocument document;
+        if (input.Test)
+        {
+            document = new("TEST", [new("MTL TECHNOLOGY", "title"), new("IN THỬ · " + input.Kind.ToUpperInvariant(), "bold"),
+                new("Kiểm tra tiếng Việt • 123.456 đ")], [new("MTL • In thử", "MTL-123", "123.456 đ")]);
+        }
+        else if (input.Kind == "label")
+        {
+            if (input.Products is not { Length: > 0 and <= 100 } ids || input.Copies is < 1 or > 100 || ids.Length * input.Copies > 100)
+                return BadRequest(new { message = "Chọn từ 1 đến 100 tem cho mỗi lần in." });
+            var products = await db.Products.AsNoTracking().Where(x => x.CompanyId == Company && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.Name, x.Sku, x.SalePrice }).ToDictionaryAsync(x => x.Id, ct);
+            if (products.Count != ids.Length) return NotFound();
+            if (products.Values.Any(x => string.IsNullOrWhiteSpace(x.Sku) || x.Sku.Length > 12 || x.Sku.Any(c => c < ' ' || c > '~')))
+                return BadRequest(new { message = "Tem 50 × 30 mm cần SKU từ 1 đến 12 ký tự ASCII để quét rõ." });
+            var labels = ids.Select(id => products[id]).Select(x => new PrintLabel(x.Name, x.Sku,
+                x.SalePrice > 0 ? PrintForms.Money(x.SalePrice) : "Liên hệ")).ToArray();
+            document = new($"{labels.Length * input.Copies} tem · {labels[0].Sku}", [], labels, input.Copies);
+        }
+        else
+        {
+            if (input.InvoiceId is not Guid id) return BadRequest();
+            // Use the same tenant-scoped invoice projection as the existing print view.
+            var sales = ActivatorUtilities.CreateInstance<SalesController>(HttpContext.RequestServices);
+            sales.ControllerContext = ControllerContext;
+            var result = await sales.GetById(id, ct);
+            if (result.Result is not OkObjectResult { Value: SalesInvoiceDetails invoice }) return NotFound();
+            document = PrintForms.Invoice(invoice);
+        }
+        try
+        {
+            return spool.Use<IActionResult>(Company, (s, now) => {
+                if (!input.Test && !Allowed(input.Kind, s)) return Forbid();
+                return Ok(s.Queue(input.Id, Actor, User.Identity?.Name ?? user.Email ?? Actor.ToString(), input.Kind, document, now).Summary());
+            });
+        }
+        catch (PrintConflict e) { return Conflict(new { message = e.Message }); }
+    }
+
+    [Authorize, HttpGet("jobs/{id:guid}")]
+    public IActionResult Job(Guid id) => spool.Use<IActionResult>(Company, (s, _) =>
+        s.Jobs.Find(j => j.Id == id && (j.Actor == Actor || Can(Permissions.SettingsManage))) is { } job
+            ? Ok(job.Summary()) : NotFound());
+
+    public sealed record Poll(string Machine, string[] Printers, Guid? Done = null, string? Error = null);
+    // No cookie authorization on this endpoint. A dedicated random device token is required.
+    [HttpPost("poll"), AllowAnonymous, IgnoreAntiforgeryToken, RequestSizeLimit(16384)]
+    public IActionResult PollAgent(Poll request)
+    {
+        var header = Request.Headers.Authorization.ToString();
+        if (header.Length != 104 || !header.StartsWith("Bearer ", StringComparison.Ordinal) ||
+            !Guid.TryParseExact(header.AsSpan(7, 32), "N", out var company) || header[39] != '.') return Unauthorized();
+        if (request.Machine.Length is 0 or > 80 || request.Printers.Length > 50 ||
+            request.Printers.Any(p => string.IsNullOrWhiteSpace(p) || p.Length > 200)) return BadRequest();
+        try
+        {
+            return spool.Use<IActionResult>(company, (s, now) => {
+                if (!s.Seen.HasValue || now - s.Seen >= TimeSpan.FromSeconds(8)) s.Seen = now;
+                s.Machine = request.Machine;
+                s.Printers = request.Printers.Distinct().ToArray();
+                if (request.Done is Guid id)
+                {
+                    var job = s.Jobs.Find(j => j.Id == id);
+                    if (job?.Status is "claimed" or "unknown")
+                        job.Finish(request.Error == null ? "spooled" : "failed", request.Error?[..Math.Min(200, request.Error.Length)]);
+                    return NoContent();
+                }
+                return s.Claim(now) is { } work ? Ok(work) : NoContent();
+            }, agent: header[7..]);
+        }
+        catch (UnauthorizedAccessException) { return Unauthorized(); }
+    }
+}

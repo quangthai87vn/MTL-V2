@@ -1,0 +1,125 @@
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Printer } from 'lucide-react'
+import { api } from '../lib/api'
+import './storePrint.css'
+
+export type PrintMode = 'a4' | 'bill' | 'store-a4' | 'store-bill'
+type Kind = 'a4' | 'bill' | 'label'
+type Status = { online: boolean; invoice: boolean; label: boolean; a4: boolean; bill: boolean; barcode: boolean }
+type Routes = Record<Kind, string> & { allowReaders: boolean }
+type Settings = { machine: string; online: boolean; seen?: string; printers: string[]; routes: Routes; history: Job[] }
+type Job = { id:string; status:string; error?:string; reference:string; printer:string; operator:string; created:string }
+type Request = { kind:Kind; invoiceId?:string; test?:boolean; products?:string[]; copies?:number }
+const names = { a4:'A4', bill:'Bill 80 mm', label:'Tem mã vạch 50 × 30 mm' }
+const stages:Record<string,string> = { queued:'Đang chờ máy in', claimed:'Agent đã nhận lệnh', spooled:'Đã chuyển cho Windows',
+  expired:'Quá hạn, chưa chuyển lệnh', unknown:'Chưa rõ kết quả. Kiểm tra máy in trước khi in lại.', failed:'In lỗi' }
+
+function useStation() {
+  return useQuery({queryKey:['print-station'], queryFn:()=>api.get<Status>('/api/print/status'), retry:false, refetchInterval:10000})
+}
+
+function Progress({job}:{job:Job}) {
+  const query = useQuery({queryKey:['print-job',job.id], queryFn:()=>api.get<Job>('/api/print/jobs/'+job.id),
+    initialData:job, refetchInterval:q=>['queued','claimed'].includes(q.state.data?.status ?? '') ? 1800 : false})
+  const item = query.data
+  return <p role="status" className="station-message">{query.isError ? 'Chưa nhận được trạng thái. Kiểm tra máy in trước khi gửi lại.' :
+    <>{stages[item.status]} · {item.printer} {item.error}</>}</p>
+}
+
+export function StoreChoices({choose}:{choose:(mode:'store-a4'|'store-bill')=>void}) {
+  const {data} = useStation()
+  if (!data?.invoice) return null
+  return <section className="station-choices">
+    <strong>In tại cửa hàng</strong>
+    {!data.online ? <p>MTL Print Agent đang ngoại tuyến</p> :
+      <div>{(['a4','bill'] as const).map(kind=><button key={kind} type="button" className="secondary-button"
+        disabled={!data[kind]} onClick={()=>choose(kind==='a4'?'store-a4':'store-bill')}><Printer size={16}/>{names[kind]}</button>)}</div>}
+    <strong>AirPrint / Trình duyệt</strong>
+  </section>
+}
+
+export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:'store-a4'|'store-bill'; onClose:()=>void}) {
+  const kind=mode==='store-a4'?'a4':'bill'
+  const result=useSend()
+  const submit=result.mutate
+  const sent=useRef(false)
+  useEffect(()=>{
+    if (sent.current) return
+    sent.current=true
+    submit({kind,invoiceId})
+  },[kind,invoiceId,submit])
+  return <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true">
+    <section className="modal-card save-print-dialog">
+      <h3>In tại cửa hàng · {names[kind]}</h3>
+      {result.data ? <Progress job={result.data}/> : <p>{result.error?.message ?? 'Đang chuyển lệnh in…'}</p>}
+      <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
+    </section>
+  </div>
+}
+
+function useSend() {
+  return useMutation({ mutationFn:(request:Request)=>api.post<Job>('/api/print/jobs',{...request,id:crypto.randomUUID()}), retry:false })
+}
+
+export function StoreLabels({ids,copies}:{ids:string[];copies:number}) {
+  const {data}=useStation()
+  const send=useSend()
+  if (!data?.label) return null
+  return <section className="station-labels">
+    <button type="button" className="primary-button" disabled={!data.online||!data.barcode||send.isPending||ids.length*copies>100}
+      onClick={()=>send.mutate({kind:'label',products:ids,copies})}>
+      <Printer size={16}/>In mã vạch tại cửa hàng
+    </button>
+    <small>{!data.online?'Agent ngoại tuyến':!data.barcode?'Chưa chọn máy in tem':ids.length*copies>100?'Tối đa 100 tem':'Code 128 theo SKU · 50 × 30 mm'}</small>
+    {send.data && <Progress job={send.data}/>}
+    {send.error && <p role="alert">{send.error.message}</p>}
+  </section>
+}
+
+export function PrintSettings({onSaved}:{onSaved:()=>void}) {
+  const path='/api/print/settings'
+  const station=useQuery({queryKey:['print-settings'],queryFn:()=>api.get<Settings>(path),refetchInterval:6000})
+  const [draft,setDraft]=useState<Routes>()
+  const [key,showKey]=useState('')
+  const pair=useMutation({mutationFn:()=>api.post<{token:string}>('/api/print/pair'),onSuccess:r=>{
+    showKey(r.token); setDraft(undefined); onSaved(); void station.refetch()
+  },gcTime:0})
+  const save=useMutation({mutationFn:(routes:Routes)=>api.put<void>(path,routes),onSuccess:async()=>{
+    await station.refetch(); setDraft(undefined); onSaved()
+  }})
+  const send=useSend()
+  const s=station.data
+  if (!s) return <section className="panel station-settings">{station.error?.message ?? 'Đang kiểm tra máy in…'}</section>
+  const routes=draft??s.routes
+  return <section className="panel station-settings">
+    <header><h2>Máy in cửa hàng</h2><strong className={s.online?'is-connected':''}>{s.online?'Đã kết nối':'Ngoại tuyến'} {s.machine}</strong></header>
+    <p>Máy tính Windows cần mở MTL Print Agent và có kết nối Internet. Mỗi lệnh in chỉ được giao một lần.</p>
+    <details><summary>Ghép nối máy tính Windows</summary>
+      <p>Chạy Install.ps1 trên máy tính đã cài driver và nhập khóa bên dưới khi được hỏi. Chỉ tạo khóa mới để cài đặt hoặc đổi máy.</p>
+      <button type="button" className="secondary-button" disabled={pair.isPending} onClick={()=>{
+        if(window.confirm('Khóa mới sẽ ngắt máy cũ, xóa lựa chọn máy in và hủy các lệnh chưa nhận. Tiếp tục?')) {showKey('');pair.mutate()}
+      }}>Tạo khóa kết nối mới</button>
+      {key && <p>Giữ kín khóa này và nhập vào trình cài đặt. <code>{key}</code> <button type="button" onClick={()=>{showKey('');pair.reset()}}>Ẩn khóa</button></p>}
+    </details>
+    {(['a4','bill','label'] as const).map(kind=><div className="station-route" key={kind}>
+      <label>{names[kind]}<select disabled={!s.online||save.isPending} value={routes[kind]} onChange={e=>setDraft({...routes,[kind]:e.target.value})}>
+        <option value="">Không sử dụng</option>
+        {routes[kind]&&!s.printers.includes(routes[kind])&&<option disabled value={routes[kind]}>Mất kết nối · {routes[kind]}</option>}
+        {s.printers.map(p=><option key={p}>{p}</option>)}
+      </select></label>
+      <button className="secondary-button" type="button" disabled={!s.online||!!draft||!s.printers.includes(routes[kind])||send.isPending}
+        onClick={()=>{if(window.confirm('In thử ' + names[kind] + ' trên ' + routes[kind] + '?'))send.mutate({test:true,kind})}}>In thử</button>
+    </div>)}
+    <label><input type="checkbox" checked={routes.allowReaders} disabled={!s.online||save.isPending} onChange={e=>setDraft({...routes,allowReaders:e.target.checked})}/> Cho phép cả nhân viên chỉ có quyền xem hóa đơn in A4 và bill tại cửa hàng</label>
+    <p>Mặc định cần quyền quản lý hóa đơn hoặc sản phẩm. Quản trị viên có thể in thử.</p>
+    <button type="button" className="primary-button" disabled={!draft||!s.online||save.isPending} onClick={()=>save.mutate(routes)}>Lưu cấu hình</button>
+    {save.isSuccess&&!draft&&<strong>Đã lưu</strong>}
+    {send.data && <Progress job={send.data}/>}
+    {(save.error||pair.error||send.error||station.error)&&<p role="alert">{(save.error||pair.error||send.error||station.error)?.message}</p>}
+    <h3>Lịch sử in gần đây</h3>
+    {!s.history.length && <p>Chưa có lệnh in.</p>}
+    {s.history.map(j=><article key={j.id}><div><strong>{j.reference}</strong> · {j.printer}<br/><small>{new Date(j.created).toLocaleString('vi-VN')} · {j.operator}</small></div>
+      <span>{stages[j.status]} {j.error}</span></article>)}
+  </section>
+}

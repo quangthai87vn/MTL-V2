@@ -1,0 +1,44 @@
+@media screen {
+  .station-settings { padding:clamp(14px,3vw,28px); min-width:0; overflow-wrap:anywhere }
+  .station-settings header,.station-settings article,.station-route { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+  .station-settings h2 { margin:0 }
+  .station-settings h3 { margin-top:32px }
+  .station-settings article,.station-settings details,.station-route { padding-block:16px; border-bottom:1px solid var(--line) }
+  .station-settings article span { font-weight:600 }
+  .station-settings small,.station-settings p,.station-labels small { color:var(--muted); line-height:1.5 }
+  .station-settings .is-connected { color:#07805d }
+  .station-settings summary { cursor:pointer; font-weight:600 }
+  .station-settings code { display:block; user-select:all; padding:12px; overflow-wrap:anywhere }
+  .station-settings > label { display:block; margin-top:16px }
+  .station-route { align-items:end }
+  .station-route label { display:grid; flex:1 1 235px; min-width:0; gap:6px; font-weight:650 }
+  .station-route select { width:100%; min-width:0; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:inherit; font-size:16px }
+  .station-message { font-size:14px; overflow-wrap:anywhere; margin:10px 0 18px }
+  .station-choices { display:grid; gap:9px; margin-top:16px; font-size:14px; color:var(--muted) }
+  .station-choices > div { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px }
+  .station-choices button { min-height:44px; padding-inline:6px; white-space:normal; color:var(--accent-text) }
+  .station-choices + .save-print-options { margin-top:8px }
+  .station-choices + .save-print-options button { min-height:52px; padding:10px }
+  .station-labels { display:grid; gap:4px }
+  .station-labels p { max-width:350px; margin:0 }
+  .label-print-actions { flex-wrap:wrap }
+}
+@media screen and (max-width:960px) {
+  .pwa-workspace .product-card-grid .card-selector { opacity:1 !important }
+  .label-print-backdrop { top:var(--editor-top,0px); bottom:auto; height:var(--editor-height,100dvh);
+    padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+    grid-template:minmax(0,1fr) / minmax(0,1fr) }
+  .label-print-backdrop .label-print-dialog { height:100%; min-width:0; display:block; overflow:auto }
+  .label-print-dialog .label-print-area { min-height:110px; max-height:38dvh; overflow:auto; padding:8px }
+  .label-print-dialog .label-print-toolbar { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:8px; padding:10px }
+  .label-print-dialog .label-print-toolbar :is(label,input,select) { min-width:0; width:100%; font-size:16px }
+  .label-print-dialog .label-print-tip,.label-print-actions > span { display:none }
+  .label-print-dialog .label-print-actions { padding:10px; gap:10px; justify-content:center }
+  .label-print-actions button { min-height:44px }
+  .station-labels { width:100%; text-align:center }
+  .station-choices + .save-print-options { grid-template-columns:1fr 1fr; gap:8px }
+  .station-choices + .save-print-options button { padding:6px; gap:5px; justify-content:center }
+  .station-choices + .save-print-options button small { display:none }
+  .station-choices + .save-print-options button strong { font-size:14px }
+  .label-print-dialog .label-print-toolbar > label:nth-child(2) { min-width:0 }
+}

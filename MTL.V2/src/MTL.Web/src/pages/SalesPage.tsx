@@ -34,6 +34,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { PageHeader } from '../components/PageHeader'
 import { RepairPickupDialog, awaitsPickup } from '../components/RepairPickupDialog'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
+import type { PrintMode } from '../components/StorePrint'
 import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { SalesInvoiceDialog } from '../components/SalesInvoiceDialog'
 import { SalesManagementDialog } from '../components/SalesManagementDialog'
@@ -337,9 +338,9 @@ export function SalesPage() {
     clearAdvancedFilters()
   }
 
-  const [printing, setPrinting] = useState<{ id: string; mode?: 'bill' | 'a4' } | null>(null)
+  const [printing, setPrinting] = useState<{ id: string; mode?: PrintMode } | null>(null)
 
-  function invoiceCreated(id: string, printMode?: 'a4' | 'bill', kind?: 'Sale' | 'Repair') {
+  function invoiceCreated(id: string, printMode?: PrintMode, kind?: 'Sale' | 'Repair') {
     setActionId('')
     setCreateType(null); setCopy('')
     setPreset(undefined)

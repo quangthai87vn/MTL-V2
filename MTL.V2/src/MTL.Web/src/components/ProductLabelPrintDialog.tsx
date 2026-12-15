@@ -1,3 +1,4 @@
+import { StoreLabels } from './StorePrint'
 import { Printer, Tag, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -100,7 +101,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
         <div>
           <span className="eyebrow accent">TEM SẢN PHẨM</span>
           <h2 id="label-print-title">Xem trước và in tem</h2>
-          <p>{products.length} sản phẩm · {labels.length} tem sẽ được in</p>
+          <p>{products.length} sản phẩm · {labels.length} tem. {sizeKey === '50x30' && 'Máy in cửa hàng thay dòng website bằng mã vạch SKU.'}</p>
         </div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Đóng cửa sổ in tem"><X size={21} /></button>
       </header>
@@ -141,6 +142,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
       </div>
 
       <footer className="label-print-actions">
+        {sizeKey === '50x30' && <StoreLabels ids={products.map(p=>p.id)} copies={copies}/>}
         <span><strong>{labels.length}</strong> tem · khổ {size.width} × {size.height} mm</span>
         <div>
           <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>

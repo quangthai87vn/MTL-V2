@@ -1,0 +1,71 @@
+using System.Globalization;
+using MTL.Api.Controllers;
+using MTL.Domain.Sales;
+
+namespace MTL.Api.Printing;
+
+public static class PrintForms
+{
+    private static readonly CultureInfo Vietnamese = CultureInfo.GetCultureInfo("vi-VN");
+    public static string Money(decimal value) => value.ToString("N0", Vietnamese) + " đ";
+    private static string Date(DateTimeOffset date) => date.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm", Vietnamese);
+    public static PrintDocument Invoice(SalesInvoiceDetails invoice)
+    {
+        var rows = new List<PrintLine> { new(invoice.Company.Name, "title") };
+        void Add(string? text, string style = "body", string? amount = null)
+        {
+            if (!string.IsNullOrWhiteSpace(text)) rows.Add(new(text.Trim(), style, amount));
+        }
+        Add(invoice.Company.Address, "center");
+        Add(string.Join(" · ", new[] { invoice.Company.Phone, invoice.Company.Website }.Where(x => !string.IsNullOrWhiteSpace(x))), "center");
+        var machines = invoice.Repairs.Count > 0 ? invoice.Repairs : invoice.Repair == null ? [] : new[] { invoice.Repair };
+        var stopped = machines.Any(m => m.Status == RepairStatus.Stopped ||
+            m.Status == RepairStatus.Returned && m.StatusHistory.Any(h => h.ToStatus == RepairStatus.Stopped));
+        var title = invoice.Type != SalesInvoiceType.Repair ? "HÓA ĐƠN BÁN HÀNG" :
+            invoice.RepairStatus == RepairStatus.Cancelled ? "PHIẾU ĐÃ HỦY" :
+            stopped ? (invoice.DeliveredAtUtc.HasValue ? "PHIẾU TRẢ MÁY · NGỪNG SỬA" : "NGỪNG SỬA · CHỜ NHẬN") :
+            machines.Count == 0 || machines.All(m => m.Status == RepairStatus.Received) ? "PHIẾU TIẾP NHẬN" :
+            machines.All(m => m.Status is RepairStatus.Delivered or RepairStatus.Returned) ? "HÓA ĐƠN SỬA CHỮA" :
+            machines.All(m => m.Status.ToString() is "Diagnosing" or "Quoted" or "AwaitingCustomerApproval" or "Repairing" or "InProgress" or "AwaitingParts") ? "PHIẾU BÁO GIÁ" : "PHIẾU SỬA CHỮA";
+        Add(title, "title");
+        Add(invoice.Number + " · " + Date(invoice.InvoiceDateUtc), "center");
+        Add("Khách hàng: " + invoice.CustomerName, "bold");
+        Add(invoice.CustomerPhone);
+        Add(invoice.CustomerAddress);
+        Add("Người lập: " + invoice.Issuer.Name);
+        if (invoice.ExpectedReturnAtUtc is { } due) Add("Dự kiến trả: " + Date(due));
+        Add(invoice.PrintNotes);
+        Add("HÀNG HÓA / DỊCH VỤ", "heading");
+        if (stopped)
+        {
+            Add("Phí kiểm tra · " + string.Join(", ", machines.Select(m => m.DeviceModel)), "bold", Money(invoice.TotalAmount));
+        }
+        else
+        {
+            foreach (var machine in machines)
+            {
+                Add(machine.DeviceModel, "bold");
+                if (machine.Services.Count == 0) Add("Sửa chữa", "body", Money(machine.EstimatedCost));
+                foreach (var service in machine.Services)
+                {
+                    Add(service.Name, "body", Money(service.Amount));
+                    Add(service.Notes);
+                    if (!string.IsNullOrWhiteSpace(service.WarrantyPeriod)) Add("Bảo hành: " + service.WarrantyPeriod);
+                }
+            }
+            foreach (var line in invoice.Lines.Where(x => machines.Count == 0 || x.Sku != "DICH-VU-SUA-CHUA"))
+            {
+                Add(line.ProductName, "bold");
+                Add(line.Quantity.ToString("0.###", Vietnamese) + " " + line.UnitName + " × " + Money(line.UnitPrice), "body", Money(line.LineTotal));
+                if (!string.IsNullOrWhiteSpace(line.WarrantyPeriod)) Add("Bảo hành: " + line.WarrantyPeriod);
+            }
+            foreach (var discount in invoice.Discounts) Add(discount.Name, "body", Money(-discount.Amount));
+        }
+        Add("Tổng cộng", "heading", Money(invoice.TotalAmount));
+        if (invoice.RefundedAmount > 0) Add("Đã hoàn", "body", Money(invoice.RefundedAmount));
+        Add(stopped ? "Thực thu" : "Đã thu", "body", Money(invoice.PaidAmount));
+        Add("Còn phải thu", "bold", Money(invoice.OutstandingAmount));
+        Add("Khách hàng                   Người lập", "center");
+        return new(invoice.Number, rows.ToArray(), []);
+    }
+}

@@ -1,3 +1,4 @@
+import { StoreChoices, type PrintMode } from './StorePrint'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { PaymentHistory } from './PaymentHistory'
 import { RepairModelHistory } from './RepairModelHistory'
@@ -91,7 +92,7 @@ type DiscountDraft = {
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '', notes: '' })
 const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', customerRequest: '', services: [] })
 
-export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: 'a4' | 'bill', type?: SalesInvoiceType) => void }) {
+export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: PrintMode, type?: SalesInvoiceType) => void }) {
   const { user, hasPermission } = useAuth()
   const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
@@ -116,8 +117,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const paymentDueCustomized = useRef(false)
   const editorForm = useRef<HTMLFormElement | null>(null)
   const checkout=useRef<HTMLDialogElement>(null)
-  const [checkoutPrint,setCheckoutPrint]=useState<'bill'|'a4'>()
-  const pendingPrintMode = useRef<'a4' | 'bill' | undefined>(undefined)
+  const [checkoutPrint,setCheckoutPrint]=useState<PrintMode>()
+  const pendingPrintMode = useRef<PrintMode | undefined>(undefined)
   const requestIdentity = useRef<{ fingerprint: string; key: string } | undefined>(undefined)
   const [invoiceType, setInvoiceType] = useState<SalesInvoiceType>(initialType)
   const [customerName, setCustomerName] = useState(preset?.fullName ?? '')
@@ -748,7 +749,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     })
   }
 
-  function saveAndPrint(mode: 'a4' | 'bill') {
+  function saveAndPrint(mode: PrintMode) {
     pendingPrintMode.current = mode
     setShowPrintChooser(false)
     editorForm.current?.requestSubmit()
@@ -1129,6 +1130,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <span className="eyebrow accent">LƯU VÀ IN PHIẾU</span>
       <h3>Chọn loại máy in</h3>
       <p>Hệ thống sẽ lưu phiếu trước, sau đó mở hộp thoại in để chọn đúng máy in.</p>
+      <StoreChoices choose={saveAndPrint}/>
       <div className="save-print-options">
         <button type="button" onClick={() => saveAndPrint('a4')}><Printer size={24} /><span><strong>In A4</strong><small>Máy in văn phòng · Khổ A4</small></span></button>
         <button type="button" onClick={() => saveAndPrint('bill')}><ReceiptText size={24} /><span><strong>In bill</strong><small>Máy in nhiệt · Khổ 80mm</small></span></button>
