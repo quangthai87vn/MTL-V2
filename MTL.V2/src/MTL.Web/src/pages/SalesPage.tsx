@@ -1,8 +1,8 @@
-import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
+import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { InvoiceCards, InvoicePreview } from '../mobile/Orders'
 import { invoiceListParams, searchTerm } from '../mobile/search'
-import { invoiceAction } from '../mobile/invoiceAction'
+import { invoiceAction, salePermissions } from '../mobile/invoiceAction'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
 import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
@@ -35,7 +35,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect } from 'react'
+import { useContext, useState, useEffect } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { RepairPickupDialog, awaitsPickup } from '../components/RepairPickupDialog'
@@ -77,6 +77,7 @@ function actionName(invoice:SalesInvoice, archived:boolean) {
 
 export function SalesPage() {
   const phone = usePhoneLayout()
+  const tablet = useContext(MobileLayout)==='tablet'
   const { user, hasPermission } = useAuth()
   const storageKey = (phone ? 'pwa-invoices:' : 'invoice-list-v2:') + user?.companyId+':'+user?.id
   const reportInvoice = new URLSearchParams(window.location.search).get('invoice')
@@ -358,10 +359,10 @@ export function SalesPage() {
     setActionId('')
     setCreateType(null); setCopy('')
     setPreset(undefined)
-    if (kind !== 'Repair') queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
+    if (kind !== 'Repair' && !intakeAction) queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
     setDocument(kind === 'Repair' && !intakeAction ? {id,view:'edit'} : null)
     if (intakeAction === 'view') setPreview({id})
-    if(kind==='Sale') setReceipt('Đã lưu hóa đơn bán hàng')
+    if(kind==='Sale' && !intakeAction) setReceipt('Đã lưu hóa đơn bán hàng')
     if (printMode) setPrinting({ id, mode: printMode })
     refreshList()
   }
@@ -642,6 +643,7 @@ export function SalesPage() {
       const row = preview.row ? {...preview.row, ...details} : details
       const edit = canEditInvoice(row) && (row.type !== 'Repair' || row.repairWorkflowEnabled)
       const next = invoiceAction(details, {
+        sale:salePermissions(user?.roles ?? [], hasPermission),
         edit, pickup: canPickup(row), archived: recordView === 'archived', waiting: awaitsPickup(row.repairStatus),
       })
       function more(mode: string) {
@@ -655,11 +657,11 @@ export function SalesPage() {
           if (next.mode === 'pickup') { setPreview(null); startPickup(row) }
           else more(next.mode)
         }}>{next.label}</button>
-        {preview.row && <button type="button" aria-label="Thao tác khác" onClick={() => more('menu')}><MoreHorizontal size={20}/></button>}
+        {(preview.row || row.type==='Sale') && <button type="button" aria-label="Thao tác khác" onClick={() => more('menu')}><MoreHorizontal size={20}/></button>}
       </>
     }}/>}
     {printing && <InvoicePrintDialog invoiceId={printing.id} autoPrintMode={printing.mode} onClose={() => setPrinting(null)} />}
-    {panel && ['view','collect','status','details','partial'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:undefined} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
+    {panel && ['view','collect','status','details','partial','deliver','confirm'].includes(panel.mode) && <SalesInvoiceDetailsDialog initialPickup={panel.mode==='partial'?partialTime:undefined} key={panel.row.id+panel.mode} invoiceId={panel.row.id}
       onPickup={canDeliver && panel.mode!=='partial' ? startPickup : undefined}
       drawer={panel.mode} onChanged={refreshList} onClose={()=>setPanel(null)}
       onPrintQuick={()=>{setPrinting({id:panel.row.id});setPanel(null)}}
@@ -668,11 +670,11 @@ export function SalesPage() {
       onClose={()=>{setPickupRow(null);refreshList()}}
       onDetails={time=>{setPartialTime(time);setDocument(null);inspect(pickupRow,'partial');setPickupRow(null)}}
       onDone={message=>{setPickupRow(null);setDocument(null);setPanel(null);setReceipt(message);refreshList()}} />}
-    {panel && !['view','collect','status','details','partial'].includes(panel.mode) && <dialog aria-labelledby="invoice-action-title" className={panel.mode==='method'?'ic-popup receipt-popup':panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
+    {panel && !['view','collect','status','details','partial','deliver','confirm'].includes(panel.mode) && <dialog aria-labelledby="invoice-action-title" className={panel.mode==='method'?'ic-popup receipt-popup':panel.mode==='customer'?'ic-popup client-history':panel.mode==='history'?'ic-popup invoice-history':'ic-popup'} ref={node=>{if(node&&!node.open)node.showModal()}} onCancel={()=>setPanel(null)}>
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
       {panel.mode==='zalo' && <ZaloOrder key={panel.row.id} id={panel.row.id} settings={hasPermission('settings.manage')} />}
       {panel.mode==='menu' && <>
-        {phone && <>
+        {(phone || (tablet && panel.row.type==='Sale')) && <>
           <button onClick={()=>inspect(panel.row,'details')}>Chi tiết phiếu và thanh toán</button>
           {panel.row.customerId && <button onClick={()=>inspect(panel.row,'customer')}>Lịch sử khách hàng</button>}
           {panel.row.type==='Repair' && <>

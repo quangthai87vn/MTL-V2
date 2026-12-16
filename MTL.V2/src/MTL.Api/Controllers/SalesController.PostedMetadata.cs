@@ -57,7 +57,7 @@ public sealed partial class SalesController
             invoice.InvoiceDateUtc == date) return null;
 
         // A mobile intake edit can relink a customer. Never write an old invoice snapshot back to CRM.
-        var intake = request.IntakeEdit && invoice.Type == SalesInvoiceType.Repair;
+        var intake = (request.IntakeEdit && invoice.Type == SalesInvoiceType.Repair) || (request.SaleWizard && invoice.Type == SalesInvoiceType.Sale);
         var keepSnapshot = intake && request.CustomerId == invoice.CustomerId && invoice.CustomerId.HasValue;
         var newProfile = customer is null;
         if (customer is null)

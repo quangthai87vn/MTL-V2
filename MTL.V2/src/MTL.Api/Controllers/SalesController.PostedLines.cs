@@ -12,10 +12,15 @@ public sealed partial class SalesController
     private async Task<string?> AdjustPostedLinesAsync(
         SalesInvoice invoice, CreateSalesInvoiceRequest request, CancellationToken ct, bool recognized)
     {
-        const string repairSku = "DICH-VU-SUA-CHUA";
         if (!User.IsInRole(SystemRoles.Administrator))
             return "Không có quyền điều chỉnh dòng hàng của hóa đơn này.";
 
+        return await ApplyInvoiceLinesAsync(invoice, request, ct, recognized);
+    }
+
+    private async Task<string?> ApplyInvoiceLinesAsync(SalesInvoice invoice, CreateSalesInvoiceRequest request, CancellationToken ct, bool recognized)
+    {
+        const string repairSku = "DICH-VU-SUA-CHUA";
         var old = invoice.Lines.Where(x => x.Sku != repairSku).ToDictionary(x => x.Id);
         var removed = new Dictionary<Guid, SalesInvoiceLine>(old);
         var rows = new List<(SalesInvoiceLine Line, CreateSalesInvoiceLineRequest Input, List<string> Numbers)>();

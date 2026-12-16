@@ -30,11 +30,12 @@ export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
 type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
   | { onCode: (code: string) => void; onMatch?: never }
 
-export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; title?: string }) {
+export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; title?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
   const [attempt, setAttempt] = useState(0)
+  const [manual, setManual] = useState('')
   const [file, setFile] = useState<File>()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -81,6 +82,7 @@ export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản 
       setMessage('Đang tìm sản phẩm…')
       try {
         const params = scanSearch(code)
+        if (sale) params.set('sort','repair')
         const { items } = await api.get<{ items: Product[] }>('/api/products?' + params, signal)
         if (signal.aborted) return
         const product = matchSaleProduct(items, code)
@@ -94,6 +96,7 @@ export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản 
       }
     }
     async function start() {
+      if (manual) return lookup(manual)
       const decoder = await import('../lib/readProductCode').catch(() => null)
       if (signal.aborted) return
       if (!decoder) return fail('Không tải được bộ đọc mã. Kiểm tra kết nối và mở lại ứng dụng.')
@@ -140,7 +143,7 @@ export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản 
       stop()
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [attempt, file, choosing])
+  }, [attempt, file, choosing, sale, manual])
 
   function restart(image?: File) {
     setLooking(false)
@@ -148,6 +151,7 @@ export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản 
     setCandidate(undefined)
     setError('')
     setMessage('')
+    setManual('')
     setFile(image)
     setAttempt(value => value + 1)
   }
@@ -159,6 +163,14 @@ export function ScanDialog({ onClose, onMatch, onCode, title = 'Quét mã sản 
       <video ref={video} muted playsInline autoPlay/>
     </div>
     {error ? <p role="alert">{error}</p> : <p role="status">{message || (file ? 'Đang đọc ảnh…' : 'Đang mở camera…')}</p>}
+    {sale && error && <form className="sw-manual" onSubmit={event=>{
+      event.preventDefault()
+      const code=String(new FormData(event.currentTarget).get('sku')??'').trim()
+      if(code){restart();setManual(code)}
+    }}>
+      <input name="sku" aria-label="Nhập SKU" placeholder="Nhập SKU" autoComplete="off" required/>
+      <button className="primary-button" type="submit">Tìm mã</button>
+    </form>}
     <footer>
       {(error || candidate || choosing) && <button type="button" className="secondary-button" onClick={() => restart()}>Quét lại</button>}
       {candidate && onMatch && <button type="button" className="primary-button" onClick={() => onMatch(candidate)}>Thêm vào phiếu</button>}

@@ -14,7 +14,8 @@ export function Initials({ name }: { name: string }) {
   return <span className="ri-initials" aria-hidden="true">{name.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase()}</span>
 }
 
-export function IntakeCustomer({ phone, name, setPhone, setName, select, busy, footer }: {
+export function IntakeCustomer({ phone, name, setPhone, setName, select, busy, footer, create }: {
+  create?: (phone: string) => void
   footer: HTMLDivElement | null
   phone: string; name: string; setPhone: (s: string) => void; setName: (s: string) => void
   select: (row?: Customer) => void; busy: boolean
@@ -44,6 +45,7 @@ export function IntakeCustomer({ phone, name, setPhone, setName, select, busy, f
           <Initials name={c.fullName}/><span><strong>{c.fullName}</strong><small>{c.phone} · {c.code}</small></span><ChevronRight size={18}/>
         </button>)}
         {showNew && (!hasPermission('customers.manage') ? <p>Liên hệ người có quyền thêm khách hàng.</p>
+          : create ? <button className="ri-primary" onClick={() => create(digits)}>+ Thêm khách hàng</button>
           : rows.length && newPhone !== digits && !name
             ? <button className="ri-text" onClick={() => add(digits)}>+ Thêm khách mới</button>
             : <div className="ri-new">

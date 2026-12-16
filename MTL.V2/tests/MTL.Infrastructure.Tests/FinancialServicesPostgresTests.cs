@@ -530,6 +530,123 @@ public sealed class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public async Task SaleWizard_PaidWaiting_DeliversOnlyOnceAndKeepsLineIdentities()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var product = new Product
+        {
+            CompanyId = seed.CompanyId,
+            Sku = "P1-RESERVE",
+            Name = "SSD EAGET 120GB",
+            SalePrice = 850_000m,
+            CostPrice = 700_000m,
+            StockQuantity = 5m,
+            TrackInventory = true,
+            Availability = ProductAvailability.InStock,
+            Status = ProductStatus.Active
+        };
+        db.Products.Add(product);
+        await db.SaveChangesAsync();
+
+        var user = new TestCurrentUser(seed.CompanyId, seed.ActorUserId);
+        var services = CreateServices(db, seed);
+        var gateway = CreateCoreGateway(db, seed, services.Payment);
+        var httpContext = new DefaultHttpContext { User = AdministratorPrincipal() };
+        var controller = new SalesController(
+            db,
+            user,
+            new TestLegacyFinancialWriteGuard(),
+            gateway,
+            services.Revenue)
+        {
+            ControllerContext = new ControllerContext { HttpContext = httpContext }
+        };
+        var ct = CancellationToken.None;
+        var request = NewSaleRequest(seed, product.Id, SalesOrderStatus.Confirmed, SalesSettlementMode.PayLater, []) with {
+            SaleWizard = true, ReserveInventory = true,
+            Lines = [
+                new CreateSalesInvoiceLineRequest(product.Id, null, 1, "Cái", 850_000, 0, null) { WarrantyPeriod = "12 tháng" },
+                new CreateSalesInvoiceLineRequest(null, "Vệ sinh thùng máy bộ HP", 1, "Dịch vụ", 250_000, 0, null) { WarrantyPeriod = "Không BH" }
+            ]
+        };
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-reserve";
+        var created = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>((await controller.Create(request, ct)).Result).Value);
+        Assert.Equal(1_100_000m, created.TotalAmount);
+        Assert.Equal(SalesOrderStatus.AwaitingDelivery, created.SalesOrderStatus);
+        Assert.True(created.Lines.Single(l => l.ProductId != null).Reserved);
+        db.ChangeTracker.Clear();
+        var edit = request with {
+            Notes = "Giao sau", RepairEditToken = created.ConcurrencyToken, ExpectedRepairTotal = created.TotalAmount,
+            SalesOrderStatus = created.SalesOrderStatus,
+            Lines = request.Lines.Select(x => x with { LineId = created.Lines.Single(l => l.ProductId == x.ProductId).Id }).ToList()
+        };
+        controller.HttpContext.User = PermissionPrincipal(Permissions.SalesManage);
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-notes";
+        var updated = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await controller.Update(created.Id, edit, ct)).Result).Value);
+        Assert.Equal(created.Number,updated.Number);
+        Assert.Equal(created.Lines.Select(l=>l.Id).Order(),updated.Lines.Select(l=>l.Id).Order());
+        Assert.Equal("12 tháng",updated.Lines.Single(l=>l.ProductId != null).WarrantyPeriod);
+        Assert.Empty(updated.Payments);
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-stale";
+        Assert.IsType<ConflictObjectResult>((await controller.Update(created.Id, edit, ct)).Result);
+        controller.HttpContext.User = AdministratorPrincipal();
+        db.ChangeTracker.Clear();
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-paid";
+        var paid = request with { SettlementMode = SalesSettlementMode.FullPayment, Payments = [
+            new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 1_100_000, EffectiveAtUtc, null, null)] };
+        var ticket = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>((await controller.Create(paid, ct)).Result).Value);
+        Assert.Equal(0m,ticket.OutstandingAmount);
+        Assert.Equal(SalesOrderStatus.AwaitingDelivery,ticket.SalesOrderStatus);
+        Assert.Empty(await db.StockMovements.Where(m=>m.ReferenceId==ticket.Id).ToListAsync());
+        db.ChangeTracker.Clear();
+        Assert.IsType<OkObjectResult>(await controller.DeliveryOptions(ticket.Id,ct));
+        var deliver = new DeliverSalesInvoiceRequest(EffectiveAtUtc.AddHours(1), [], [], null, null)
+            { ConcurrencyToken = ticket.ConcurrencyToken };
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-stale-delivery";
+        Assert.IsType<ConflictObjectResult>((await controller.Deliver(ticket.Id, deliver with { ConcurrencyToken = Guid.NewGuid() }, ct)).Result);
+        db.ChangeTracker.Clear();
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-hand-over";
+        for(var i=0;i<2;i++) {
+            var result = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await controller.Deliver(ticket.Id,deliver,ct)).Result).Value);
+            Assert.Equal(SalesOrderStatus.Delivered,result.SalesOrderStatus);
+        }
+        Assert.Equal(4m,(await db.Products.AsNoTracking().SingleAsync(p=>p.Id==product.Id)).StockQuantity);
+        Assert.Equal(1,await db.StockMovements.CountAsync(m=>m.ReferenceId==ticket.Id));
+        Assert.Equal(1_100_000m,await db.FinancialLedgerEntries.SumAsync(e=>e.SignedAmount));
+
+        db.ChangeTracker.Clear();
+        db.ProductSerials.Add(new ProductSerial { CompanyId = seed.CompanyId, ProductId = product.Id, SerialNumber = "SSD-01" });
+        await db.SaveChangesAsync(ct);
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-immediate-serial";
+        Assert.IsType<ConflictObjectResult>((await controller.Create(paid with {
+            SalesOrderStatus = SalesOrderStatus.Delivered, ReserveInventory = false }, ct)).Result);
+        db.ChangeTracker.Clear();
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-deposit";
+        var deposit = request with { SettlementMode = SalesSettlementMode.Deposit, Payments = [
+            new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 300_000, EffectiveAtUtc, null, null)] };
+        var pending = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>((await controller.Create(deposit, ct)).Result).Value);
+        Assert.Equal(800_000, pending.OutstandingAmount);
+        db.ChangeTracker.Clear();
+        Assert.IsType<OkObjectResult>(await controller.DeliveryOptions(pending.Id,ct));
+        var collect = deliver with {
+            ConcurrencyToken = pending.ConcurrencyToken,
+            Lines = [new DeliverSalesLineRequest(pending.Lines.Single(x=>x.ProductId != null).Id, ["SSD-01"])],
+            Payments = [new CreateSalesPaymentRequest(PaymentMethod.Cash, null, 800_000, EffectiveAtUtc.AddHours(1), null, null)]
+        };
+        controller.Request.Headers["Idempotency-Key"] = "sale-wizard-remaining";
+        for (var i=0; i<2; i++)
+        {
+            var result = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>((await controller.Deliver(pending.Id,collect,ct)).Result).Value);
+            Assert.Equal(0, result.OutstandingAmount);
+            Assert.Equal(1_100_000, result.PaidAmount);
+        }
+        Assert.Equal(ProductSerialStatus.Sold, (await db.ProductSerials.AsNoTracking().SingleAsync(x=>x.ProductId==product.Id)).Status);
+        Assert.Equal(1,await db.StockMovements.CountAsync(m=>m.ReferenceId==pending.Id));
+        Assert.Equal(2_200_000m,await db.FinancialLedgerEntries.SumAsync(e=>e.SignedAmount));
+    }
+
+    [PostgresFact]
     public async Task SalesWorkflow_DepositAndReservation_DoNotPostInventoryOrRevenue_UntilIdempotentDelivery()
     {
         var seed = await ResetDatabaseAsync();

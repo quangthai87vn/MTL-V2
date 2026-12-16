@@ -1,0 +1,62 @@
+@media screen {
+  .sw-root .ri-head h1 { font-size:clamp(16px,4.6vw,19px) }
+  .sw-root .ri-card h2 { display:flex; align-items:center; gap:8px; font-size:17px }
+  .sw-root .ri-card h2 svg,.sw-root .ri-foot strong,.sw-total b,.sw-item b { color:var(--red) }
+  .sw-root .ri-card > .ri-row:has(h2) { margin-block:-9px }
+  .sw-root .ri-foot>div { align-items:center }
+  .sw-root .ri-foot strong { display:block; font-size:18px }
+  .sw-root .ri-foot span { color:var(--muted); font-size:13px }
+  .sw-root .ri-foot:empty { display:none }
+  .sw-root .ri-card:is(details),.sw-root details { display:block }
+  .sw-root details.ri-card { padding-block:4px }
+  .sw-root details[open] { padding-bottom:12px }
+  .sw-root details summary { justify-content:space-between; color:var(--ink) }
+  .sw-root details summary::after { content:'+'; color:var(--red); font-size:20px }
+  .sw-root details[open] summary::after { content:'−' }
+  .sw-root fieldset { padding:0; margin:0; border:none }
+  .sw-root .ri-review.ri-group { padding-block:8px; align-content:start }
+  .sw-root .ri-sheet .ri-card { box-shadow:none; border:0; padding:10px 0 15px; border-bottom:1px solid var(--line); border-radius:0; gap:6px }
+  .sw-root .ri-sheet details.ri-card { padding-block:0 }
+  .sw-root .ri-row.sw-total { padding-top:8px; font-size:18px }
+  .sw-goods,.sw-search { display:flex; justify-content:space-between; gap:8px }
+  .sw-goods { padding-block:5px }
+  .sw-goods b,.sw-root .sw-item b { flex:none; align-self:center }
+  .sw-root .sw-search button { padding:6px 10px; background:white; border:1px solid var(--line); font-size:14px; text-align:left }
+  .sw-root .sw-search button:first-child { flex:1; justify-content:flex-start; color:var(--muted) }
+  .sw-root .sw-search button+button { color:var(--red); flex:none }
+  .sw-root .sw-search+.ri-text { margin-block:-8px; justify-self:start }
+  .sw-root .sw-line { justify-content:space-between; text-align:left }
+  .sw-root .sw-line strong { display:block; margin-bottom:5px; font-size:16px }
+  .sw-root .sw-item { gap:8px; padding-block:12px }
+  .sw-root .sw-item b { font-size:17px; margin-left:auto; max-width:48% }
+  .sw-root .sw-item .ri-row { gap:4px; flex-wrap:wrap }
+  .sw-root .sw-item .ri-row>button { margin-left:-10px; color:var(--muted) }
+  .sw-quantity,.sw-choice { display:flex; gap:4px; background:var(--soft); border-radius:12px; align-items:center }
+  .sw-root .sw-choice { padding:4px; align-items:stretch }
+  .sw-root .sw-choice button { flex:1; font-size:14px; color:var(--muted); padding:5px 2px; border:1px solid transparent }
+  .sw-root .sw-choice button[aria-pressed=true] { background:white; color:var(--red); border-color:#e6a5ae; box-shadow:0 1px 3px #23181b10 }
+  .sw-root label.sw-toggle { display:flex; gap:10px; align-items:center; min-height:44px }
+  .sw-root .sw-toggle input[type=checkbox] { width:22px; height:22px; min-height:22px; accent-color:var(--red); margin:0; appearance:auto }
+  .sw-root .sw-info,.sw-root [role=alert] { color:#af1727; font-size:14px }
+  .sw-empty { text-align:center; padding:32px 12px }
+  .sw-root button:focus-visible { outline:3px solid #2266ae }
+  .sw-root .ri-content>.ri-contact { padding-block:8px }
+  .sw-root .ri-content>.ri-contact strong,.sw-root .ri-content>.ri-contact small { display:inline; margin-right:7px }
+  .sw-root .ri-content>.ri-contact .ri-initials { width:34px; height:34px }
+  .sw-root .ri-review input,.sw-root .ri-content input,.sw-root select,.sw-root textarea { font-size:16px }
+}
+@media screen {
+  .sw-actions fieldset { display:grid; gap:10px; min-width:0; padding:8px 0; border:0 }
+  .sw-actions label { display:grid; gap:6px; min-width:0 }
+  .sw-actions :is(button,input,select) { min-height:44px; font-size:16px; min-width:0; max-width:100% }
+  .sw-actions [role=alert] { color:#be1327 }
+  .sw-actions .sw-serials { max-height:200px; overflow:auto }
+  .sw-actions .sw-serials label { display:flex; align-items:center; min-height:44px }
+  .sw-actions .sw-serials input { width:20px; accent-color:#c61930 }
+}
+@media screen {
+  .sw-root .sw-manual { display:flex; gap:8px; margin-block:12px }
+  .sw-root .sw-manual input { min-width:0; flex:1; padding:10px; border-radius:10px; border:1px solid var(--line); font-size:16px }
+  .sw-root .ri-row button { min-width:44px }
+  .sw-root .sw-goods > div { min-width:0; overflow-wrap:anywhere }
+}

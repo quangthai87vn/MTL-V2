@@ -24,6 +24,9 @@ export type Product = {
   regularPrice?: number
   costPrice: number
   stockQuantity: number
+  unit?: string
+  availableQuantity?: number
+  hasSerials?: boolean
   trackInventory: boolean
   availability: 'InStock' | 'OutOfStock' | 'OnBackorder'
   catalogVisibility?: 'Visible' | 'Catalog' | 'Search' | 'Hidden'
@@ -277,6 +280,8 @@ export type RevenueReport = {
 }
 
 export type SalesInvoiceDetails = SalesInvoice & {
+  saleWizardEnabled?: boolean
+  archived?: boolean
   repairWorkflowEnabled: boolean
   taxAmount?: number
   customerEmail?: string
@@ -322,6 +327,7 @@ export type SalesDiscountLine = {
 }
 
 export type SalesInvoiceLine = {
+  reserved?: boolean
   serialNumbers?: string[]
   id: string
   productId?: string
@@ -666,4 +672,3 @@ export type CompanySettings = {
 export type InvoiceSettings = {
   defaultRepairTurnaroundDays: number
 }
-

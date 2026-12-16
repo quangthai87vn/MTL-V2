@@ -110,6 +110,7 @@ export function InvoiceSummary({ row, focusMachine }: { row: SalesInvoiceDetails
   return <>
     <Contact row={row}/>
     <Reference row={row}/>
+    {!repair && <p><b>{salesOrderLabel(row.salesOrderStatus)}</b> · Đã ghi nhận {currency.format(row.paidAmount)} · Còn {currency.format(row.outstandingAmount)}</p>}
     {repair && <p><b>{processingLabel(row.repairStatus)}</b>{row.expectedReturnAtUtc && ' · Hẹn ' + formatDateTime(row.expectedReturnAtUtc)}</p>}
     {machines.map((device,i) => <div className="bill-machine" key={device.id}>
       <strong>Máy {i + 1} · {device.deviceModel}{focusMachine === device.id && ' · Đang xem'}</strong>
@@ -128,16 +129,18 @@ export function InvoiceSummary({ row, focusMachine }: { row: SalesInvoiceDetails
     {repair && <p><strong>Sản phẩm & ưu đãi</strong>{!goods.length && !row.discounts.length && ' · Chưa có'}</p>}
     {goods.length > 0 && <div className="bill-lines">{goods.map(line =>
       <div key={line.id}><span>{line.productName} × {line.quantity} {line.unitName}
+        {!repair && line.discountAmount>0 && <small>Giảm {currency.format(line.discountAmount)}</small>}
+        {!repair && !!line.serialNumbers?.length && <small>{line.serialNumbers.join(', ')}</small>}
         {line.warrantyPeriod && <small> Bảo hành · {line.warrantyPeriod}</small>}</span>
         <b>{currency.format(line.lineTotal)}</b></div>)}</div>}
-    {repair && row.discounts.map(d => <p key={d.id}>{d.name} {d.code} · −{currency.format(d.amount)}</p>)}
+    {row.discounts.map(d => <p key={d.id}>{d.name} {d.code} · {d.amount ? '−'+currency.format(d.amount) : 'Tặng kèm'}</p>)}
     <dl>
       <div><dt>Trạng thái</dt><dd><Status row={row}/></dd></div>
       {row.deliveredAtUtc ? <div><dt>{row.type === 'Repair' ? 'Đã trả máy' : 'Đã giao hàng'}</dt><dd>{formatDateTime(row.deliveredAtUtc)}</dd></div>
         : row.expectedReturnAtUtc && <div><dt>Hẹn trả máy</dt><dd>{formatDateTime(row.expectedReturnAtUtc)}</dd></div>}
       <div><dt>Tổng tiền</dt><dd>{currency.format(row.totalAmount)}</dd></div>
-      <div><dt>Đã ghi nhận</dt><dd>{currency.format(row.paidAmount)}</dd></div>
-      <div><dt>Còn nợ</dt><dd>{currency.format(row.outstandingAmount)}</dd></div>
+      {repair && <><div><dt>Đã ghi nhận</dt><dd>{currency.format(row.paidAmount)}</dd></div>
+      <div><dt>Còn nợ</dt><dd>{currency.format(row.outstandingAmount)}</dd></div></>}
     </dl>
   </>
 }

@@ -10,7 +10,8 @@ import { intakeStock } from './intakeDraft'
 type Item = Product & { availableQuantity?: number; hasSerials?: boolean }
 export type Pick = { product: Item; quantity: number }
 
-export function IntakePicker({ lines, cancel, done }: {
+export function IntakePicker({ lines, cancel, done, sale }: {
+  sale?: boolean
   lines: {productId?: string; quantity: number}[]
   cancel: () => void
   done: (picks: Pick[]) => void
@@ -57,7 +58,8 @@ export function IntakePicker({ lines, cancel, done }: {
           : rows.map(item => {
             const quantity = picks.find(p => p.product.id === item.id)?.quantity ?? 0
             const existing = lines.reduce((n,l) => l.productId === item.id ? n + l.quantity : n, 0)
-            const stock = intakeStock(item, existing + quantity)
+            const stock = sale && item.trackInventory && (item.availableQuantity == null || item.hasSerials == null)
+              ? {label:'Chưa rõ tồn', blocked:'Tải lại để kiểm tra tồn'} : intakeStock(item, existing + quantity)
             return <article key={item.id} className="ri-hit">
               <span className="ri-thumb">{item.primaryImageUrl ? <img src={item.primaryImageUrl} alt=""/> : <Package size={22}/>}</span>
               <div>
@@ -66,7 +68,7 @@ export function IntakePicker({ lines, cancel, done }: {
                 </button>
                 <small>{item.sku} · {stock.label}</small>
                 <strong>{currency.format(item.salePrice)}</strong>
-                {item.hasSerials && <small>Chọn serial khi trả máy</small>}
+                {item.hasSerials && <small>Chọn serial khi {sale ? 'bàn giao' : 'trả máy'}</small>}
                 {existing > 0 && <small>Trên phiếu · {existing}</small>}
                 {quantity > 0 && <div className="ri-count"><Check size={16}/> Đã chọn {quantity}
                   <button aria-label={'Giảm ' + item.sku} onClick={() => change(item,-1)}><Minus size={17}/></button>

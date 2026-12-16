@@ -200,7 +200,7 @@ public sealed class ProductsController(
             .Take(pageSize)
             .Select(x => new
             {
-                x.Id, x.Sku, x.Name, x.Slug, x.SalePrice, x.RegularPrice, x.CostPrice,
+                x.Id, x.Sku, x.Name, x.Slug, x.SalePrice, x.RegularPrice, x.CostPrice, x.Unit,
                 x.StockQuantity, x.TrackInventory, x.Availability, x.Status, x.SyncState,
                 x.PrimaryImageUrl, x.Brand, x.CategoryName, x.TagsJson, x.WooCategoryId,
                 x.PublishedAtUtc, x.CreatedAtUtc, x.UpdatedAtUtc, x.ConcurrencyToken,
@@ -244,6 +244,7 @@ public sealed class ProductsController(
             row.UpdatedAtUtc,
             row.ConcurrencyToken)
         {
+            Unit = row.Unit,
             AvailableQuantity = intake && row.TrackInventory ? row.StockQuantity - reserved.GetValueOrDefault(row.Id) : null,
             HasSerials = intake ? serialized.Contains(row.Id) : null
         }).ToList();
@@ -940,6 +941,7 @@ public sealed record ProductListItem(
     DateTimeOffset UpdatedAtUtc,
     Guid ConcurrencyToken)
 {
+    public string? Unit { get; init; }
     public decimal? AvailableQuantity { get; init; }
     public bool? HasSerials { get; init; }
 }

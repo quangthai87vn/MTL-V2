@@ -927,6 +927,15 @@ public sealed partial class SalesController(
             : null;
         if (requestedSalesOrderStatus is SalesOrderStatus.Cancelled or SalesOrderStatus.Returned)
             return BadRequest(new { message = "Hóa đơn mới không thể bắt đầu ở trạng thái đã hủy hoặc đã trả hàng." });
+        if (request.SaleWizard)
+        {
+            if (request.Type != SalesInvoiceType.Sale || request.SalesOrderStatus == null || request.CustomerId == null ||
+                request.Lines.Count == 0 || request.Lines.Any(x => x.LineId != null || x.SerialNumbers?.Count > 0))
+                return BadRequest(new { message = "Kiểm tra khách, giỏ hàng và trạng thái giao." });
+            if (request.ReserveInventory && !CanPerform(Permissions.SalesReserve, Permissions.InventoryManage)) return Forbid();
+            var stockError = await CheckSaleStockAsync(request, null, cancellationToken);
+            if (stockError != null) return Conflict(new { message = stockError });
+        }
         var postSaleInventoryOnCreate = requestedSalesOrderStatus == SalesOrderStatus.Delivered;
         var invoice = new SalesInvoice
         {
@@ -1099,6 +1108,8 @@ public sealed partial class SalesController(
         invoice.Subtotal = invoice.Lines.Sum(x => x.LineTotal);
         var discountError = await ApplyDiscountsAsync(invoice, request, now, cancellationToken);
         if (discountError is not null) return BadRequest(new { message = discountError });
+        if (request.SaleWizard && request.ExpectedRepairTotal is decimal expected && invoice.TotalAmount != expected)
+            return Conflict(new { message = "Tổng tiền đã thay đổi. Kiểm tra lại giá và ưu đãi." });
 
         if (invoice.IsInstallment && request.Payments.Any(x => x.Amount > 0 && x.Method != PaymentMethod.Cash))
             return BadRequest(new { message = "Hóa đơn trả góp chỉ nhập khoản tiền mặt khách trả trước. Phần còn lại được tự động phân bổ vào tài khoản ngân hàng đã chọn." });
@@ -1422,10 +1433,14 @@ public sealed partial class SalesController(
         }
 
         var invoice = await db.SalesInvoices
+            .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
             .Include(item => item.Lines)
             .Include(item => item.InventoryReservations)
             .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        if (request.ConcurrencyToken.HasValue && (request.ConcurrencyToken != invoice.ConcurrencyToken ||
+            await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken)))
+            return Conflict(new { message = "Phiếu đã thay đổi hoặc đã lưu trữ. Mở lại để kiểm tra." });
         if (invoice.Type != SalesInvoiceType.Sale || invoice.SalesOrderStatus is not (SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery))
             return Conflict(new { message = "Chỉ đơn đã xác nhận và chưa bàn giao mới có thể xuất kho.", code = "invalid_sales_transition" });
 
@@ -1464,6 +1479,9 @@ public sealed partial class SalesController(
             invoice.DeliveryDebtReason = request.DebtReason.Trim();
         }
 
+        if (request.Lines != null && (request.Lines.Select(x => x.SalesInvoiceLineId).Distinct().Count() != request.Lines.Count ||
+            request.Lines.Any(x => !invoice.Lines.Any(line => line.Id == x.SalesInvoiceLineId))))
+            return BadRequest(new { message = "Danh sách dòng bàn giao không khớp." });
         var deliveryLines = request.Lines?.ToDictionary(item => item.SalesInvoiceLineId) ?? [];
         foreach (var line in invoice.Lines.Where(item => item.ProductId.HasValue))
         {
@@ -1495,6 +1513,9 @@ public sealed partial class SalesController(
             {
                 serials = await db.ProductSerials.Where(item => reservedSerialIds.Contains(item.Id)).ToListAsync(cancellationToken);
             }
+            if (request.ConcurrencyToken.HasValue && !hasSerialInventory &&
+                (serialNumbers.Count > 0 || await db.ProductSerials.AnyAsync(item => item.ProductId == product.Id, cancellationToken)))
+                return Conflict(new { message = $"Kiểm tra lại serial của {product.Name} trước khi giao." });
             if (hasSerialInventory)
             {
                 if (line.Quantity != decimal.Truncate(line.Quantity) || serials.Count != (int)line.Quantity)
@@ -1597,6 +1618,7 @@ public sealed partial class SalesController(
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
         await EnsureDefaultServiceTypesAsync(companyId, cancellationToken);
         await EnsureDefaultInstallmentProvidersAsync(companyId, cancellationToken);
+        if (request.SaleWizard) return await UpdatePendingSaleAsync(id, request, cancellationToken);
         var activeServiceTypes = await db.ServiceTypes.Where(x => x.IsActive).ToDictionaryAsync(x => x.Id, cancellationToken);
         var defaultRepairTurnaroundDays = await db.Companies.AsNoTracking()
             .Where(x => x.Id == companyId)
@@ -4545,6 +4567,9 @@ public sealed partial class SalesController(
                     item.IsRefund) { BankName = item.BankName })
                 .ToList();
 
+        var reservedLines = invoice.Type == SalesInvoiceType.Sale && invoice.SalesOrderStatus is SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery
+            ? await db.SalesInventoryReservations.Where(r => r.SalesInvoiceId == invoice.Id && r.Status == SalesReservationStatus.Active)
+                .Select(r => r.SalesInvoiceLineId).Distinct().ToListAsync(cancellationToken) : [];
         return new SalesInvoiceDetails(
             invoice.Id,
             invoice.Number,
@@ -4574,7 +4599,7 @@ public sealed partial class SalesController(
             new InvoiceCompanyItem(company.Name, company.TaxCode, company.Address, company.Phone, company.Email, company.Website, company.LogoDataUrl),
             issuer,
             discounts,
-            invoice.Lines.OrderBy(x => x.CreatedAtUtc).Select(x => new SalesInvoiceLineItem(x.Id, x.ProductId, x.Sku, x.ProductName, x.Quantity, x.UnitName, x.UnitPrice, x.DiscountAmount, x.LineTotal, x.Notes) { WarrantyPeriod = x.WarrantyPeriod }).ToList(),
+            invoice.Lines.OrderBy(x => x.CreatedAtUtc).Select(x => new SalesInvoiceLineItem(x.Id, x.ProductId, x.Sku, x.ProductName, x.Quantity, x.UnitName, x.UnitPrice, x.DiscountAmount, x.LineTotal, x.Notes) { WarrantyPeriod = x.WarrantyPeriod, SerialNumbers = DeserializeSerialNumbers(x.SerialNumbersJson), Reserved = reservedLines.Contains(x.Id) }).ToList(),
             paymentItems,
             repairItems.FirstOrDefault())
         {
@@ -4600,6 +4625,8 @@ public sealed partial class SalesController(
             InstallmentPaymentAccountName = invoice.InstallmentPaymentAccount?.Name,
             RepairStatus = invoice.RepairStatus,
             RepairWorkflowEnabled = financialPayments.IsFinancialCoreWriter,
+            SaleWizardEnabled = invoice.Type == SalesInvoiceType.Sale && financialPayments.IsFinancialCoreWriter,
+            Archived = invoice.Type == SalesInvoiceType.Sale && await ArchivedInvoiceIds().ContainsAsync(invoice.Id.ToString(), cancellationToken),
             TaxAmount = invoice.TaxAmount,
             ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc,
             PrintNotes = invoice.PrintNotes,
@@ -4648,6 +4675,8 @@ public sealed record SalesInvoiceDetails(Guid Id, string Number, SalesInvoiceTyp
     public bool ArchiveOnDelete { get; init; }
     public decimal RefundedAmount { get; init; }
     public bool RepairWorkflowEnabled { get; init; }
+    public bool SaleWizardEnabled { get; init; }
+    public bool Archived { get; init; }
     public decimal TaxAmount { get; init; }
     public int RepairDeviceCount => Repairs.Count;
     public int RepairReadyCount => Repairs.Count(m => m.Status is MTL.Domain.Sales.RepairStatus.AwaitingPickup
@@ -4668,6 +4697,8 @@ public sealed record SalesDiscountItem(Guid Id, SalesDiscountSource Source, Guid
 public sealed record SalesInvoiceLineItem(Guid Id, Guid? ProductId, string Sku, string ProductName, decimal Quantity, string UnitName, decimal UnitPrice, decimal DiscountAmount, decimal LineTotal, string? Notes)
 {
     public string WarrantyPeriod { get; init; } = string.Empty;
+    public IReadOnlyList<string> SerialNumbers { get; init; } = [];
+    public bool Reserved { get; init; }
 }
 public sealed record SalesPaymentItem(Guid Id, PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, decimal Amount, DateTimeOffset PaidAtUtc, bool IsScheduled, string? Reference, string? Notes, bool IsRefund = false)
 {
@@ -4702,6 +4733,8 @@ public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string Cus
     public decimal? ConfirmedExcess { get; init; }
     public Guid? RepairEditToken { get; init; }
     public bool IntakeEdit { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SaleWizard { get; init; }
     public decimal? ExpectedRepairTotal { get; init; }
     public IReadOnlyList<CreateRepairOrderRequest>? Repairs { get; init; }
     public IReadOnlyList<Guid>? ServiceTypeIds { get; init; }
@@ -4757,7 +4790,11 @@ public sealed record DeliverSalesInvoiceRequest(
     IReadOnlyList<DeliverSalesLineRequest>? Lines,
     IReadOnlyList<CreateSalesPaymentRequest>? Payments,
     DateTimeOffset? PaymentDueDateUtc,
-    string? DebtReason);
+    string? DebtReason)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ConcurrencyToken { get; init; }
+}
 public sealed record DeliverSalesLineRequest(Guid SalesInvoiceLineId, IReadOnlyList<string>? SerialNumbers);
 public sealed record RepairWorkflowRequest(
     IReadOnlyList<Guid>? RepairOrderIds,

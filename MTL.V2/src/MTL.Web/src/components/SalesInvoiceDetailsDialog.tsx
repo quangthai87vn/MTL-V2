@@ -1,10 +1,12 @@
+import { SaleActions } from '../mobile/SaleActions'
+import { MobileLayout } from '../mobile/layout'
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { Banknote, Building2, CalendarClock, CheckCircle2, CircleX, CreditCard, FileText, PackageCheck, Phone, ReceiptText, RotateCcw, Wrench } from 'lucide-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
 import type { PaymentAccount, PaymentMethod, RepairStatus, SalesInvoiceDetails, SalesOrderStatus } from '../types'
@@ -43,6 +45,8 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
 
 
   const invoice = invoiceQuery.data
+  const mobileSale = useContext(MobileLayout)!=='web' && invoice?.type==='Sale'
+  const [saleBusy,setSaleBusy]=useState(false)
   const machines = invoice?.repairs?.length ? invoice.repairs : invoice?.repair ? [invoice.repair] : []
   const [selectedId, setSelectedId] = useState('')
   const selectedMachine = machines.find(machine => machine.id === selectedId) ?? machines[0]
@@ -305,10 +309,10 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
     {inline.actionsOpen && repairActions}
   </div>
 
-  return <><div className={'modal-backdrop sales-details-backdrop '+(drawer?'ic-drawer':'')} onMouseDown={()=>{if(!workflowMutation.isPending)onClose()}}>
-    <section className="modal-card sales-details-dialog" role="dialog" aria-modal="true" aria-label="Chi tiết hóa đơn" onKeyDown={e=>{if(drawer && e.key==='Escape' && !workflowMutation.isPending)onClose()}} onMouseDown={(event) => event.stopPropagation()}>
+  return <><div className={'modal-backdrop sales-details-backdrop '+(drawer?'ic-drawer':'')} onMouseDown={()=>{if(!workflowMutation.isPending && !saleBusy)onClose()}}>
+    <section className="modal-card sales-details-dialog" role="dialog" aria-modal="true" aria-label="Chi tiết hóa đơn" onKeyDown={e=>{if(drawer && e.key==='Escape' && !saleBusy && !workflowMutation.isPending)onClose()}} onMouseDown={(event) => event.stopPropagation()}>
       <div className="invoice-print-brand">{invoice?.company.logoDataUrl && <img src={invoice.company.logoDataUrl} alt="Logo công ty" />}<div><strong>{invoice?.company.name ?? 'MỸ THO LAPTOP'}</strong>{invoice?.company.address && <span>{invoice.company.address}</span>}<span>{[invoice?.company.phone, invoice?.company.email].filter(Boolean).join(' · ')}</span>{invoice?.company.taxCode && <span>MST: {invoice.company.taxCode}</span>}<span>{invoice?.company.website}</span></div><small>{invoice?.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN BÁN HÀNG'}</small></div>
-      <div className="sales-details-head">
+      <div className="sales-details-head" inert={saleBusy}>
         <div><span className="eyebrow accent">{invoice?.type === 'Repair' ? repairDocumentTitle : 'HÓA ĐƠN BÁN HÀNG'}</span><h2>{invoice?.number ?? 'Đang tải…'}</h2>{invoice && <p>{dateTime.format(new Date(invoice.invoiceDateUtc))} · {invoice.customerName}</p>}</div>
         {(!onEdit || !canEdit) && <div className="sales-details-actions">
           {quickPickup && onPickup && invoice && <button className="primary-button" disabled={workflowMutation.isPending} onClick={()=>onPickup(invoice)}>Trả máy</button>}
@@ -317,7 +321,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           <button type="button" className="secondary-button invoice-close-action no-print" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button>
         </div>}
       </div>
-      {invoice && canEdit && onEdit && <InvoiceTabs editing={false} repair={invoice.type === 'Repair'} busy={workflowMutation.isPending} switchView={() => {
+      {invoice && canEdit && onEdit && <InvoiceTabs editing={false} repair={invoice.type === 'Repair'} busy={saleBusy || workflowMutation.isPending} switchView={() => {
         if (!(repairReason.trim() || cancelReason.trim() || returnReason.trim()) ||
           window.confirm('Bỏ nội dung chưa lưu và mở thông tin phiếu?')) onEdit()
       }} />}
@@ -334,7 +338,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
         {invoice.type === 'Repair' && !invoice.repairWorkflowEnabled && <p className="sales-details-section">Phiếu đang dùng sổ thanh toán cũ. Chuyển bước cần Financial Core đã đối soát tiền cọc.</p>}
         {drawer && canAct && invoice.type==='Repair' && drawer!=='collect' && drawer!=='partial' && progressFields}
         {workflowMutation.isError && <div className="form-alert no-print">{workflowMutation.error.message}</div>}
-        {canAct && invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' && invoice.salesOrderStatus !== 'Cancelled' && invoice.salesOrderStatus !== 'Returned' && <section className="sales-details-section sales-workflow-panel no-print">
+        {mobileSale && <SaleActions row={invoice} accounts={accountsQuery.data??[]} initial={drawer}
+          busy={setSaleBusy} changed={onChanged} close={onClose}/>}
+        {!mobileSale && canAct && invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' && invoice.salesOrderStatus !== 'Cancelled' && invoice.salesOrderStatus !== 'Returned' && <section className="sales-details-section sales-workflow-panel no-print">
           <h3><PackageCheck size={18} /> Xử lý đơn bán hàng</h3>
           <p>Trạng thái nghiệp vụ và thanh toán được xử lý độc lập. Chỉ thao tác bàn giao mới xuất kho và ghi nhận doanh thu.</p>
           <div className="sales-workflow-actions">
@@ -343,7 +349,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           </div>
           {saleCancel}
         </section>}
-        {!drawer && saleReturn}
+        {!drawer && !saleBusy && saleReturn}
         {invoice.type === 'Sale' && invoice.salesOrderStatus === 'Returned' && <section className="sales-details-section sales-returned-panel no-print"><CheckCircle2 size={20} /><div><h3>Đã trả hàng và đối soát</h3><p>{invoice.returnedAtUtc ? dateTime.format(new Date(invoice.returnedAtUtc)) : 'Đã hoàn tất'} · Đã hoàn {currency.format(invoice.refundedAmount)}</p></div></section>}
         {drawer==='partial' && <p role="status">{isRepairAwaitingPickup
           ? 'Bàn giao toàn bộ máy còn lại: '+ready.map(m=>m.deviceModel).join(' · ')
@@ -353,7 +359,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           {isRepairAwaitingPickup && <label className="repair-reason-field">Ghi chú bàn giao<textarea rows={2} value={repairReason} onChange={e => setRepairReason(e.target.value)} /></label>}
 
         </section>}
-        {!quickPickup && canAct && (drawer!=='partial' || isRepairAwaitingPickup) && ((outstanding > 0 && (invoice.type === 'Sale' || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && invoiceRepairStatus !== 'Cancelled'))) || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup)) && <section className="sales-details-section debt-collection-panel no-print">
+        {!mobileSale && !quickPickup && canAct && (drawer!=='partial' || isRepairAwaitingPickup) && ((outstanding > 0 && (invoice.type === 'Sale' || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && invoiceRepairStatus !== 'Cancelled'))) || (invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup)) && <section className="sales-details-section debt-collection-panel no-print">
           <h3><Banknote size={18} /> {stopped ? (outstanding > 0 ? "Thu phí kiểm tra và trả máy" : "Trả máy không sửa") : invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered' ? 'Bàn giao và thu tiền' : invoice.type === 'Repair' && isRepairAwaitingPickup ? 'Thu tiền và trả máy' : isRepairDelivered ? 'Thu công nợ sửa chữa' : 'Nhận cọc / thu tiền sửa chữa'}</h3>
           <details open={drawer==='collect' || invoice.type === 'Sale' || isRepairAwaitingPickup || isRepairDelivered}><summary>Thông tin thu tiền</summary>
           <div className="debt-collection-grid">
