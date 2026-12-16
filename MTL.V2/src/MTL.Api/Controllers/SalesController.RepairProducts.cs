@@ -39,13 +39,13 @@ public sealed partial class SalesController
                 or RepairStatus.Cancelled or RepairStatus.Stopped))
             return "Phiếu đã kết thúc, không thể thêm sản phẩm.";
 
-        if (additions.Any(x => !x.ProductId.HasValue || x.Quantity <= 0 || x.UnitPrice < 0 ||
+        if (additions.Any(x => (!x.ProductId.HasValue && (!request.IntakeEdit || string.IsNullOrWhiteSpace(x.ProductName))) || x.Quantity <= 0 || x.UnitPrice < 0 ||
             x.DiscountAmount < 0 || x.DiscountAmount > x.Quantity * x.UnitPrice))
             return "Kiểm tra sản phẩm, số lượng, đơn giá và giảm giá.";
 
         var products = new Dictionary<Guid, Product>();
         // Lock in a stable order and validate the combined demand across separate cart rows.
-        foreach (var group in additions.GroupBy(x => x.ProductId!.Value).OrderBy(x => x.Key))
+        foreach (var group in additions.Where(x => x.ProductId.HasValue).GroupBy(x => x.ProductId!.Value).OrderBy(x => x.Key))
         {
             var product = await db.Products
                 .FromSqlInterpolated($"SELECT * FROM \"Products\" WHERE \"Id\" = {group.Key} FOR UPDATE")
@@ -68,9 +68,9 @@ public sealed partial class SalesController
         var added = new List<SalesInvoiceLine>();
         foreach (var input in additions)
         {
-            var product = products[input.ProductId!.Value];
+            var product = input.ProductId is Guid productId ? products[productId] : null;
             if (!TryAddServiceTypeIds(input.ServiceTypeIds, active, tags, out var error)) return error;
-            if (input.ServiceTypeIds is not { Count: > 0 })
+            if (product != null && input.ServiceTypeIds is not { Count: > 0 })
             {
                 var code = DetectProductServiceTypeCode(product.Name, product.CategoryName);
                 if (active.Values.FirstOrDefault(x => x.Code == code) is { } automatic)
@@ -79,7 +79,8 @@ public sealed partial class SalesController
             added.Add(new SalesInvoiceLine
             {
                 CompanyId = invoice.CompanyId, SalesInvoiceId = invoice.Id,
-                ProductId = product.Id, Sku = product.Sku, ProductName = product.Name, UnitName = product.Unit,
+                ProductId = product?.Id, Sku = product?.Sku ?? "DICH-VU", ProductName = product?.Name ?? input.ProductName!.Trim(),
+                UnitName = product?.Unit ?? Clean(input.UnitName) ?? "Dịch vụ",
                 Quantity = input.Quantity, UnitPrice = input.UnitPrice, DiscountAmount = input.DiscountAmount,
                 LineTotal = input.Quantity * input.UnitPrice - input.DiscountAmount,
                 WarrantyPeriod = Clean(input.WarrantyPeriod) ?? "3 tháng", Notes = Clean(input.Notes)

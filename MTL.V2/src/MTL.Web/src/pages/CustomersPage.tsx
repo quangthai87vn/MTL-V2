@@ -12,13 +12,16 @@ import { useAuth } from '../auth/AuthProvider'
 import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
+import { InvoicePreview } from '../mobile/Orders'
+import { SalesInvoiceDialog } from '../components/SalesInvoiceDialog'
+import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { api } from '../lib/api'
 import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 
 
 export function CustomersPage() {
   const phone = usePhoneLayout()
-  const { hasPermission } = useAuth()
+  const { user, hasPermission } = useAuth()
   const columnCount = phone ? 3 : 10
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
@@ -40,6 +43,7 @@ export function CustomersPage() {
   const [activity, setActivity] = useState<Activity | null>(null)
   const [contacts, setContacts] = useState<Customer | string | null>(null)
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null)
+  const [repair, setRepair] = useState<{id:string; mode:'view'|'edit'|'print'}>()
   const [notice, setNotice] = useState<string | null>(null)
   const queryClient = useQueryClient()
   const canManage = hasPermission('customers.manage')
@@ -197,9 +201,24 @@ export function CustomersPage() {
     </section>
     {showCreate && <CustomerEditorDialog onClose={() => setShowCreate(false)} onSaved={(customer) => customerSaved(customer, true)} />}
     {editCustomerId && <CustomerEditorDialog customerId={editCustomerId} onClose={() => setEditCustomerId(null)} onSaved={(customer) => customerSaved(customer, false)} />}
-    {activity && <CustomerActivityDialog initial={activity} onInvoiceOpen={setSelectedInvoiceId} onClose={() => setActivity(null)} />}
+    {activity && <CustomerActivityDialog initial={activity} onInvoiceOpen={(id,type) => {
+      if (phone && type === 'Repair') setRepair({id,mode:'view'})
+      else setSelectedInvoiceId(id)
+    }} onClose={() => setActivity(null)} />}
     {canManage && contacts !== null && <CustomerContactsDialog source={contacts} clientId={filterOptionsQuery.data?.googleContactsClientId}
       loadingSettings={filterOptionsQuery.isFetching} settingsError={filterOptionsQuery.isError} onClose={() => setContacts(null)} />}
+    {repair?.mode === 'view' && <InvoicePreview id={repair.id} close={() => setRepair(undefined)} actions={row => <>
+      {row.type === 'Repair' && row.repairWorkflowEnabled && hasPermission('sales.manage') &&
+        (user?.roles.includes('Administrator') || !['Stopped','Cancelled'].includes(row.repairStatus ?? '')) &&
+        <button onClick={() => setRepair({...repair,mode:'edit'})}>Sửa phiếu</button>}
+      <button onClick={() => setRepair({...repair,mode:'print'})}>In lại</button>
+    </>}/>}
+    {repair?.mode === 'edit' && <SalesInvoiceDialog invoiceId={repair.id} onClose={() => setRepair(undefined)}
+      onCreated={id => {
+        for (const key of ['customers','customer-history','sales-invoices','sales-summary']) void queryClient.invalidateQueries({queryKey:[key]})
+        setRepair({id,mode:'view'})
+      }}/>}
+    {repair?.mode === 'print' && <InvoicePrintDialog invoiceId={repair.id} onClose={() => setRepair({...repair,mode:'view'})}/>}
     {selectedInvoiceId && <SalesInvoiceDetailsDialog invoiceId={selectedInvoiceId} onClose={() => setSelectedInvoiceId(null)} onChanged={() => { void queryClient.invalidateQueries({ queryKey: ['customers'] }); void queryClient.invalidateQueries({ queryKey: ['customer-history'] }) }} />}
   </>
 }

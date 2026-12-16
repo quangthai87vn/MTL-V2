@@ -104,10 +104,60 @@
   .ri-root .sales-cart article .sales-cart-name { grid-column:1/-1 }
   .ri-root .sales-line-total { color:var(--red); align-self:center }
   .ri-root .vnd-field { display:flex; align-items:center; gap:5px }
-  .ri-root .sale-product-results { position:static; max-height:none; overflow:visible }
-  .ri-root .sale-product-results button { display:flex; flex-wrap:wrap; text-align:left; padding:5px; width:100%; height:auto }
-  .ri-root .sale-result-image { max-width:46px }
-  .ri-root .sale-product-search input:not([hidden]) { padding-left:36px }
+  .ri-loading { padding:calc(env(safe-area-inset-top) + 20px) 16px }
+  .ri-root .ri-picker { position:absolute; inset:0; background:white }
+  .ri-picker .ri-head { padding-inline:18px }
+  .ri-root .ri-picker .ri-head button { color:var(--red); margin:0 }
+  .ri-search { padding:3px 15px 12px; border-bottom:1px solid var(--line) }
+  .ri-search > div { max-width:600px; margin:auto; display:flex; align-items:center; padding-left:12px; border-radius:13px; background:var(--soft); color:var(--muted) }
+  .ri-search > div:focus-within { box-shadow:inset 0 0 0 1px var(--red) }
+  .ri-root .ri-search input:not([hidden]) { flex:1; padding:0 9px; min-height:46px; border:none; box-shadow:none; outline:none; background:transparent }
+  .ri-picker .ri-scroll { padding-block:0 18px; padding-inline:15px }
+  .ri-results { margin:auto; max-width:600px }
+  .ri-results > p { text-align:center; padding:30px 5px }
+  .ri-results > p button { margin:auto; color:var(--red) }
+  .ri-hit { display:grid; grid-template-columns:48px minmax(0,1fr) 44px; gap:11px; align-items:start; padding:12px 0; border-bottom:1px solid var(--line) }
+  .ri-thumb { display:grid; place-items:center; width:48px; height:48px; background:var(--soft); border-radius:10px; color:var(--muted); overflow:hidden }
+  .ri-thumb img { width:100%; height:48px; object-fit:contain }
+  .ri-root .ri-name { display:block; text-align:left; width:100%; font-weight:650; line-height:1.35; min-height:0; padding:2px 0 4px; border-radius:3px }
+  .ri-name[aria-expanded=false] span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+  .ri-root .ri-hit small { font-size:13px; line-height:1.45 }
+  .ri-root .ri-hit strong,.ri-picker .ri-foot strong { display:block; font-size:17px; padding-top:4px; color:var(--red) }
+  .ri-root .ri-plus,.ri-root .ri-count button { background:#fff0f2; color:var(--red); border-radius:50%; width:44px; height:44px }
+  .ri-root .ri-plus:disabled { background:var(--soft); color:var(--muted) }
+  .ri-count { display:flex; align-items:center; gap:4px; color:#087556; font-size:14px; font-weight:650 }
+  .ri-root .ri-count button { margin-left:auto; background:var(--soft); color:var(--ink) }
+  .ri-picker .ri-foot > div { align-items:center; justify-content:space-between }
+  .ri-picker .ri-foot .ri-primary { flex:0 0 34% }
+  .ri-overlay.ri-edit { background:white; padding-top:env(safe-area-inset-top) }
+  .ri-edit .ri-sheet { height:100%; border-radius:0; padding-top:5px }
+  .ri-edit .ri-sheet::before { display:none }
+  .ri-edit .ri-review { flex:1; background:var(--soft); margin-inline:-18px; padding:10px 12px }
+  .ri-edit .ri-foot { margin-top:0 }
+  .ri-edit .ri-review > :is(section,.ri-totals,.ri-extra) { background:white; margin-block:8px; border:1px solid #e5e9ef; border-radius:14px; padding:11px 13px }
+  .ri-edit .ri-review .ri-extra { padding-block:0; font-size:14px }
+  .ri-edit .ri-extra button { color:var(--red) }
+  .ri-root .ri-mini { display:flex; gap:6px; flex-wrap:wrap }
+  .ri-mini img { width:54px; height:48px; border-radius:8px; object-fit:cover }
+  .ri-root .ri-warning { color:#994910; background:#fff5e4; padding:6px 9px; border-radius:8px }
+  .ri-state,.ri-root .ri-modified { color:#067351; font-weight:600; font-size:13px }
+  .ri-state { margin:12px 4px 4px }
+  .ri-review .ri-row button { flex:none; padding-inline:5px }
+  .ri-review .ri-row small.ri-modified { margin:2px 0 }
+  .ri-review .ri-row:has(>button) { margin-block:-3px }
+  .ri-review .ri-row + .ri-row { padding-bottom:4px }
+  .ri-root .ri-review .ri-totals b { text-align:right }
+  .ri-extra .purchase-log { overflow:auto }
+  .ri-root .ri-review .ri-extra button { width:100%; justify-content:flex-start; text-align:left }
+  .ri-foot > button { width:100% }
+  .ri-root .ri-photos button:only-child { position:relative }
+  .ri-root .ri-picker .ri-scroll { overscroll-behavior-y:contain }
+  .ri-root .ri-addons .sales-cart article { height:auto; max-height:none }
+  .ri-root .ri-addons .sales-cart-name strong { white-space:normal; display:block }
+  .ri-root .ri-addons .sales-cart article :is(input,select) { width:100% }
+  .ri-root .ri-addons .sales-cart .sales-cart-name { overflow-wrap:anywhere }
+  .ri-root .ri-addons .sales-cart .sales-line-total { font-size:16px }
+  .ri-root .ri-picker .ri-results > .ri-outline { margin-top:8px }
   .ri-root .sales-discount-lines article { display:flex; flex-wrap:wrap; padding-inline:0 }
   .ri-root .sales-discount-lines b { margin-left:auto; color:var(--red) }
   .ri-root .sales-section .select-shell { display:block; width:100% }
@@ -116,7 +166,7 @@
   .ri-photos > div { position:relative }
   .ri-root .ri-photos button:first-child { width:100%; overflow:hidden; aspect-ratio:4/3; background:var(--soft) }
   .ri-photos img { width:100%; height:100%; object-fit:cover }
-  .ri-root .ri-photos button:last-child,.ri-root .ri-zoom button { position:absolute; top:0; right:0; color:white; background:#101e30c9 }
+  .ri-root .ri-photos button + button,.ri-root .ri-zoom button { position:absolute; top:0; right:0; color:white; background:#101e30c9 }
   .ri-photos button:first-child svg { position:absolute; bottom:9px; left:9px; color:white; filter:drop-shadow(0 0 2px #111) }
   .ri-foot { padding-top:10px; padding-bottom:calc(10px + env(safe-area-inset-bottom)); border-top:1px solid var(--line) }
   .ri-foot > div { display:flex; gap:10px }

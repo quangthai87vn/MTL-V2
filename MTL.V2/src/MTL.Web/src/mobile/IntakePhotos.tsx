@@ -46,7 +46,7 @@ export function IntakePhotos({ photos, change, zoom, busy, error }: {
     {converting && <p role="status">Đang xử lý ảnh…</p>}
     {!!photos.length && <div className="ri-photos">{photos.map((photo, i) => <div key={photo.id}>
       <button onClick={() => zoom(photo.image)}><img src={photo.image} alt={'Xem ảnh ' + (i + 1)}/><ZoomIn size={18}/></button>
-      <button aria-label={'Xóa ảnh ' + (i + 1)} onClick={() => change(photos.filter(p => p.id !== photo.id))}><X size={18}/></button>
+      {photo.slot === undefined && <button aria-label={'Xóa ảnh ' + (i + 1)} onClick={() => change(photos.filter(p => p.id !== photo.id))}><X size={18}/></button>}
     </div>)}</div>}
     <p>Ảnh không bắt buộc. Có thể chọn từ thư viện nếu không mở được camera.</p>
   </section>

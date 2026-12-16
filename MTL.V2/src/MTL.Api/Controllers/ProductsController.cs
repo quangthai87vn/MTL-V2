@@ -184,6 +184,7 @@ public sealed class ProductsController(
         var total = await query.CountAsync(cancellationToken);
         var ordered = sort.ToLowerInvariant() switch
         {
+            "repair" => query.OrderByDescending(x => x.Sku.ToLower() == (search ?? "").Trim().ToLower()).ThenBy(x => x.Name),
             "updated" => query.OrderByDescending(x => x.UpdatedAtUtc),
             "oldest" => query.OrderBy(x => x.PublishedAtUtc ?? (x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null) ?? x.CreatedAtUtc).ThenBy(x => x.Name),
             "price_asc" => query.OrderBy(x => x.SalePrice).ThenBy(x => x.Name),
@@ -209,6 +210,15 @@ public sealed class ProductsController(
                 WooCreatedAtUtc = x.WooLink != null ? x.WooLink.WooCreatedAtUtc : null
             })
             .ToListAsync(cancellationToken);
+        // Match the repair quote check. Only the intake picker needs reservation/serial data.
+        var intakeIds = rows.Select(x => x.Id).ToList();
+        var intake = string.Equals(sort, "repair", StringComparison.OrdinalIgnoreCase);
+        var reserved = intake ? await db.SalesInventoryReservations.AsNoTracking()
+            .Where(x => intakeIds.Contains(x.ProductId) && x.Status == MTL.Domain.Sales.SalesReservationStatus.Active)
+            .GroupBy(x => x.ProductId).ToDictionaryAsync(g => g.Key, g => g.Sum(x => x.Quantity), cancellationToken)
+            : new Dictionary<Guid, decimal>();
+        var serialized = intake ? await db.ProductSerials.AsNoTracking().Where(x => intakeIds.Contains(x.ProductId))
+            .Select(x => x.ProductId).Distinct().ToListAsync(cancellationToken) : [];
         var items = rows.Select(row => new ProductListItem(
             row.Id,
             row.Sku,
@@ -232,7 +242,11 @@ public sealed class ProductsController(
             row.WooPermalink,
             row.PublishedAtUtc ?? row.WooCreatedAtUtc ?? row.CreatedAtUtc,
             row.UpdatedAtUtc,
-            row.ConcurrencyToken)).ToList();
+            row.ConcurrencyToken)
+        {
+            AvailableQuantity = intake && row.TrackInventory ? row.StockQuantity - reserved.GetValueOrDefault(row.Id) : null,
+            HasSerials = intake ? serialized.Contains(row.Id) : null
+        }).ToList();
 
         return Ok(new PagedResult<ProductListItem>(items, total, page, pageSize));
     }
@@ -924,7 +938,11 @@ public sealed record ProductListItem(
     string? WooPermalink,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    Guid ConcurrencyToken);
+    Guid ConcurrencyToken)
+{
+    public decimal? AvailableQuantity { get; init; }
+    public bool? HasSerials { get; init; }
+}
 
 public sealed record ProductDetails(
     Guid Id,

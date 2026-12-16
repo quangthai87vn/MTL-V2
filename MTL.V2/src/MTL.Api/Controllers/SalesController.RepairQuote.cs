@@ -56,11 +56,15 @@ public sealed partial class SalesController
         {
             var services = GetRepairServices(input);
             var adding = input.Id == null && inputs.Count > 1;
-            var id = input.Id ?? (inputs.Count == 1 ? invoice.Repairs.Single().Id : Guid.NewGuid());
+            var id = adding && request.IntakeEdit && input.NewMachineId is Guid newId ? newId :
+                input.Id ?? (inputs.Count == 1 ? invoice.Repairs.Single().Id : Guid.NewGuid());
             RepairOrder machine;
             SalesInvoiceLine? line;
             if (adding)
             {
+                if (id == Guid.Empty || db.RepairOrders.Local.Any(x => x.Id == id) ||
+                    await db.RepairOrders.IgnoreQueryFilters().AnyAsync(x => x.Id == id, ct))
+                    return "Mã máy bổ sung đã tồn tại. Hãy mở lại phiếu.";
                 if (locked) return "Không thể thêm máy vào phiếu đã ghi sổ hoặc có hoàn tiền hay lịch thanh toán.";
                 var now = DateTimeOffset.UtcNow;
                 machine = new RepairOrder
@@ -132,7 +136,10 @@ public sealed partial class SalesController
             }
         }
         if (machines.Count != 0) return "Không thể xóa hoặc thay thế máy đã tiếp nhận.";
-        if (changed)
+        var editDiscounts = request.IntakeEdit && !adjustment && request.Discounts != null &&
+            (!SameDiscounts(invoice, request) || (changed && invoice.Subtotal != invoice.Lines.Sum(x => x.LineTotal)));
+        if (editDiscounts && locked) return "Không thể đổi ưu đãi trên phiếu đã ghi sổ hoặc có hoàn tiền hay lịch thanh toán.";
+        if (changed || editDiscounts)
         {
             tags.UnionWith(request.Lines.SelectMany(x => x.ServiceTypeIds ?? []));
             db.SalesInvoiceServiceTypes.RemoveRange(invoice.ServiceTypes.Where(x =>
@@ -142,7 +149,12 @@ public sealed partial class SalesController
                     { CompanyId = invoice.CompanyId, SalesInvoiceId = invoice.Id, ServiceTypeId = tag });
             if (adjustment) return null;
             invoice.Subtotal = invoice.Lines.Sum(x => x.LineTotal);
-            invoice.TotalAmount = Math.Max(0, invoice.Subtotal - invoice.DiscountAmount + invoice.TaxAmount);
+            if (editDiscounts)
+            {
+                var error = await ReplaceDiscountsAsync(invoice, request, DateTimeOffset.UtcNow, ct);
+                if (error != null) return error;
+            }
+            else invoice.TotalAmount = Math.Max(0, invoice.Subtotal - invoice.DiscountAmount + invoice.TaxAmount);
             if (invoice.TotalAmount < state.SettledAmount)
                 return $"Tổng mới thấp hơn số đã thu {state.SettledAmount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"))} ₫. Hãy xử lý hoàn tiền trước.";
             invoice.PaidAmount = state.SettledAmount;

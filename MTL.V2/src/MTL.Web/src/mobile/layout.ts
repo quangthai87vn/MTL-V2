@@ -1,4 +1,10 @@
-import { createContext, useContext, useSyncExternalStore } from 'react'
+import { createContext, useContext, useSyncExternalStore, type ComponentType } from 'react'
+
+// Keep each open ticket's draft separate when viewing the customer's machine history.
+export const IntakeHistory = createContext<{
+  Editor: ComponentType<{ invoiceId:string; onClose:()=>void; onCreated:(id:string)=>void }>
+  openIds: string[]
+} | null>(null)
 
 export const MobileLayout = createContext<'web' | 'phone' | 'tablet'>('web')
 

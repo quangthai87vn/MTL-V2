@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Laptop, PackagePlus, Percent, Plus, Printer, Trash2, X } from 'lucide-react'
+import { processingLabel } from '../lib/invoiceStatus'
+import { IntakePicker, type Pick } from './IntakePicker'
 import { api, apiFetch, ApiError } from '../lib/api'
 import { currency } from '../lib/displayFormat'
 import type { Customer, CustomerLookup, SalesInvoiceDetails, ServiceType } from '../types'
@@ -16,6 +18,12 @@ import './repairIntake.css'
 
 type Device = RepairDeviceDraft
 type Props = {
+  original?: SalesInvoiceDetails; initialPhotos: Photos
+  quoteLocked: boolean; lockedMachines:string[]; canAddMachine:boolean
+  canChangeCustomer:boolean; canSearch:boolean; readOnly:boolean; notesOnly:boolean
+  extra:(changed:boolean)=>ReactNode; restore:()=>void; addPicks:(picks:Pick[])=>void
+  update:()=>Promise<SalesInvoiceDetails>
+  repairSubtotal:number; saleSubtotal:number; reduction:number
   customer: Client
   selectCustomer: (value: Selected) => void
   devices: Device[]
@@ -29,13 +37,13 @@ type Props = {
   invoiceDate: string; due: string; issuer: string; dates: ReactNode
   notes: string; printNotes: string; notesFields: ReactNode
   payment: ReactNode; paymentMode: string; products: ReactNode; promotions: ReactNode
-  lines: { key: string; name: string; quantity: number; unitPrice: number; discountAmount: number }[]
+  lines: { key: string; productId?:string; name: string; quantity: number; unitPrice: number; discountAmount: number }[]
   discounts: {key: string; name: string; amount: number; voucherCode?: string}[]
   subtotal: number; total: number; paid: number; outstanding: number
   voucherBusy: boolean; pendingLine: boolean; pendingOffer: boolean; recheckOffers: () => Promise<void>
   validate: () => string; request: () => object
   create: (body: object, key: string) => Promise<SalesInvoiceDetails>
-  onClose: () => void; onFinish: (id: string) => void
+  onClose: () => void; onFinish: (invoice: SalesInvoiceDetails, action:'view' | 'close') => void
 }
 
 const titles = ['Khách hàng', 'Thông tin máy', 'Dịch vụ dự kiến', 'Sản phẩm & ưu đãi', 'Ảnh khi nhận máy']
@@ -60,8 +68,11 @@ function MachineFields({ d, p }: { d: Device; p: Props }) {
   return <>
     <span className="ri-input"><Laptop size={20}/><input id="ri-model" value={d.deviceModel} maxLength={300}
       placeholder="Nhập tên laptop, PC…" onChange={e => p.change(d.key, {deviceModel:e.target.value})}/></span>
-    {p.history && <RepairModelHistory key={p.history.id} customerId={p.history.id} history={p.history.source} model={d.deviceModel}
-      onSelect={deviceModel => p.change(d.key, { deviceModel })}/>}
+    {p.history && <details className="ri-history"><summary>Lịch sử máy theo model<ChevronDown size={17}/></summary>
+      <p>Đối chiếu serial trước khi xác định cùng thiết bị.</p>
+      <RepairModelHistory key={p.history.id} customerId={p.history.id} history={p.history.source} model={d.deviceModel}
+        onSelect={deviceModel => p.change(d.key, { deviceModel })}/>
+    </details>}
     <div className="ri-group">
       <label htmlFor="ri-request">Khách báo / Yêu cầu sửa chữa</label>
       <div className="ri-chips">{chips(['Mất nguồn','Máy chậm','Nóng máy'], 'issues')}</div>
@@ -87,40 +98,84 @@ function MachineFields({ d, p }: { d: Device; p: Props }) {
 }
 
 function Totals({p}: {p: Props}) {
-  if (!p.subtotal && !p.lines.length) return <strong className="ri-quote">Chưa báo giá</strong>
+  const old = p.original
+  if (!old && !p.subtotal && !p.lines.length && !p.devices.some(d => d.services.length))
+    return <strong className="ri-quote">Chưa báo giá</strong>
   return <div className="ri-totals">
-    {p.discounts.length > 0 && <div>Tạm tính<b>{money(p.subtotal)}</b></div>}
+    {p.repairSubtotal > 0 && <div>Tiền sửa<b>{money(p.repairSubtotal)}</b></div>}
+    {p.saleSubtotal > 0 && <div>Hàng và dịch vụ thêm<b>{money(p.saleSubtotal)}</b></div>}
+    {p.reduction > 0 && <><div>Tạm tính<b>{money(p.subtotal)}</b></div><div>Giảm giá<b>−{money(p.reduction)}</b></div></>}
+    {!!old?.taxAmount && <div>Thuế<b>{money(old.taxAmount)}</b></div>}
     <div>Khách cần trả<b>{money(p.total)}</b></div>
-    {p.paid > 0 && <><div>{p.paymentMode === 'Deposit' ? 'Nhận cọc' : 'Thu lần này'}<b>{money(p.paid)}</b></div><div>Còn phải thu<b>{money(p.outstanding)}</b></div></>}
+    {old && old.totalAmount !== p.total && <div>So với phiếu đã lưu<b>{p.total > old.totalAmount ? '+' : ''}{money(p.total - old.totalAmount)}</b></div>}
+    {p.paid > 0 && <><div>{old ? 'Đã thu' : p.paymentMode === 'Deposit' ? 'Nhận cọc' : 'Thu lần này'}<b>{money(p.paid)}</b></div>
+      <div>Còn phải thu<b>{money(p.outstanding)}</b></div></>}
   </div>
 }
 
-function Review({p, photos, edit}: {p: Props; photos: Photos; edit: (step:number, key?:string) => void}) {
+function groups(p: Props, photos: Photos) {
+  return [
+    p.customer,
+    [p.devices.map(d => ({ ...d, services: undefined })), p.invoiceDate,p.due,p.notes,p.printNotes],
+    p.devices.map(d => [d.key,d.services]),
+    [p.lines,p.discounts],
+    Object.entries(photos).filter(([,list]) => list.length).map(([id,list]) => [id,list.map(photo => photo.id)]),
+  ].map(value => JSON.stringify(value))
+}
+
+function Review({p, photos, edit, changes, zoom}: {
+  p: Props; photos: Photos; edit: (step:number, key?:string) => void; changes:boolean[]; zoom:(url:string)=>void
+}) {
+  function title(n:number, label:string, key?:string, action='Sửa') {
+    const frozen = key && p.lockedMachines.includes(key)
+    const enabled = !p.readOnly && (n === 1 || n === 2 && !key ? true : !frozen && !p.quoteLocked)
+    return <div className="ri-row">
+      <strong>{label}{p.original && changes[n-1] && <small className="ri-modified">Đã sửa</small>}</strong>
+      {enabled && <button onClick={() => edit(n,key)}>{action}</button>}
+    </div>
+  }
   return <>
-    <div className="ri-row"><span><strong>{p.customer.name}</strong><small>{p.customer.phone}</small></span><button onClick={() => edit(1)}>Sửa</button></div>
-    {p.devices.map((d,i) => <section key={d.key}>
-      <div className="ri-row"><strong>Máy {i+1} · {d.deviceModel}</strong><button onClick={() => edit(2,d.key)}>Sửa</button></div>
-      {d.serialNumber && <p>Serial · {d.serialNumber}</p>}
-      <p>Yêu cầu · {requestText(d) || 'Chưa ghi nhận'}</p>
-      <p>Phụ kiện · {accessoryText(d) || 'Chưa xác nhận'}</p>
-      <p>Tình trạng · {d.deviceCondition || 'Chưa ghi nhận'}</p>
-      <div className="ri-row"><span>Dịch vụ · {d.services.map(s => {
-        const name = p.services.data?.find(t => t.id === s.serviceTypeId)?.name
-        return [name, s.notes, s.amount > 0 && money(s.amount)].filter(Boolean).join(' · ')
-      }).join(', ') || 'Chọn sau'}</span><button onClick={() => edit(3,d.key)}>Sửa</button></div>
-      <div className="ri-row"><span>{photos[d.key]?.length ?? 0} ảnh khi nhận</span><button onClick={() => edit(5,d.key)}>Sửa</button></div>
-    </section>)}
+    {p.original && <div className="ri-state">{processingLabel(p.original.repairStatus)} · {p.devices.length} máy
+      {p.readOnly ? ' · Chỉ xem' : p.notesOnly ? ' · Chỉ sửa ghi chú' : ''}</div>}
+    <section>{title(1,'1 · Khách hàng',undefined,p.canChangeCustomer ? 'Sửa' : 'Xem')}
+      <div className="ri-row"><strong>{p.customer.name}</strong><span>{p.customer.phone}</span></div>
+    </section>
     <section>
-      <div className="ri-row"><strong>Hẹn trả · {date(p.due)}</strong><button onClick={() => edit(2)}>Sửa</button></div>
-      <small>Ngày lập {date(p.invoiceDate)} · {p.issuer} · Mã tự sinh</small>
+      {title(2, '2 · Hẹn trả · ' + (p.due ? date(p.due) : 'Chưa hẹn'), undefined, p.notesOnly ? 'Ghi chú' : 'Sửa')}
+      <small>Ngày lập {date(p.invoiceDate)} · {p.issuer}</small>
       {p.notes && <p>Nội bộ · {p.notes}</p>}
       {p.printNotes && <p>Ghi chú in · {p.printNotes}</p>}
+      {p.devices.map((d,i) => <div key={d.key}>
+        {title(2,'Máy ' + (i+1) + ' · ' + d.deviceModel,d.key)}
+        {d.serialNumber && <p>Serial · {d.serialNumber}</p>}
+        <p>Yêu cầu · {requestText(d) || 'Chưa ghi nhận'}</p>
+        <p className={!accessoryText(d) ? 'ri-warning' : ''}>Phụ kiện · {accessoryText(d) || 'Chưa xác nhận'}</p>
+        <p>Tình trạng · {d.deviceCondition || 'Chưa ghi nhận'}</p>
+      </div>)}
     </section>
-    {(p.lines.length > 0 || p.discounts.length > 0) && <section>
-      <div className="ri-row"><strong>Sản phẩm & ưu đãi</strong><button onClick={() => edit(4)}>Sửa</button></div>
+    <section><strong>3 · Dịch vụ dự kiến</strong>
+      {p.devices.map((d,i) => <div key={d.key}>
+        {title(3,'Máy ' + (i+1) + ' · ' + d.deviceModel,d.key)}
+        {!d.services.length && <p>Chưa chọn dịch vụ</p>}
+        {d.services.map(s => {
+          const name = p.original?.repairs?.find(m => m.id === d.id)?.services?.find(t => t.id === s.serviceTypeId)?.name ??
+            p.services.data?.find(t => t.id === s.serviceTypeId)?.name ?? 'Dịch vụ'
+          return <p key={s.serviceTypeId}>{[name,s.notes,s.warrantyPeriod,money(s.amount)].filter(Boolean).join(' · ')}</p>
+        })}
+      </div>)}
+    </section>
+    <section>
+      {title(4,'4 · Sản phẩm & ưu đãi',undefined,p.lines.length || p.discounts.length ? 'Sửa' : 'Thêm sản phẩm')}
       {p.lines.map(l => <p key={l.key}>{l.quantity} × {l.name} · {money(l.quantity * l.unitPrice - l.discountAmount)}</p>)}
       {p.discounts.map(d => <p key={d.key}>{d.name} {d.voucherCode} · −{money(d.amount)}</p>)}
-    </section>}
+    </section>
+    <section><strong>5 · Ảnh khi nhận máy</strong>
+      {p.devices.map((d,i) => <div key={d.key}>
+        {title(5,'Máy ' + (i+1) + ' · ' + (photos[d.key]?.length ?? 0) + ' ảnh',d.key,photos[d.key]?.length ? 'Sửa' : 'Thêm ảnh')}
+        <div className="ri-mini">{photos[d.key]?.map(photo =>
+          <button key={photo.id} onClick={() => zoom(photo.image)}><img src={photo.image} alt={'Ảnh ' + d.deviceModel}/></button>)}</div>
+      </div>)}
+    </section>
     <Totals p={p}/>
   </>
 }
@@ -128,14 +183,18 @@ function Review({p, photos, edit}: {p: Props; photos: Photos; edit: (step:number
 type Question = { text: string; detail: string; accept: string; action: () => void }
 
 export function RepairIntake(p: Props) {
-  const [step, setStep] = useState(1)
-  const [review, setReview] = useState(false)
+  const updating = !!p.original
+  const [step, setStep] = useState(updating ? 5 : 1)
+  const [review, setReview] = useState(updating)
+  const [initial] = useState(() => groups(p,p.initialPhotos))
+  const restoreGroup = useRef<(() => void) | null>(null)
+  const [picker, openPicker] = useState(false)
+  const [changing, changeCustomer] = useState(false)
   const [editing, setEditing] = useState(false)
   const [active, setActive] = useState(p.devices[0]!.key)
   const [expanded, expand] = useState(false)
-  const [goods, showGoods] = useState(false)
   const [offers, showOffers] = useState(false)
-  const [photos, setPhotos] = useState<Photos>({})
+  const [photos, setPhotos] = useState<Photos>(p.initialPhotos)
   const [zoom, setZoom] = useState('')
   const [phone, setPhone] = useState(p.customer.phone)
   const [name, setName] = useState(p.customer.id ? '' : p.customer.name)
@@ -154,43 +213,76 @@ export function RepairIntake(p: Props) {
   const root = useRef<HTMLDivElement>(null)
   const current = p.devices.find(d => d.key === active) ?? p.devices[0]!
   const waiting = busy || p.voucherBusy
+  const frozen = p.quoteLocked || p.lockedMachines.includes(current.key)
+  const changes = groups(p,photos).map((value,i) => value !== initial[i])
+  const validation = p.validate()
+  const invalid = validation || (p.pendingLine || p.pendingOffer ? 'Hãy hoàn tất dòng đang nhập ở bước 4.' : '')
   const files = uploadsFor(p.devices, photos)
   const hasItems = !!(p.lines.length || p.discounts.length)
   const hasOffers = p.discounts.length > 0
-  const voucherNotice = p.discounts.some(d => d.voucherCode)
+  const voucherNotice = !updating && p.discounts.some(d => d.voucherCode)
     ? 'Khi đổi số tiền hoặc giỏ hàng, cần nhập lại voucher ở bước 4.' : ''
-  const changed = dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
+  const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
 
   function visit(value: number, key?: string) {
     setStep(value)
     if (key) setActive(key)
     setError('')
     setReview(false)
-    if (value === 4) {
-      showGoods(!!p.lines.length || p.pendingLine)
-      showOffers(hasOffers || p.pendingOffer)
-    }
+    if (value === 1) changeCustomer(false)
+    if (value === 4) showOffers(hasOffers || p.pendingOffer)
     scroll.current?.scrollTo(0,0)
   }
 
+  function finish(action:'view' | 'close') {
+    if (!saved || waiting) return
+    if (failed.length) ask({text:'Bỏ ảnh chưa tải?', detail:'Phiếu đã lưu. Các ảnh chưa gửi sẽ bị bỏ.', accept:'Bỏ ảnh', action:() => p.onFinish(saved,action)})
+    else p.onFinish(saved,action)
+  }
   function close() {
     if (waiting) return
-    if (saved) {
-      if (failed.length) ask({text:'Bỏ ảnh chưa tải?', detail:'Phiếu đã lưu. Các ảnh chưa gửi sẽ bị bỏ.', accept:'Bỏ ảnh', action:() => p.onFinish(saved.id)})
-      else p.onFinish(saved.id)
-    } else if (changed || unknown) ask({
-      text:'Bỏ phiếu đang nhập?', detail: unknown ? 'Chưa rõ kết quả lưu. Kiểm tra danh sách hóa đơn trước khi lập phiếu khác.' : 'Dữ liệu và ảnh chưa lưu sẽ bị bỏ.',
-      accept:'Bỏ phiếu', action:p.onClose,
+    if (saved) return finish('close')
+    if (changed || unknown) ask({
+      text:updating ? 'Bỏ thay đổi?' : 'Bỏ phiếu đang nhập?', detail: unknown ? 'Chưa rõ kết quả lưu. Kiểm tra danh sách hóa đơn trước khi lập phiếu khác.' : 'Dữ liệu và ảnh chưa lưu sẽ bị bỏ.',
+      accept:updating ? 'Bỏ thay đổi' : 'Bỏ phiếu', action:p.onClose,
     })
     else p.onClose()
   }
+  function summary(cancel = false) {
+    if (cancel) restoreGroup.current?.()
+    restoreGroup.current = null
+    setError(''); setEditing(false); setReview(true)
+    if (!updating) setStep(5)
+  }
+  function editGroup(n:number, key?:string) {
+    restoreGroup.current = () => {
+      p.restore(); setPhotos(photos); setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name)
+    }
+    setEditing(true); expand(n === 2 && !key); visit(n,key)
+  }
   function back() {
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')
+    if (dialog) {
+      if (dialog.dispatchEvent(new Event('cancel',{cancelable:true}))) dialog.close()
+      return
+    }
+    const printDialog = document.querySelector<HTMLElement>('.save-print-backdrop')
+    if (!printing && printDialog) {
+      printDialog.dispatchEvent(new MouseEvent('mousedown', {bubbles:true}))
+      return
+    }
+    if (picker) return openPicker(false)
     if (printing) return print(false)
     if (question) return ask(undefined)
     if (zoom) return setZoom('')
     if (waiting) return
     if (saved || unknown) return close()
-    if (review) { setReview(false); setEditing(false); setError(''); return }
+    if (review) {
+      if (updating) return close()
+      setReview(false); setEditing(false); setError(''); return
+    }
+    if (editing) return summary(true)
+    if (step === 1 && updating) return summary()
     if (step === 1) close()
     else visit(step - 1)
   }
@@ -201,13 +293,16 @@ export function RepairIntake(p: Props) {
   useEffect(() => {
     const guard = () => history.pushState({...history.state, intakeGuard: true}, '', location.href)
     if (!history.state?.intakeGuard) guard()
+    // A past repair can open its own editor while the current draft stays mounted.
+    const activeEditor = () => Array.from(document.querySelectorAll('.ri-root')).at(-1) === root.current
     function pop(e: PopStateEvent) {
+      if (!activeEditor()) return
       e.stopImmediatePropagation()
       guard()
       handleBack.current()
     }
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+      if (activeEditor() && e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         e.preventDefault(); e.stopImmediatePropagation(); handleBack.current()
       }
     }
@@ -261,7 +356,7 @@ export function RepairIntake(p: Props) {
           setPhone(value.phone!)
           setName(value.id ? '' : value.fullName)
           if (different) mark(true)
-          if (editing && !different) { visit(5); setReview(true) }
+          if (editing) summary()
           else { setEditing(false); visit(2) }
         } catch (e) { setError('Chưa đổi khách. Hãy kiểm tra lại ưu đãi. ' + message(e)) }
         finally { setBusy(false) }
@@ -276,7 +371,7 @@ export function RepairIntake(p: Props) {
   function next() {
     if (waiting) return
     if (step === 2 || editing || step === 5) {
-      const problem = machineError(p.devices, p.invoiceDate, p.due)
+      const problem = machineError(p.devices, p.invoiceDate, p.due || (updating && !p.original?.expectedReturnAtUtc ? p.invoiceDate : ''))
       if (problem) {
         visit(2,problem.key)
         if (!problem.key) expand(true)
@@ -292,17 +387,15 @@ export function RepairIntake(p: Props) {
       }
     }
     if (!editing && step < 5) { visit(step + 1); return }
-    const issue = p.validate()
-    if (issue) { visit(2); expand(true); setError(issue); return }
-    visit(5)
-    setReview(true)
+    if (!updating && validation) { visit(2); expand(true); setError(validation); return }
+    summary()
   }
 
   async function sendPhotos(invoice: SalesInvoiceDetails, items: Upload[]) {
     const missing: Upload[] = []
     for (const file of items) {
       try {
-        if (!invoice.repairs?.some(r => r.id === file.machineId)) throw new Error('Không khớp mã máy.')
+        if (!(invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []).some(r => r.id === file.machineId)) throw new Error('Không khớp mã máy.')
         await api.put('/api/sales/' + invoice.id + '/intake-photos/' + file.machineId + '/' + file.slot, {image:file.image})
       } catch { missing.push(file) }
     }
@@ -317,6 +410,17 @@ export function RepairIntake(p: Props) {
     setBusy(true)
     setError('')
     try {
+      if (updating) {
+        try {
+          const invoice = await p.update()
+          setSaved(invoice)
+          setReview(false)
+          if (await sendPhotos(invoice,files)) p.onFinish(invoice,'view')
+        } catch (e) {
+          setError(message(e))
+        }
+        return
+      }
       pending.current ??= {key:'intake-' + crypto.randomUUID(), body:p.request(), print:withPrint}
       const attempt = pending.current
       let invoice: SalesInvoiceDetails | undefined
@@ -352,7 +456,10 @@ export function RepairIntake(p: Props) {
     lock.current = true
     setBusy(true)
     try {
-      if (await sendPhotos(saved, failed)) print(!!pending.current?.print)
+      if (await sendPhotos(saved, failed)) {
+        if (updating) p.onFinish(saved,'view')
+        else print(!!pending.current?.print)
+      }
     } finally { setBusy(false); lock.current = false }
   }
 
@@ -362,8 +469,8 @@ export function RepairIntake(p: Props) {
       <span>{step === 3 ? d.services.length + ' mục' : (photos[d.key]?.length ?? 0) + ' ảnh'}</span>
     </button>)}
   </section>
-  const overlay = !!question || !!zoom || review || printing
-  const action = editing || step === 5 ? 'Xem phiếu' : 'Tiếp tục'
+  const overlay = !!question || !!zoom || review || printing || picker
+  const action = editing ? 'Xong' : step === 5 ? 'Xem phiếu' : 'Tiếp tục'
   return createPortal(<>
     <div ref={root} tabIndex={-1} className="ri-root no-print" role="dialog" aria-modal="true" aria-label="Phiếu tiếp nhận" onChangeCapture={() => mark(true)}>
       <div className="ri-frame" inert={overlay}>
@@ -392,16 +499,22 @@ export function RepairIntake(p: Props) {
               <button className="ri-primary" onClick={retryImages}>Thử gửi lại ảnh</button>
             </> : files.length > 0 && <p>Đã hoàn tất xử lý ảnh tiếp nhận.</p>}
             <button className="ri-outline" disabled={busy} onClick={() => print(true)}><Printer size={18}/> In lại</button>
-            <button className="ri-primary" disabled={busy} onClick={close}>Mở phiếu đã lưu</button>
+            <button className="ri-primary" disabled={busy} onClick={() => finish('view')}>Xem phiếu</button>
           </section> : <>
           {step > 1 && <section className="ri-card ri-contact">
             <Initials name={p.customer.name}/><div><strong>{p.customer.name}</strong><small>{p.customer.phone}</small></div>
-            <button onClick={() => visit(1)}>Đổi</button>
+            {!editing && p.canChangeCustomer && <button onClick={() => visit(1)}>Đổi</button>}
           </section>}
-          {step === 1 && p.customer.phone && phone !== p.customer.phone && <button className="ri-outline" onClick={() => {
-            setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name); visit(2)
+          {step === 1 && updating && !changing && <section className="ri-card">
+            <strong>{p.customer.name}</strong><p>{p.customer.phone}</p>
+            {p.canChangeCustomer ? <button className="ri-outline" onClick={() => changeCustomer(true)}>Đổi khách trên phiếu</button>
+              : <small>Phiếu này giữ nguyên liên kết khách hàng.</small>}
+            <button className="ri-primary" onClick={() => editing ? summary() : visit(2)}>{editing ? 'Xong' : 'Tiếp tục'}</button>
+          </section>}
+          {step === 1 && (!updating || changing) && p.customer.phone && phone !== p.customer.phone && <button className="ri-outline" onClick={() => {
+            setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name); if (editing) summary(true); else visit(2)
           }}>Giữ khách hiện tại · {p.customer.name}</button>}
-          {step === 1 && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
+          {step === 1 && (!updating || changing) && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
             setPhone={s => { setPhone(s); setError(''); if (p.customer.id) setName('') }}/>}
           {step === 2 && <>
             {p.devices.map((d,i) => d.key !== current.key
@@ -411,14 +524,14 @@ export function RepairIntake(p: Props) {
               : <section className="ri-card ri-device" key={d.key}>
                 <div className="ri-row">
                   <label htmlFor="ri-model">{p.devices.length > 1 && 'Máy ' + (i+1) + ' · '}Model máy *</label>
-                  <button onClick={() => {
+                  {p.canAddMachine && <button onClick={() => {
                     const fresh = p.newDevice()
                     p.setDevices([...p.devices, fresh]); setActive(fresh.key); setError('')
                     requestAnimationFrame(() => document.getElementById('ri-model')?.scrollIntoView({block:'center'}))
-                  }}><Plus size={17}/>Thêm máy</button>
+                  }}><Plus size={17}/>Thêm máy</button>}
                 </div>
-                <MachineFields p={p} d={d}/>
-                {p.devices.length > 1 && <button className="ri-text" onClick={() => ask({
+                {frozen ? <p>{d.deviceModel} · Đã khóa thông tin máy</p> : <MachineFields p={p} d={d}/>}
+                {!d.id && !frozen && p.devices.length > 1 && <button className="ri-text" onClick={() => ask({
                   text:'Xóa máy ' + (i+1) + '?', detail:'Bỏ thông tin, dịch vụ và ảnh của ' + (d.deviceModel || 'máy này') + '.' + (d.services.some(s => s.amount) && voucherNotice ? ' ' + voucherNotice : ''),accept:'Xóa máy',
                   action:() => {
                     const rest = p.devices.filter(item => item.key !== d.key)
@@ -430,17 +543,17 @@ export function RepairIntake(p: Props) {
             <section className="ri-card ri-options">
               <button aria-expanded={expanded} onClick={() => expand(!expanded)}><CalendarDays size={19}/> Hẹn trả & ghi chú<ChevronDown size={18}/></button>
               {expanded && <>
-                <small>Mã tự sinh khi lưu · {p.issuer}</small>
-                {p.dates}{p.notesFields}
-                <details open={p.paymentMode !== 'PayLater' || undefined}>
+                <small>{p.original?.number ?? 'Mã tự sinh khi lưu'} · {p.issuer}</small>
+                {!p.notesOnly && p.dates}{p.notesFields}
+                {p.payment && <details open={p.paymentMode !== 'PayLater' || undefined}>
                   <summary>Đặt cọc & thanh toán<ChevronDown size={17}/></summary>
                   {p.payment}
-                </details>
+                </details>}
               </>}
             </section>
           </>}
           {step === 3 && <>{chooser}
-            <section className="ri-card">
+            {frozen ? <p>Máy đã khóa dịch vụ.</p> : <section className="ri-card">
               <strong>Loại dịch vụ dự kiến</strong>
               {p.services.isLoading && <p>Đang tải dịch vụ…</p>}
               {p.services.isError && <button onClick={() => void p.services.refetch()}>Chưa tải được dịch vụ · Thử lại</button>}
@@ -455,21 +568,21 @@ export function RepairIntake(p: Props) {
               })}</div>
               <p>Chọn nhiều mục hoặc để kỹ thuật viên chẩn đoán sau.</p>
               {!!current.services.length && <details key={current.key}><summary>Ghi chú, bảo hành & báo giá<ChevronDown size={17}/></summary>{voucherNotice && <p>{voucherNotice}</p>}{p.prices(current)}</details>}
-            </section>
+            </section>}
           </>}
           {step === 4 && <>
-            <section className="ri-card ri-addons">
-              <strong>Khách có mua thêm sản phẩm hoặc dùng ưu đãi không?</strong>
-              <button className="ri-outline" aria-expanded={goods} onClick={() => showGoods(!goods)}><PackagePlus size={19}/>Thêm sản phẩm / dịch vụ<ChevronDown size={17}/></button>
-              {goods && voucherNotice && <p>{voucherNotice}</p>}
-              {goods && p.products}
-              <button className="ri-outline" aria-expanded={offers} onClick={() => showOffers(!offers)}><Percent size={19}/>Áp dụng khuyến mãi / voucher<ChevronDown size={17}/></button>
+            {p.quoteLocked ? <p>Phiếu đã khóa báo giá.</p> : <section className="ri-card ri-addons">
+              {p.canSearch && <button className="ri-outline" onClick={() => openPicker(true)}><PackagePlus size={19}/>Thêm sản phẩm</button>}
+              {voucherNotice && <p>{voucherNotice}</p>}
+              {p.products}
+              <button className="ri-outline" aria-expanded={offers} onClick={() => showOffers(!offers)}><Percent size={19}/>Khuyến mãi / voucher<ChevronDown size={17}/></button>
               {offers && p.promotions}
-            </section>
+              {!offers && p.discounts.map(d => <p key={d.key}>{d.name} {d.voucherCode} · −{money(d.amount)}</p>)}
+            </section>}
             {(hasItems || p.subtotal > 0) && <section className="ri-card"><Totals p={p}/></section>}
           </>}
-          {step === 5 && <>{chooser}<IntakePhotos key={current.key} photos={photos[current.key] ?? []} busy={setBusy}
-            zoom={setZoom} error={setError} change={list => setPhotos({...photos,[current.key]:list})}/></>}
+          {step === 5 && <>{chooser}{frozen ? <p>Máy đã khóa ảnh.</p> : <IntakePhotos key={current.key} photos={photos[current.key] ?? []} busy={setBusy}
+            zoom={setZoom} error={setError} change={list => setPhotos({...photos,[current.key]:list})}/>}</>}
           </>}
           </div>
         </div>
@@ -477,27 +590,35 @@ export function RepairIntake(p: Props) {
           {step === 1 && <div ref={setCustomerFooter}/>}
           {error && <p role="alert">{error}</p>}
           {busy && <p role="status">Đang xử lý…</p>}
+          {step === 1 && editing && <button onClick={() => summary(true)} disabled={waiting}>Hủy</button>}
           {step > 1 && <div>
-            {!editing && step === 3 && !current.services.length && <button disabled={waiting} onClick={next}>Chọn sau</button>}
-            {!editing && step === 4 && !hasItems && <button disabled={waiting} onClick={next}>Bỏ qua</button>}
-            {step === 5 && !files.length && <button disabled={waiting} onClick={next}>Bỏ qua ảnh</button>}
+            {editing && <button disabled={waiting} onClick={() => summary(true)}>Hủy</button>}
             <button className="ri-primary" disabled={waiting} onClick={next}>{action}<ChevronRight size={18}/></button>
           </div>}
         </footer>}
       </div>
-      {review && <div className="ri-overlay">
-        <div className="ri-sheet" tabIndex={-1} role="dialog" aria-modal="true" aria-label="Xác nhận tiếp nhận">
-          <div className="ri-row"><h2>Xác nhận tiếp nhận</h2><button disabled={waiting} aria-label="Quay lại ảnh" onClick={back}><X/></button></div>
+      {picker && <IntakePicker lines={p.lines} cancel={() => openPicker(false)} done={picks => {
+        p.addPicks(picks); openPicker(false)
+      }}/>}
+      {review && <div className={'ri-overlay' + (updating ? ' ri-edit' : '')}>
+        <div className="ri-sheet" tabIndex={-1} role="dialog" aria-modal="true" aria-label={updating ? 'Sửa phiếu' : 'Xác nhận tiếp nhận'}>
+          <div className="ri-row"><h2>{p.original ? (p.readOnly ? 'Xem phiếu ' : 'Sửa phiếu ') + p.original.number : 'Xác nhận tiếp nhận'}</h2>
+            <button disabled={waiting} aria-label={updating ? 'Đóng bản sửa' : 'Quay lại ảnh'} onClick={back}><X/></button></div>
           <div className="ri-review" inert={waiting || unknown}>
-            <Review p={p} photos={photos} edit={(n,key) => { setEditing(true); expand(n === 2 && !key); visit(n,key) }}/>
+            {updating && <details className="ri-extra"><summary>Thông tin khách & thao tác khác<ChevronDown size={17}/></summary>{p.extra(changed)}</details>}
+            <Review p={p} photos={photos} changes={changes} zoom={setZoom} edit={editGroup}/>
           </div>
           <footer className="ri-foot">
             {error && <p role="alert">{error}</p>}
             {waiting && <p role="status">Đang lưu phiếu…</p>}
-            <div>{unknown ? <button className="ri-primary" disabled={waiting} onClick={() => void submit(false)}>Kiểm tra và thử lại</button> : <>
+            {updating && changed && invalid && <p role="alert">{invalid}</p>}
+            {updating ? <div>
+              {!p.readOnly && !p.notesOnly && <button disabled={waiting} onClick={() => {setEditing(false); visit(1)}}>Duyệt 5 bước</button>}
+              {!p.readOnly && <button className="ri-primary" disabled={waiting || !changed || !!invalid} onClick={() => void submit(false)}>Lưu thay đổi</button>}
+            </div> : <><div>{unknown ? <button className="ri-primary" disabled={waiting} onClick={() => void submit(false)}>Kiểm tra và thử lại</button> : <>
               <button disabled={waiting} onClick={() => void submit(false)}>Chỉ lưu</button>
               <button className="ri-primary" disabled={waiting} onClick={() => void submit(true)}><Printer size={18}/>Lưu & in phiếu</button>
-            </>}</div>
+            </>}</div></>}
           </footer>
         </div>
       </div>}
@@ -507,7 +628,7 @@ export function RepairIntake(p: Props) {
       {question && <div className="ri-overlay"><div className="ri-sheet" tabIndex={-1} role="dialog" aria-modal="true" aria-label={question.text}>
         <h2>{question.text}</h2><p>{question.detail}</p>
         <footer className="ri-foot"><div>
-          <button onClick={() => ask(undefined)}>Tiếp tục nhập</button>
+          <button onClick={() => ask(undefined)}>{updating ? 'Tiếp tục sửa' : 'Tiếp tục nhập'}</button>
           <button className="ri-primary" onClick={() => { ask(undefined); question.action() }}>{question.accept}</button>
         </div></footer>
       </div></div>}

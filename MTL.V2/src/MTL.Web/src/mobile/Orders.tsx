@@ -103,23 +103,34 @@ function SavedIntakePhotos({ invoice, machine }: { invoice: string; machine: str
   </details>
 }
 
-function Summary({ row }: { row: SalesInvoiceDetails }) {
+export function InvoiceSummary({ row, focusMachine }: { row: SalesInvoiceDetails; focusMachine?:string }) {
   const machines = row.repairs?.length ? row.repairs : row.repair ? [row.repair] : []
+  const repair = row.type === 'Repair'
+  const goods = repair ? row.lines.filter(line => line.sku !== 'DICH-VU-SUA-CHUA') : row.lines
   return <>
     <Contact row={row}/>
     <Reference row={row}/>
-    {machines.map(device => <div className="bill-machine" key={device.id}>
-      <strong>{device.deviceModel}</strong>
+    {repair && <p><b>{processingLabel(row.repairStatus)}</b>{row.expectedReturnAtUtc && ' · Hẹn ' + formatDateTime(row.expectedReturnAtUtc)}</p>}
+    {machines.map((device,i) => <div className="bill-machine" key={device.id}>
+      <strong>Máy {i + 1} · {device.deviceModel}{focusMachine === device.id && ' · Đang xem'}</strong>
       {device.serialNumber && <span> S/N · {device.serialNumber}</span>}
-      {device.customerRequest && <p>{device.customerRequest}</p>}
+      {device.customerRequest && <p>Yêu cầu · {device.customerRequest}</p>}
+      <p>Phụ kiện · {device.accessories || 'Chưa xác nhận'}</p>
+      {device.deviceCondition && <p>Tình trạng · {device.deviceCondition}</p>}
+      {device.technicianAssessment && <p>Kỹ thuật · {device.technicianAssessment}</p>}
+      <p>Dịch vụ · {device.services?.map(s => [s.name,s.notes,s.warrantyPeriod,currency.format(s.amount)].filter(Boolean).join(' · ')).join(', ') ||
+        [device.serviceTypes?.map(s => s.name).join(', '), device.estimatedCost && currency.format(device.estimatedCost)].filter(Boolean).join(' · ') || 'Chưa chọn'}</p>
       <SavedIntakePhotos invoice={row.id} machine={device.id}/>
       {machines.length > 1 && <p>{processingLabel(device.status)}{device.expectedReturnAtUtc && !device.deliveredAtUtc && ' · Hẹn ' + formatDateTime(device.expectedReturnAtUtc)}</p>}
     </div>)}
     {row.notes && row.notes !== row.lines[0]?.productName && !machines.some(m => m.customerRequest === row.notes) && <p>{row.notes}</p>}
-    {row.lines.length > 0 && <div className="bill-lines">{row.lines.map(line =>
+    {repair && row.printNotes && <p>Ghi chú in · {row.printNotes}</p>}
+    {repair && <p><strong>Sản phẩm & ưu đãi</strong>{!goods.length && !row.discounts.length && ' · Chưa có'}</p>}
+    {goods.length > 0 && <div className="bill-lines">{goods.map(line =>
       <div key={line.id}><span>{line.productName} × {line.quantity} {line.unitName}
         {line.warrantyPeriod && <small> Bảo hành · {line.warrantyPeriod}</small>}</span>
         <b>{currency.format(line.lineTotal)}</b></div>)}</div>}
+    {repair && row.discounts.map(d => <p key={d.id}>{d.name} {d.code} · −{currency.format(d.amount)}</p>)}
     <dl>
       <div><dt>Trạng thái</dt><dd><Status row={row}/></dd></div>
       {row.deliveredAtUtc ? <div><dt>{row.type === 'Repair' ? 'Đã trả máy' : 'Đã giao hàng'}</dt><dd>{formatDateTime(row.deliveredAtUtc)}</dd></div>
@@ -159,7 +170,7 @@ export function InvoicePreview({ id, close, actions }: {
           <p>{error instanceof ApiError && error.status === 403 ? 'Tài khoản chưa có quyền xem phiếu.'
             : error instanceof ApiError && error.status === 404 ? 'Phiếu này không còn tồn tại.' : 'Chưa tải được phiếu.'}</p>
           <button type="button" className="secondary-button" onClick={() => refetch()}>Thử lại</button>
-        </div> : <Summary row={data}/>}
+        </div> : <InvoiceSummary row={data}/>}
       </div>
       {data && !error && <footer>{actions(data)}</footer>}
     </div>

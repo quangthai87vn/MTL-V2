@@ -1612,6 +1612,10 @@ public sealed partial class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        // Mobile intake edits must never fall through to the legacy delete/rebuild path.
+        if (request.IntakeEdit && (!financialPayments.IsFinancialCoreWriter || invoice.Type != SalesInvoiceType.Repair ||
+            request.RepairEditToken == null || request.ExpectedRepairTotal == null || request.Payments.Count != 0))
+            return Conflict(new { message = "Không thể cập nhật an toàn. Hãy mở lại phiếu và kiểm tra quyền chỉnh sửa." });
         if (invoice.RepairStatus is RepairStatus.Stopped or RepairStatus.Cancelled ||
             (invoice.RepairStatus == RepairStatus.Returned && await db.RepairStatusHistories.AnyAsync(h => h.RepairOrder.SalesInvoiceId == invoice.Id && h.ToStatus == RepairStatus.Stopped, cancellationToken)))
             return Conflict(new { message = "Phiếu đã ngừng sửa hoặc hủy, không thể sửa báo giá." });
@@ -2183,12 +2187,13 @@ public sealed partial class SalesController(
             if (revisedDate > DateTimeOffset.UtcNow) return BadRequest(new { message = "Ngày lập không hợp lệ." });
             invoice.InvoiceDateUtc = revisedDate.ToUniversalTime();
         }
+        var dueChanged = request.ExpectedReturnAtUtc != invoice.ExpectedReturnAtUtc;
         invoice.ExpectedReturnAtUtc = request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc;
         invoice.Notes = Clean(request.Notes);
         invoice.PrintNotes = Clean(request.PrintNotes);
         foreach (var repair in invoice.Repairs)
         {
-            if (repair.Status is RepairStatus.Delivered or RepairStatus.Returned || request.ExpectedReturnAtUtc == null) continue;
+            if (repair.Status is RepairStatus.Delivered or RepairStatus.Returned || request.ExpectedReturnAtUtc == null || (request.IntakeEdit && !dueChanged)) continue;
             repair.ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc;
         }
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
@@ -4595,6 +4600,7 @@ public sealed partial class SalesController(
             InstallmentPaymentAccountName = invoice.InstallmentPaymentAccount?.Name,
             RepairStatus = invoice.RepairStatus,
             RepairWorkflowEnabled = financialPayments.IsFinancialCoreWriter,
+            TaxAmount = invoice.TaxAmount,
             ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc,
             PrintNotes = invoice.PrintNotes,
             Repairs = repairItems,
@@ -4642,6 +4648,7 @@ public sealed record SalesInvoiceDetails(Guid Id, string Number, SalesInvoiceTyp
     public bool ArchiveOnDelete { get; init; }
     public decimal RefundedAmount { get; init; }
     public bool RepairWorkflowEnabled { get; init; }
+    public decimal TaxAmount { get; init; }
     public int RepairDeviceCount => Repairs.Count;
     public int RepairReadyCount => Repairs.Count(m => m.Status is MTL.Domain.Sales.RepairStatus.AwaitingPickup
         or MTL.Domain.Sales.RepairStatus.ReadyForReturn or MTL.Domain.Sales.RepairStatus.Stopped);
@@ -4694,6 +4701,7 @@ public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string Cus
     public string? AdjustmentReason { get; init; }
     public decimal? ConfirmedExcess { get; init; }
     public Guid? RepairEditToken { get; init; }
+    public bool IntakeEdit { get; init; }
     public decimal? ExpectedRepairTotal { get; init; }
     public IReadOnlyList<CreateRepairOrderRequest>? Repairs { get; init; }
     public IReadOnlyList<Guid>? ServiceTypeIds { get; init; }
@@ -4719,6 +4727,7 @@ public sealed record CreateRepairOrderRequest(string DeviceModel, string? Serial
     public IReadOnlyList<Guid>? ServiceTypeIds { get; init; }
     public Guid? Id { get; init; }
     public IReadOnlyList<CreateRepairServiceRequest>? Services { get; init; }
+    public Guid? NewMachineId { get; init; }
     public RepairStatus? Status { get; init; }
 }
 public sealed record CreateRepairServiceRequest(Guid ServiceTypeId, decimal Amount, string? Notes, string? WarrantyPeriod);

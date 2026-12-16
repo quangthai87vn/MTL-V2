@@ -6,6 +6,23 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class SalesController
 {
+    private bool SameDiscounts(SalesInvoice invoice, CreateSalesInvoiceRequest request) =>
+        db.Entry(invoice).Property(x => x.Subtotal).OriginalValue == invoice.Subtotal &&
+            request.PromotionId == null && request.ManualDiscountAmount == 0 && Clean(request.VoucherCode) == null &&
+            (request.Discounts?.Count ?? 0) == invoice.Discounts.Count &&
+            (request.Discounts ?? []).All(input => invoice.Discounts.Any(old =>
+                input.Source == old.Source && input.PromotionId == old.PromotionId && input.Amount == old.Amount &&
+                Clean(input.Name) == Clean(old.Name) && (old.VoucherId == null || Clean(input.VoucherCode) == Clean(old.Code))));
+
+    private async Task<string?> ReplaceDiscountsAsync(SalesInvoice invoice, CreateSalesInvoiceRequest request,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        await RestoreVoucherUsageAsync(invoice, ct);
+        db.SalesDiscountLines.RemoveRange(invoice.Discounts);
+        invoice.Discounts.Clear();
+        return await ApplyDiscountsAsync(invoice, request, now, ct);
+    }
+
     private async Task<string?> AdjustPostedMetadataAsync(
         SalesInvoice invoice, CreateSalesInvoiceRequest request, decimal previousTotal, CancellationToken ct)
     {
@@ -29,18 +46,9 @@ public sealed partial class SalesController
         }
 
         // Keep original promotion snapshots and redemption IDs when nothing changed.
-        var unchanged = db.Entry(invoice).Property(x => x.Subtotal).OriginalValue == invoice.Subtotal &&
-            request.PromotionId == null && request.ManualDiscountAmount == 0 && Clean(request.VoucherCode) == null &&
-            (request.Discounts?.Count ?? 0) == invoice.Discounts.Count &&
-            (request.Discounts ?? []).All(input => invoice.Discounts.Any(old =>
-                input.Source == old.Source && input.PromotionId == old.PromotionId && input.Amount == old.Amount &&
-                Clean(input.Name) == Clean(old.Name) && (old.VoucherId == null || Clean(input.VoucherCode) == Clean(old.Code))));
-        if (!unchanged)
+        if (!SameDiscounts(invoice, request))
         {
-            await RestoreVoucherUsageAsync(invoice, ct);
-            db.SalesDiscountLines.RemoveRange(invoice.Discounts);
-            invoice.Discounts.Clear();
-            var discountError = await ApplyDiscountsAsync(invoice, request, now, ct);
+            var discountError = await ReplaceDiscountsAsync(invoice, request, now, ct);
             if (discountError is not null) return discountError;
         }
         if (invoice.CustomerId == request.CustomerId && invoice.CustomerName == request.CustomerName.Trim() &&
@@ -48,6 +56,10 @@ public sealed partial class SalesController
             Clean(request.CustomerAddress) == Clean(invoice.CustomerAddress) && previousTotal == invoice.TotalAmount &&
             invoice.InvoiceDateUtc == date) return null;
 
+        // A mobile intake edit can relink a customer. Never write an old invoice snapshot back to CRM.
+        var intake = request.IntakeEdit && invoice.Type == SalesInvoiceType.Repair;
+        var keepSnapshot = intake && request.CustomerId == invoice.CustomerId && invoice.CustomerId.HasValue;
+        var newProfile = customer is null;
         if (customer is null)
         {
             customer = new Customer
@@ -59,13 +71,16 @@ public sealed partial class SalesController
             };
             db.Customers.Add(customer);
         }
-        else
+        else if (!intake)
         {
             customer.FullName = request.CustomerName.Trim();
         }
-        customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
-        customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
-        customer.Notes = Clean(request.CustomerNotes) ?? customer.Notes;
+        if (!intake || newProfile)
+        {
+            customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
+            customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
+            customer.Notes = Clean(request.CustomerNotes) ?? customer.Notes;
+        }
 
         if (IsRevenueEligible(invoice) && !invoice.CancelledAtUtc.HasValue)
         {
@@ -81,11 +96,14 @@ public sealed partial class SalesController
             customer.LastPurchaseAtUtc = other > purchase ? other : purchase;
 
         }
-        invoice.CustomerId = customer.Id;
-        invoice.CustomerName = customer.FullName;
-        invoice.CustomerPhone = customer.Phone;
-        invoice.CustomerEmail = customer.Email;
-        invoice.CustomerAddress = customer.Address;
+        if (!keepSnapshot)
+        {
+            invoice.CustomerId = customer.Id;
+            invoice.CustomerName = customer.FullName;
+            invoice.CustomerPhone = customer.Phone;
+            invoice.CustomerEmail = customer.Email;
+            invoice.CustomerAddress = customer.Address;
+        }
         invoice.InvoiceDateUtc = date;
         return null;
 

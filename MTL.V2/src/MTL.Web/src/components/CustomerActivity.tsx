@@ -43,7 +43,7 @@ export function ActivityButtons({ customer, selected, onOpen }: {
 }
 
 export function CustomerActivityDialog({ initial, onInvoiceOpen, onClose }: {
-  initial: Activity; onInvoiceOpen: (id: string) => void; onClose: () => void
+  initial: Activity; onInvoiceOpen: (id: string, type: string) => void; onClose: () => void
 }) {
   const { customer } = initial
   const [kind, setKind] = useState(initial.kind)
@@ -84,7 +84,7 @@ export function CustomerActivityDialog({ initial, onInvoiceOpen, onClose }: {
       {!trades && invoices.data && <div className="customer-history-list">
         <p>Tổng mua và sửa chữa <b className="crm-money">{currency.format(invoices.data.totalSpent)}</b>
           {invoices.data.lastPurchaseAtUtc && ' · Gần nhất ' + formatDateTime(invoices.data.lastPurchaseAtUtc)}</p>
-        {invoices.data.invoices.map(i => <button className="customer-history-invoice" key={i.id} onClick={() => onInvoiceOpen(i.id)}>
+        {invoices.data.invoices.map(i => <button className="customer-history-invoice" key={i.id} onClick={() => onInvoiceOpen(i.id,i.type)}>
           <span className="history-invoice-icon"><FileText size={17} /></span>
           <span><strong>{i.number}</strong><small>{i.type === 'Sale' ? 'Mua hàng' : 'Sửa chữa'} · {formatDateTime(i.invoiceDateUtc)}</small></span>
           <span><strong>{currency.format(i.totalAmount)}</strong><small>{i.status === 'Cancelled' ? 'Đã hủy' : i.status === 'Refunded' ? 'Đã hoàn tiền' : i.status === 'Draft' ? 'Nháp' :

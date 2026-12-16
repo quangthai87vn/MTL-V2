@@ -1,5 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useContext, useEffect, useState, useRef } from 'react'
+import { useAuth } from '../auth/AuthProvider'
+import { IntakeHistory, MobileLayout } from '../mobile/layout'
+import { InvoiceSummary } from '../mobile/Orders'
+import { InvoicePrintDialog } from './InvoicePrintDialog'
 import { createPortal } from 'react-dom'
 import { api } from '../lib/api'
 import type { RepairOrder, SalesInvoiceDetails } from '../types'
@@ -32,12 +36,18 @@ export function PastRepairDialog({ visit, customerId, onClose }: {
   customerId: string
   onClose: () => void
 }) {
+  const mobile = useContext(MobileLayout) !== 'web'
+  const {user, hasPermission} = useAuth()
+  const history = useContext(IntakeHistory)
+  const client = useQueryClient()
+  const [mode, setMode] = useState<'view'|'print'|'edit'>('view')
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => { dialog.current?.showModal() }, [])
+  useEffect(() => { if (mode === 'view') dialog.current?.showModal() }, [mode])
   const detail = useQuery({
     queryKey: ['past-repair', customerId, visit.invoiceId],
     queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${visit.invoiceId}`),
     retry: false,
+    refetchOnWindowFocus: false,
     gcTime: 0,
   })
   const invoice = detail.data
@@ -45,6 +55,31 @@ export function PastRepairDialog({ visit, customerId, onClose }: {
   const selected = machines.find(machine => machine.id === visit.repairId)
   const matches = invoice?.customerId === customerId && invoice.id === visit.invoiceId && invoice.type === 'Repair'
 
+  if (mobile && mode === 'edit' && history)
+    return <history.Editor invoiceId={visit.invoiceId} onClose={() => setMode('view')} onCreated={id => {
+      client.setQueryData(['past-repair',customerId,id],client.getQueryData(['sales-invoice',id]))
+      for (const key of ['sales-invoices','sales-summary','customer-history','customers'])
+        void client.invalidateQueries({queryKey:[key]})
+      setMode('view')
+    }}/>
+  if (mobile && mode === 'print' && matches && selected)
+    return createPortal(<InvoicePrintDialog invoiceId={invoice.id} onClose={() => setMode('view')}/>, document.body)
+  if (mobile) return createPortal(<dialog ref={dialog} className="bill-preview" onClose={onClose}>
+    <div className="bill-sheet">
+      <header><h2>Phiếu sửa chữa</h2><button onClick={onClose}>Đóng</button></header>
+      <div className="bill-body">
+        {detail.isPending ? 'Đang mở phiếu…' : detail.isError ? <button onClick={() => void detail.refetch()}>Thử lại</button>
+          : matches && selected ? <InvoiceSummary row={invoice} focusMachine={selected.id}/> : 'Phiếu không khớp lịch sử máy.'}
+      </div>
+      {matches && selected && <footer>
+        {invoice.repairWorkflowEnabled && hasPermission('sales.manage') &&
+          (user?.roles.includes('Administrator') || !['Stopped','Cancelled'].includes(invoice.repairStatus ?? '')) &&
+          history && !history.openIds.includes(invoice.id) &&
+          <button onClick={() => setMode('edit')}>Sửa phiếu</button>}
+        <button onClick={() => setMode('print')}>In lại</button>
+      </footer>}
+    </div>
+  </dialog>, document.body)
   return createPortal(<dialog ref={dialog} className="past-repair-dialog" aria-labelledby="past-repair-heading" onClose={onClose}>
     <header>
       <div>

@@ -354,12 +354,13 @@ export function SalesPage() {
 
   const [printing, setPrinting] = useState<{ id: string; mode?: PrintMode } | null>(null)
 
-  function invoiceCreated(id: string, printMode?: PrintMode, kind?: 'Sale' | 'Repair') {
+  function invoiceCreated(id: string, printMode?: PrintMode, kind?: 'Sale' | 'Repair', intakeAction?: 'view' | 'close') {
     setActionId('')
     setCreateType(null); setCopy('')
     setPreset(undefined)
     if (kind !== 'Repair') queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
-    setDocument(kind === 'Repair' ? {id,view:'edit'} : null)
+    setDocument(kind === 'Repair' && !intakeAction ? {id,view:'edit'} : null)
+    if (intakeAction === 'view') setPreview({id})
     if(kind==='Sale') setReceipt('Đã lưu hóa đơn bán hàng')
     if (printMode) setPrinting({ id, mode: printMode })
     refreshList()
@@ -639,7 +640,7 @@ export function SalesPage() {
     {preview && <InvoicePreview id={preview.id} close={() => setPreview(null)} actions={details => {
       // The detail endpoint omits list-only fields such as payment sources and update timestamps.
       const row = preview.row ? {...preview.row, ...details} : details
-      const edit = canEditInvoice(row)
+      const edit = canEditInvoice(row) && (row.type !== 'Repair' || row.repairWorkflowEnabled)
       const next = invoiceAction(details, {
         edit, pickup: canPickup(row), archived: recordView === 'archived', waiting: awaitsPickup(row.repairStatus),
       })
@@ -648,8 +649,8 @@ export function SalesPage() {
         inspect(row, mode)
       }
       return <>
-        {edit && <button type="button" onClick={() => { setPreview(null); openInvoice(row) }}><Pencil size={16}/> Sửa</button>}
-        <button type="button" onClick={() => { setPreview(null); setPrinting({id: row.id}) }}><Printer size={17}/> In phiếu</button>
+        {edit && <button type="button" onClick={() => { setPreview(null); openInvoice(row) }}><Pencil size={16}/> {row.type === 'Repair' ? 'Sửa phiếu' : 'Sửa'}</button>}
+        <button type="button" onClick={() => { setPreview(null); setPrinting({id: row.id}) }}><Printer size={17}/> {row.type === 'Repair' ? 'In lại' : 'In phiếu'}</button>
         <button type="button" className="bill-next" onClick={() => {
           if (next.mode === 'pickup') { setPreview(null); startPickup(row) }
           else more(next.mode)
@@ -764,7 +765,7 @@ export function SalesPage() {
     </dialog>}
     {createType && <SalesInvoiceDialog preset={preset} copyFrom={copy} initialType={createType} onClose={() => {setCreateType(null); setPreset(undefined);setCopy('')}} onCreated={invoiceCreated} />}
     {showManagement && <SalesManagementDialog onClose={() => setShowManagement(false)} />}
-    {activeInvoice?.view === 'edit' && <SalesInvoiceDialog invoiceId={activeInvoice.id}
+    {activeInvoice?.view === 'edit' && <SalesInvoiceDialog key={activeInvoice.id} invoiceId={activeInvoice.id}
       showActions={false} deleteError={deleteMutation.error?.message}
       deleting={deleteMutation.isPending} onDelete={hasPermission('sales.manage') ? deleteInvoice : undefined} onPrint={() => setPrinting({ id: activeInvoice.id })}
       onPickup={canDeliver ? startPickup : undefined}

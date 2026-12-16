@@ -278,6 +278,7 @@ export type RevenueReport = {
 
 export type SalesInvoiceDetails = SalesInvoice & {
   repairWorkflowEnabled: boolean
+  taxAmount?: number
   customerEmail?: string
   customerAddress?: string
   printNotes?: string

@@ -1,5 +1,5 @@
-import { MobileLayout } from '../mobile/layout'
-import { accessoryText, requestText } from '../mobile/intakeDraft'
+import { IntakeHistory, MobileLayout } from '../mobile/layout'
+import { accessoryFields, accessoryText, requestText, savedPhotos } from '../mobile/intakeDraft'
 import { RepairIntake } from '../mobile/RepairIntake'
 import { StoreChoices, type PrintMode } from './StorePrint'
 import { SaleScanner } from './SaleScanner'
@@ -98,9 +98,12 @@ type DiscountDraft = {
 const newPayment = (method: PaymentMethod = 'Cash'): PaymentDraft => ({ key: crypto.randomUUID(), method, paymentAccountId: '', amount: 0, reference: '', notes: '' })
 const newRepairDevice = (): RepairDeviceDraft => ({ key: crypto.randomUUID(), deviceModel: '', serialNumber: '', accessories: '', deviceCondition: '', customerRequest: '', services: [] })
 
-export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: PrintMode, type?: SalesInvoiceType) => void }) {
+export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: PrintMode, type?: SalesInvoiceType, intakeAction?: 'view' | 'close') => void }) {
   const { user, hasPermission } = useAuth()
-  const intake = useContext(MobileLayout) !== 'web' && initialType === 'Repair' && !invoiceId && !copyFrom
+  const mobile = useContext(MobileLayout) !== 'web'
+  const parentIntake = useContext(IntakeHistory)
+  const creatingIntake = mobile && !invoiceId && !copyFrom && initialType === 'Repair'
+  const [hydrated, setHydrated] = useState('')
   const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
   const client = useQueryClient()
@@ -177,12 +180,17 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const settledPhone = useDebouncedSearch(typedPhone)
 
   const sourceId = invoiceId || copyFrom
-  const sourceQuery = useQuery({ queryKey: ['sales-invoice', sourceId], queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${sourceId}`), enabled: Boolean(sourceId) })
+  const sourceQuery = useQuery({
+    queryKey: [mobile && invoiceId ? 'mobile-editor' : 'sales-invoice', sourceId],
+    queryFn: () => api.get<SalesInvoiceDetails>('/api/sales/' + sourceId), enabled: Boolean(sourceId),
+    ...(mobile && invoiceId && {gcTime:0, retry:false, refetchOnWindowFocus:false, refetchOnReconnect:false}),
+  })
   const invoiceQuery = copyFrom ? {...sourceQuery,data:undefined} : sourceQuery
-  const repairStatus = copyFrom ? initialStatus : invoiceQuery.data?.repairStatus ?? initialStatus
-  const savedMachines = invoiceQuery.data?.repairs?.length
-    ? invoiceQuery.data.repairs
-    : invoiceQuery.data?.repair ? [invoiceQuery.data.repair] : []
+  const saved = copyFrom ? undefined : sourceQuery.data
+  const repairStatus = copyFrom ? initialStatus : saved?.repairStatus ?? initialStatus
+  const savedMachines = saved?.repairs?.length
+    ? saved.repairs
+    : saved?.repair ? [saved.repair] : []
   const deliveredIds = new Set(savedMachines
     .filter(machine => machine.deliveredAtUtc || ['Delivered', 'Returned'].includes(machine.status))
     .map(machine => machine.id))
@@ -190,7 +198,13 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     ? savedMachines.every(machine => deliveredIds.has(machine.id))
     : ['Delivered', 'Returned'].includes(repairStatus))
   const repairLocked = allHandedOver || (invoiceType === 'Repair' && repairStatus === 'Cancelled')
-  const saved = invoiceQuery.data
+  const editingIntake = mobile && !!invoiceId && !copyFrom && saved?.type === 'Repair'
+  const intake = creatingIntake || editingIntake
+  const slots = useQuery({
+    queryKey: ['intake-photos', invoiceId], enabled: editingIntake, gcTime:0, retry:false,
+    refetchOnWindowFocus:false, refetchOnReconnect:false,
+    queryFn: ({signal}) => api.get<{machineId:string; slot:number}[]>('/api/sales/' + invoiceId + '/intake-photos', signal),
+  })
   const posted = !!invoiceId && !!saved && (saved.type === 'Sale'
     ? saved.salesOrderStatus === 'Delivered' || (administrator && (saved.paidAmount>0 || ['Cancelled','Returned'].includes(saved.salesOrderStatus??'')))
     : administrator || (allHandedOver && repairStatus !== 'Cancelled'))
@@ -240,7 +254,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   })
   const selectedCustomerHistory = customerHistory ?? savedCustomerHistoryQuery.data ?? null
   const historyCustomerId = invoiceType === 'Repair' && !repairLocked && !fieldsLocked &&
-    hasPermission('customers.read') && hasPermission('sales.read') && repairDevices.some(device => !device.id)
+    hasPermission('customers.read') && hasPermission('sales.read') && (editingIntake || repairDevices.some(device => !device.id))
     ? customerId : undefined
   const repairHistory = useRepairHistory(historyCustomerId, invoiceId)
 
@@ -268,6 +282,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     const invoice = sourceQuery.data
     if (!invoice || invoiceSettingsQuery.isLoading || hydratedInvoiceId.current === invoice.id) return
     hydratedInvoiceId.current = invoice.id
+    setHydrated(invoice.id)
     editToken.current = invoice.concurrencyToken
     const retainLines = !copyFrom && (invoice.type === 'Repair' || invoice.salesOrderStatus === 'Delivered')
     setInvoiceType(invoice.type)
@@ -287,7 +302,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       name: line.productName,
       quantity: line.quantity,
       unitName: line.unitName,
-      warrantyPeriod: line.warrantyPeriod || '3 tháng',
+      warrantyPeriod: editingIntake ? line.warrantyPeriod ?? '' : line.warrantyPeriod || '3 tháng',
       unitPrice: line.unitPrice,
       discountAmount: line.discountAmount,
       serviceTypeId: invoice.serviceTypes?.find((item) => item.code === detectProductServiceTypeCode(line.productName))?.id ?? '',
@@ -338,27 +353,27 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     const postedNotes = invoice.type === 'Sale' ? invoice.salesOrderStatus === 'Delivered'
       : hydratedRepairs.length ? hydratedRepairs.every(machine => machine.deliveredAtUtc || ['Delivered', 'Returned'].includes(machine.status))
         : ['Delivered', 'Returned'].includes(invoice.repairStatus ?? '')
-    setNotes(!administrator && !postedNotes && hasAutomaticInternalContent ? '' : invoice.notes ?? '')
+    setNotes(!editingIntake && !administrator && !postedNotes && hasAutomaticInternalContent ? '' : invoice.notes ?? '')
     setPrintNotes(invoice.printNotes ?? '')
     setRepairStatus(normalizeProcessingStatus(invoice.repairStatus ?? hydratedRepairs[0]?.status))
     setExpectedReturnAt(invoice.expectedReturnAtUtc
       ? toDateTimeLocal(new Date(invoice.expectedReturnAtUtc))
-      : hydratedRepairs[0]?.expectedReturnAtUtc
+      : !editingIntake && hydratedRepairs[0]?.expectedReturnAtUtc
         ? toDateTimeLocal(new Date(hydratedRepairs[0].expectedReturnAtUtc))
-        : addDaysToLocalDateTime(toDateTimeLocal(new Date(invoice.invoiceDateUtc)), invoiceSettingsQuery.data?.defaultRepairTurnaroundDays ?? 5))
+        : editingIntake ? '' : addDaysToLocalDateTime(toDateTimeLocal(new Date(invoice.invoiceDateUtc)), invoiceSettingsQuery.data?.defaultRepairTurnaroundDays ?? 5))
     setRepairDevices(hydratedRepairs.length ? hydratedRepairs.map((repair) => ({
       key: repair.id || crypto.randomUUID(),
       id: repair.id,
       deviceModel: repair.deviceModel,
       serialNumber: repair.serialNumber ?? '',
-      accessories: repair.accessories ?? '',
-      deviceCondition: repair.deviceCondition,
+      ...(editingIntake ? accessoryFields(repair.accessories ?? '') : {accessories:repair.accessories ?? ''}),
+      deviceCondition: repair.deviceCondition ?? '',
       customerRequest: repair.customerRequest ?? '',
       services: repair.services?.length
         ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
         : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
     })) : [newRepairDevice()])
-  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator])
+  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator, editingIntake])
 
   useEffect(() => {
     if (!invoiceSettingsQuery.data || invoiceId) return
@@ -371,7 +386,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   const subtotal = invoiceType === 'Repair' ? repairSubtotal + saleSubtotal : saleSubtotal
   const selectedPromotion = promotionsQuery.data?.find((item) => item.id === promotionId)
   const resolvedDiscounts = useMemo(() => discounts.map((discount) => {
-    if (posted && saved?.subtotal === subtotal && saved.discounts.some(item => item.id === discount.key)) return discount
+    if ((posted || editingIntake) && saved?.subtotal === subtotal && saved.discounts.some(item => item.id === discount.key)) return discount
     if (discount.source !== 'Promotion' || !discount.promotionId) return discount
     const promotion = promotionsQuery.data?.find((item) => item.id === discount.promotionId)
     if (!promotion) return discount
@@ -379,13 +394,17 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       ? calculateDiscount(promotion.discountType, promotion.value, promotion.maximumDiscountAmount, subtotal)
       : 0
     return { ...discount, amount }
-  }), [discounts, promotionsQuery.data, subtotal, posted, saved])
+  }), [discounts, promotionsQuery.data, subtotal, posted, saved, editingIntake])
   const promotionDiscount = Math.min(subtotal, resolvedDiscounts.filter((item) => item.source !== 'Voucher').reduce((sum, item) => sum + item.amount, 0))
   const voucherDiscount = Math.min(subtotal - promotionDiscount, resolvedDiscounts.filter((item) => item.source === 'Voucher').reduce((sum, item) => sum + item.amount, 0))
-  const total = Math.max(0, subtotal - promotionDiscount - voucherDiscount)
+  const savedDiscounts = editingIntake && saved && saved.discounts.length === discounts.length &&
+    saved.discounts.every(d => discounts.some(row => row.key === d.id))
+  const unchangedPrice = savedDiscounts && saved?.subtotal === subtotal
+  const reduction = savedDiscounts && !discounts.length ? saved!.discountAmount : promotionDiscount + voucherDiscount
+  const total = unchangedPrice ? saved!.totalAmount : Math.max(0, subtotal - reduction + (editingIntake ? saved?.taxAmount ?? 0 : 0))
   const historicalActualPayments = useMemo(
-    () => invoiceQuery.data?.payments.filter((payment) => !payment.isScheduled) ?? [],
-    [invoiceQuery.data],
+    () => saved?.payments.filter((payment) => !payment.isScheduled) ?? [],
+    [saved],
   )
   const historicalActualTotal = historicalActualPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const preservedHistoricalPayments = useMemo(() => {
@@ -397,7 +416,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       return amount > 0 ? [{ ...payment, amount }] : []
     })
   }, [posted, historicalActualPayments, historicalActualTotal, invoiceType, isInstallment, total])
-  const existingSettledAmount = adjusting && saved ? saved.paidAmount : preservedHistoricalPayments.reduce((sum, payment) => sum + payment.amount, 0)
+  const existingSettledAmount = (adjusting || editingIntake) && saved ? saved.paidAmount : preservedHistoricalPayments.reduce((sum, payment) => sum + payment.amount, 0)
   const receiptOutstanding = Math.max(0, total - existingSettledAmount)
   const acceptsImmediatePayment = true
   const partialMode = invoiceType === 'Sale' && salesOrderStatus === 'Delivered' ? 'PartialPayment' : 'Deposit'
@@ -438,7 +457,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     }
     return cart.map((line) => line.name.trim()).filter(Boolean).join(' + ')
   }, [cart, invoiceType, repairDevices, serviceTypesQuery.data])
-  const invoicePurpose = posted ? notes.trim() : notes.trim() || suggestedNotes
+  const invoicePurpose = posted || editingIntake ? notes.trim() : notes.trim() || suggestedNotes
   const findingCustomers = typedPhone !== settledPhone || customerSuggestionsQuery.isFetching
   const customerSuggestions = findingCustomers ? [] : customerSuggestionsQuery.data?.items ?? []
   const exactCustomers = customerSuggestions.filter((customer) => normalizePhone(customer.phone ?? '') === typedPhone)
@@ -463,14 +482,15 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     return api.post<SalesInvoiceDetails>('/api/sales', body, { idempotencyKey })
   }
 
+  function saveInvoice(body: object) {
+    const fingerprint = JSON.stringify(body)
+    if (requestIdentity.current?.fingerprint !== fingerprint) requestIdentity.current = { fingerprint, key: crypto.randomUUID() }
+    const options = { idempotencyKey: requestIdentity.current.key }
+    if (posted) return api.put<SalesInvoiceDetails>('/api/sales/' + invoiceId + '/adjust', body, options)
+    return invoiceId ? api.put<SalesInvoiceDetails>('/api/sales/' + invoiceId, body, options) : createInvoice(body, options.idempotencyKey)
+  }
   const createMutation = useMutation({
-    mutationFn: (body: object) => {
-      const fingerprint = JSON.stringify(body)
-      if (requestIdentity.current?.fingerprint !== fingerprint) requestIdentity.current = { fingerprint, key: crypto.randomUUID() }
-      const options = { idempotencyKey: requestIdentity.current.key }
-      if (posted) return api.put<SalesInvoiceDetails>(`/api/sales/${invoiceId}/adjust`, body, options)
-      return invoiceId ? api.put<SalesInvoiceDetails>(`/api/sales/${invoiceId}`, body, options) : createInvoice(body, options.idempotencyKey)
-    },
+    mutationFn: saveInvoice,
     onSuccess: (invoice) => {
       const printMode = pendingPrintMode.current
       pendingPrintMode.current = undefined
@@ -486,13 +506,17 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     onError: () => { if(!checkout.current?.open) pendingPrintMode.current = undefined },
   })
 
+  function productLine(product: Product): CartLine {
+    const detectedCode = detectProductServiceTypeCode(product.name, product.categoryName)
+    const serviceTypeId = serviceTypesQuery.data?.find(item => item.code === detectedCode)?.id ?? ''
+    return {key:crypto.randomUUID(), productId:product.id, sku:product.sku, name:product.name, quantity:1, unitName:'Cái', warrantyPeriod:'3 tháng', unitPrice:product.salePrice, discountAmount:0, serviceTypeId}
+  }
+
   function addProduct(product: Product) {
-    setCart((current) => {
-      const existing = current.find((line) => !line.lineId && line.productId === product.id)
-      if (existing) return current.map((line) => line.key === existing.key ? { ...line, quantity: line.quantity + 1 } : line)
-      const detectedCode = detectProductServiceTypeCode(product.name, product.categoryName)
-      const serviceTypeId = serviceTypesQuery.data?.find((item) => item.code === detectedCode)?.id ?? ''
-      return [...current, { key: crypto.randomUUID(), productId: product.id, sku: product.sku, name: product.name, quantity: 1, unitName: 'Cái', warrantyPeriod: '3 tháng', unitPrice: product.salePrice, discountAmount: 0, serviceTypeId }]
+    setCart(current => {
+      const existing = current.find(line => !line.lineId && line.productId === product.id)
+      if (existing) return current.map(line => line.key === existing.key ? {...line, quantity:line.quantity + 1} : line)
+      return [...current, productLine(product)]
     })
     setDiscounts((current) => posted || (invoiceId && invoiceType === 'Repair') ? current : current.filter((item) => item.source !== 'Voucher'))
     setProductSearch('')
@@ -553,7 +577,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
   }
 
   function setIntakeDevices(devices: RepairDeviceDraft[]) {
-    if (repairDevices.some(d => !devices.includes(d) && d.services.some(s => s.amount > 0))) {
+    if (!editingIntake && repairDevices.some(d => !devices.includes(d) && d.services.some(s => s.amount > 0))) {
       setDiscounts(rows => rows.filter(row => row.source !== 'Voucher'))
     }
     setRepairDevices(devices)
@@ -687,17 +711,18 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     return {
       confirmedExcess: excess || undefined,
       type: invoiceType,
+      intakeEdit: editingIntake || undefined,
       customerId,
       customerName,
       customerPhone,
       customerEmail: customerEmail || null,
       customerAddress: customerAddress || null,
       customerNotes: customerNotes || null,
-      invoiceDateUtc: posted && saved && invoiceDate === toDateTimeLocal(new Date(saved.invoiceDateUtc))
+      invoiceDateUtc: (posted || editingIntake) && saved && invoiceDate === toDateTimeLocal(new Date(saved.invoiceDateUtc))
         ? saved.invoiceDateUtc : fromDateTimeLocal(invoiceDate),
       lines: cart.map((line) => ({
         lineId: line.lineId,
-        serialNumbers: adjusting ? line.serialText?.split(/[,;\n]/).map(value => value.trim()).filter(Boolean) : undefined,
+        serialNumbers: adjusting || editingIntake ? line.serialText?.split(/[,;\n]/).map(value => value.trim()).filter(Boolean) : undefined,
         productId: line.productId,
         productName: line.name,
         quantity: line.quantity,
@@ -718,9 +743,9 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
         voucherCode: discount.voucherCode ?? null,
         name: discount.name,
         amount: discount.amount,
-        notes: null,
+        notes: editingIntake ? saved?.discounts.find(d => d.id === discount.key)?.notes ?? null : null,
       })),
-      payments: posted ? [] : [
+      payments: editingIntake || posted ? [] : [
         ...preservedHistoricalPayments.map((payment) => ({
           method: payment.method,
           paymentAccountId: payment.method === 'BankTransfer' ? payment.paymentAccountId ?? null : null,
@@ -754,22 +779,23 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       serviceTypeIds: invoiceType === 'Sale' ? [...new Set(cart.map((line) => line.serviceTypeId).filter(Boolean))] : [],
       repair: null,
       repairStatus,
-      expectedReturnAtUtc: posted && saved?.expectedReturnAtUtc && expectedReturnAt===toDateTimeLocal(new Date(saved.expectedReturnAtUtc)) ? saved.expectedReturnAtUtc : invoiceType === 'Repair' && expectedReturnAt ? fromDateTimeLocal(expectedReturnAt) : null,
+      expectedReturnAtUtc: (posted || editingIntake) && saved?.expectedReturnAtUtc && expectedReturnAt===toDateTimeLocal(new Date(saved.expectedReturnAtUtc)) ? saved.expectedReturnAtUtc : invoiceType === 'Repair' && expectedReturnAt ? fromDateTimeLocal(expectedReturnAt) : null,
       repairEditToken: posted || (invoiceId && invoiceType==='Repair') ? editToken.current : undefined,
       expectedRepairTotal: notesOnly ? saved?.totalAmount : posted || (invoiceId && invoiceType==='Repair') ? total : null,
       repairs: invoiceType === 'Repair' ? repairDevices.map((device) => ({
-        id: intake ? device.key : device.id ?? null,
+        id: creatingIntake ? device.key : device.id ?? null,
+        newMachineId: editingIntake && !device.id ? device.key : undefined,
         deviceModel: device.deviceModel,
         serialNumber: device.serialNumber || null,
         accessories: (intake ? accessoryText(device) : device.accessories) || null,
         deviceCondition: device.deviceCondition || null,
         customerRequest: (intake ? requestText(device) : device.customerRequest.trim()) || null,
-        technicianAssessment: null,
+        technicianAssessment: editingIntake ? savedMachines.find(m => m.id === device.id)?.technicianAssessment ?? null : null,
         estimatedCost: device.services.reduce((sum, service) => sum + service.amount, 0),
-        expectedReturnAtUtc: null,
+        expectedReturnAtUtc: editingIntake ? savedMachines.find(m => m.id === device.id)?.expectedReturnAtUtc ?? null : null,
         serviceTypeIds: device.services.map((service) => service.serviceTypeId),
         services: device.services,
-        notes: null,
+        notes: editingIntake ? savedMachines.find(m => m.id === device.id)?.notes ?? null : null,
       })) : [],
       notes: invoicePurpose || null,
       printNotes: printNotes.trim() || null,
@@ -784,29 +810,33 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
 
   function getSubmitError() {
     if (locked) return 'Bạn không thể chỉnh sửa phiếu này.'
-    if (posted && (!saved || saved.concurrencyToken !== editToken.current || !editToken.current)) return 'Phiếu đã thay đổi. Hãy mở lại trước khi lưu.'
+    if ((posted || editingIntake) && (!saved || saved.concurrencyToken !== editToken.current || !editToken.current)) return 'Phiếu đã thay đổi. Hãy mở lại trước khi lưu.'
     if (notesOnly) return ''
     if (posted && !adjusting && historicalActualTotal > total) return 'Tổng mới thấp hơn số đã thu. Hãy xử lý hoàn tiền trước.'
     if (invoiceType === 'Repair' && savedMachines.some(machine => !repairDevices.some(device => device.id === machine.id))) {
       return 'Danh sách máy đã thay đổi. Hãy mở lại phiếu trước khi lưu.'
     }
-    if ((!posted || customerId !== saved?.customerId) && customerPhone.replace(/\D/g, '').length < 8) return 'Hãy nhập số điện thoại khách hàng hợp lệ.'
-    if ((!posted || customerId !== saved?.customerId) && ((!customerId && !intake) || !customerName.trim())) {
+    if (((!posted && !editingIntake) || customerId !== saved?.customerId) && customerPhone.replace(/\D/g, '').length < 8) return 'Hãy nhập số điện thoại khách hàng hợp lệ.'
+    if (((!posted && !editingIntake) || customerId !== saved?.customerId) && ((!customerId && !intake) || !customerName.trim())) {
       if (exactCustomers.length > 1) return `Số điện thoại này có ${exactCustomers.length} hồ sơ khách hàng. Hãy chọn đúng một hồ sơ trong danh sách.`
       if (exactCustomer) return `Hãy chọn hồ sơ ${exactCustomer.fullName} trước khi lưu.`
       return 'Hãy chọn khách hàng đã có hoặc tạo hồ sơ khách hàng mới trước khi lưu.'
     }
     if (invoiceType === 'Sale' && cart.length === 0) return 'Hãy chọn ít nhất một sản phẩm hoặc dịch vụ.'
     if (invoiceType === 'Repair') {
+      if (editingIntake && savedMachines.some(machine =>
+        (machine.services?.length || !machine.serviceTypes?.length) &&
+        (machine.services ?? []).reduce((sum, service) => sum + service.amount, 0) !== machine.estimatedCost))
+        return 'Báo giá cũ không khớp chi tiết dịch vụ. Hãy đối chiếu trước khi sửa phiếu.'
       if (!adjusting && invoiceId && existingSettledAmount>total) return 'Tổng mới thấp hơn số đã thu '+currency.format(existingSettledAmount)+'. Hãy xử lý hoàn tiền trước.'
       if (repairDevices.length === 0) return 'Phiếu tiếp nhận cần ít nhất một máy sửa chữa.'
-      if (!posted && !expectedReturnAt) return 'Hãy chọn ngày dự kiến trả cho phiếu sửa chữa.'
+      if (!posted && (!editingIntake || saved?.expectedReturnAtUtc) && !expectedReturnAt) return 'Hãy chọn ngày dự kiến trả cho phiếu sửa chữa.'
       const invalidIndex = repairDevices.findIndex((device) => !device.deviceModel.trim())
       if (invalidIndex >= 0) {
         return `Máy ${invalidIndex + 1}: hãy nhập model máy.`
       }
     }
-    if (posted) return ''
+    if (posted || editingIntake) return ''
     if (!isInstallment && isPartialReceipt && receiptAmount > receiptOutstanding) {
       return 'Số tiền nhập vượt quá số tiền còn phải thu.'
     }
@@ -844,7 +874,7 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
           addProduct(product)
         }}/>}
     </div>
-    <div className="product-entry-toolbar"><label className="sale-product-search"><Search size={18} /><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Nhập ít nhất 2 ký tự để tìm sản phẩm…" /></label><button type="button" className="secondary-button" onClick={() => setShowManualLine((current) => !current)}><Plus size={16} /> Thêm dịch vụ nhập tay</button></div>
+    <div className="product-entry-toolbar">{!intake && <label className="sale-product-search"><Search size={18} /><input value={productSearch} onChange={(event) => setProductSearch(event.target.value)} placeholder="Nhập ít nhất 2 ký tự để tìm sản phẩm…" /></label>}<button type="button" className="secondary-button" onClick={() => setShowManualLine((current) => !current)}><Plus size={16} /> {intake && showManualLine ? 'Thu gọn dịch vụ' : 'Thêm dịch vụ nhập tay'}</button></div>
     {showManualLine && <div className="manual-line-entry">
       <label><span>Tên sản phẩm / dịch vụ *</span><input value={manualLineName} onChange={(event) => setManualLineName(event.target.value)} placeholder="Ví dụ: Cài Windows và phần mềm" /></label>
       <label><span>Đơn vị</span><select value={manualLineUnit} onChange={(event) => setManualLineUnit(event.target.value)}>{unitOptions.map((unit) => <option key={unit}>{unit}</option>)}</select></label>
@@ -852,9 +882,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
       <label><span>Đơn giá</span><MoneyInput value={manualLinePrice} onChange={setManualLinePrice} /></label>
       <button type="button" className="primary-button" disabled={!manualLineName.trim()} onClick={addManualLine}><Plus size={16} /> Thêm vào hóa đơn</button>
     </div>}
-    {productSearch.trim().length >= 2 && <div className="sale-product-results">
+    {!intake && productSearch.trim().length >= 2 && <div className="sale-product-results">
       {(waitingForProduct || productQuery.isFetching) && <p role="status"><span className="search-spinner" aria-hidden="true" /> Đang tìm sản phẩm…</p>}
-      {intake && productQuery.isError && <p role="alert">Không tải được sản phẩm. <button type="button" onClick={() => void productQuery.refetch()}>Thử lại</button></p>}
       {!waitingForProduct && productQuery.data?.items.map((product) => <button type="button" key={product.id} onClick={() => addProduct(product)}><span className="sale-result-image">{product.primaryImageUrl ? <img src={product.primaryImageUrl} alt="" /> : <PackagePlus size={19} />}</span><span><strong>{product.name}</strong><small>{product.stockQuantity.toLocaleString('vi-VN')} sản phẩm · {product.sku}</small></span><b>{currency.format(product.salePrice)}</b><Plus size={17} /></button>)}
       {!waitingForProduct && !productQuery.isFetching && productQuery.data?.items.length === 0 && <p>Không tìm thấy sản phẩm còn hàng.</p>}
     </div>}
@@ -879,6 +908,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     <div className="sales-discount-grid">
       <label><span>Chương trình khuyến mãi</span><div className="discount-add-control"><span className="select-shell"><select value={promotionId} onChange={(event) => setPromotionId(event.target.value)}><option value="">Chọn chương trình…</option>{promotionsQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name} ({discountText(item.value, item.discountType)})</option>)}</select><ChevronDown size={15} /></span><button type="button" className="secondary-button" disabled={!selectedPromotion || subtotal < selectedPromotion.minimumOrderAmount || discounts.some((item) => item.source === 'Promotion' && item.promotionId === promotionId)} onClick={addPromotionDiscount}><Plus size={16} /> Thêm</button><button type="button" className="secondary-button manual-discount-button" onClick={() => setShowManualDiscount((current) => !current)}><Plus size={16} /> Thêm khuyến mãi nhập tay</button></div></label>
       <label><span>Mã voucher</span><div className="voucher-input"><input value={voucherCode} onChange={(event) => setVoucherCode(event.target.value.toUpperCase())} placeholder="Nhập mã…" /><button type="button" className="secondary-button" disabled={!voucherCode.trim() || subtotal <= 0 || voucherMutation.isPending || discounts.some((item) => item.source === 'Voucher' && item.voucherCode === voucherCode.trim())} onClick={() => voucherMutation.mutate()}>{voucherMutation.isPending ? 'Đang kiểm tra…' : 'Thêm voucher'}</button></div></label>
+      {intake && selectedPromotion && subtotal < selectedPromotion.minimumOrderAmount &&
+        <p role="alert">Đơn tối thiểu {currency.format(selectedPromotion.minimumOrderAmount)}</p>}
     </div>
     {showManualDiscount && <div className="manual-discount-entry">
       <label><span>Nội dung / lý do *</span><input value={manualDiscountName} onChange={(event) => setManualDiscountName(event.target.value)} placeholder="Ví dụ: Thu lại SSD của khách" /></label>
@@ -890,6 +921,8 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
         <span className={`discount-source source-${discount.source.toLowerCase()}`}>{discount.source === 'Promotion' ? 'Khuyến mãi' : discount.source === 'Voucher' ? 'Voucher' : 'Nhập tay'}</span>
         <div><strong>{discount.name}</strong>{discount.voucherCode && <small>Mã: {discount.voucherCode}</small>}</div>
         <b>{discount.amount === 0 ? 'Quà tặng · 0 ₫' : '− ' + currency.format(discount.amount)}</b>
+        {intake && discount.source === 'Promotion' && promotionsQuery.data?.some(o => o.id === discount.promotionId && o.minimumOrderAmount > subtotal) &&
+          <small role="alert">Chưa đủ giá trị đơn tối thiểu</small>}
         <button type="button" className="icon-button" onClick={() => setDiscounts((current) => current.filter((item) => item.key !== discount.key))} aria-label={`Xóa ${discount.name}`}><Trash2 size={16} /></button>
       </article>)}
       {resolvedDiscounts.length === 0 && <div className="discount-lines-empty">Chưa áp dụng dòng khuyến mãi hoặc voucher nào.</div>}
@@ -960,10 +993,66 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     {newReceiptAmount > 0 && isPastLocalBusinessDate(paymentReceivedAt) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
   </section>
 
+  if (mobile && invoiceId && (sourceQuery.isError || !saved || saved.id !== invoiceId || hydrated !== invoiceId ||
+      (editingIntake && (slots.isError || !slots.data)))) {
+    const failed = sourceQuery.isError || slots.isError || (saved && saved.id !== invoiceId)
+    return <div className="ri-root"><div className="ri-content ri-loading" role="dialog">
+      {failed ? <><p role="alert">{slots.isError ? 'Chưa tải được danh sách ảnh.' : 'Chưa tải được phiếu.'}</p>
+        <button className="ri-primary" onClick={() => void (slots.isError ? slots.refetch() : sourceQuery.refetch())}>Thử lại</button></> :
+        <p role="status">Đang mở phiếu…</p>}
+      <button onClick={onClose}>Đóng</button>
+    </div></div>
+  }
   if (sourceId && invoiceQuery.isLoading) return <div className="sales-editor-backdrop"><div className="sales-editor-loading">Đang tải hóa đơn để chỉnh sửa…</div></div>
   if (sourceId && invoiceQuery.isError) return <div className="sales-editor-backdrop"><div className="sales-editor-loading"><div className="form-alert">{invoiceQuery.error.message}</div><button className="secondary-button" disabled={progressBusy || deleting} onClick={onClose}>Đóng</button></div></div>
 
-  if (intake) return <RepairIntake
+  if (intake) {
+    const original: SalesInvoiceDetails | undefined = editingIntake ? saved : undefined
+    const readOnly = !!original && (locked || !hasPermission('sales.manage') || !original.repairWorkflowEnabled ||
+      !savedMachines.length || (!administrator && (['Stopped','Cancelled'].includes(repairStatus) ||
+        savedMachines.some(m => m.statusHistory?.some(h => h.toStatus === 'Stopped')))))
+    const quoteLocked = !!original && !adjusting && (notesOnly || !!original.inventoryPostedAtUtc ||
+      !!original.revenueRecognizedAtUtc || !!original.deliveredAtUtc || original.payments.some(pay => pay.isRefund || pay.isScheduled))
+    return <>
+    <IntakeHistory.Provider value={{Editor:SalesInvoiceDialog, openIds:[...(parentIntake?.openIds ?? []), ...(original ? [original.id] : [])]}}>
+    <RepairIntake
+    original={original} readOnly={readOnly} notesOnly={notesOnly} quoteLocked={quoteLocked}
+    lockedMachines={adjusting ? [] : savedMachines.filter(m => deliveredIds.has(m.id) || m.status === 'Stopped' || m.status === 'Cancelled').map(m => m.id)}
+    canAddMachine={!quoteLocked && !allHandedOver}
+    initialPhotos={original ? savedPhotos(original.id, slots.data ?? []) : {}}
+    canChangeCustomer={!original || adjusting} canSearch={hasPermission('products.read')}
+    extra={changed => <>
+      {customerId && hasPermission('customers.read') && <>
+        <p>{customerName} · {customerPhone}</p>
+        {customerEmail && <p>{customerEmail}</p>}{customerAddress && <p>{customerAddress}</p>}
+        <button onClick={() => setOrdersFor(ordersFor ? '' : customerId)}>Lịch sử mua hàng</button>
+        {!!ordersFor && <CustomerOrders key={customerId} customerId={customerId}/>}
+      </>}
+      {administrator && original && <button disabled={changed} onClick={() => showRevision(true)}>Điều chỉnh quản trị</button>}
+      {onOverview && original && <button disabled={changed} onClick={() => onOverview(original)}>Tiến độ và thanh toán</button>}
+      {pickupReady && <button disabled={changed} onClick={pickupFromEditor}>Trả máy</button>}
+      {changed && original && <small>Lưu thay đổi trước khi chuyển nghiệp vụ.</small>}
+    </>}
+    restore={() => {
+      setCustomerId(customerId); setCustomerName(customerName); setCustomerPhone(customerPhone)
+      setCustomerEmail(customerEmail); setCustomerAddress(customerAddress); setCustomerNotes(customerNotes); setCustomerHistory(customerHistory)
+      setRepairDevices(repairDevices); setInvoiceDate(invoiceDate); setExpectedReturnAt(expectedReturnAt)
+      setNotes(notes); setPrintNotes(printNotes); setCart(cart); setDiscounts(discounts)
+      setShowManualLine(showManualLine); setManualLineName(manualLineName); setManualLinePrice(manualLinePrice)
+      setManualLineWarranty(manualLineWarranty); setManualLineUnit(manualLineUnit)
+      setPromotionId(promotionId); setVoucherCode(voucherCode); voucherMutation.reset()
+      setShowManualDiscount(showManualDiscount); setManualDiscountName(manualDiscountName); setManualDiscountAmount(manualDiscountAmount)
+      setSettlementMode(settlementMode); setPaymentMode(paymentMode); setReceiptAmount(receiptAmount)
+      setPayments(payments); setPaymentReceivedAt(paymentReceivedAt)
+    }}
+    addPicks={picks => {
+      if (!picks.length) return
+      const additions = picks.flatMap(({product,quantity}) => product.hasSerials
+        ? Array.from({length:quantity}, () => productLine(product))
+        : [{...productLine(product), quantity}])
+      setCart(rows => [...rows, ...additions])
+      if (!original) setDiscounts(rows => rows.filter(d => d.source !== 'Voucher'))
+    }}
     customer={{ id: customerId, phone: customerPhone, name: customerName }}
     selectCustomer={value => {
       setCustomerId(value.id)
@@ -978,41 +1067,70 @@ export function SalesInvoiceDialog({ preset, onPickup, copyFrom, showActions = f
     history={historyCustomerId ? { id: historyCustomerId, source: repairHistory } : undefined}
     services={serviceTypesQuery} toggleService={toggleRepairServiceType}
     prices={device => device.services.map(service => {
-      const name = serviceTypesQuery.data?.find(s => s.id === service.serviceTypeId)?.name ?? 'Dịch vụ'
+      const name = savedMachines.find(m => m.id === device.id)?.services?.find(s => s.id === service.serviceTypeId)?.name ??
+        serviceTypesQuery.data?.find(s => s.id === service.serviceTypeId)?.name ?? 'Dịch vụ'
       return <div key={service.serviceTypeId} className="ri-service">
         <strong>{name}</strong>
         <label>Ghi chú<input value={service.notes} placeholder="Mô tả dịch vụ" onChange={e => updateRepairServiceNotes(device.key, service.serviceTypeId, e.target.value)}/></label>
         <div className="ri-pair">
           <label>Bảo hành<select value={service.warrantyPeriod} onChange={e => updateRepairServiceWarranty(device.key, service.serviceTypeId, e.target.value)}>
-            {warrantyOptions.map(w => <option key={w}>{w}</option>)}</select></label>
+            {withCurrentOption(warrantyOptions, service.warrantyPeriod).map(w => <option key={w}>{w}</option>)}</select></label>
           <label>Đơn giá<MoneyInput ariaLabel={'Giá dịch vụ ' + name} value={service.amount} onChange={v => updateRepairServiceAmount(device.key, service.serviceTypeId, v)}/></label>
         </div>
       </div>
     })}
-    invoiceDate={invoiceDate} due={expectedReturnAt} issuer={user?.fullName || 'Nhân viên'}
+    invoiceDate={invoiceDate} due={expectedReturnAt} issuer={original?.issuer?.name || user?.fullName || 'Nhân viên'}
     dates={<div className="ri-pair">
-      <div>Ngày lập phiếu<VietnameseDateInput key={invoiceDate} ariaLabel="Ngày lập phiếu" value={invoiceDate} onChange={changeInvoiceDate} required/></div>
+      {original && !adjusting ? <div>Ngày lập phiếu<p>{new Date(original.invoiceDateUtc).toLocaleDateString('vi-VN')}</p></div> : <div>Ngày lập phiếu<VietnameseDateInput key={invoiceDate} ariaLabel="Ngày lập phiếu" value={invoiceDate} onChange={adjusting ? setInvoiceDate : changeInvoiceDate} required/></div>}
       <div>Ngày hẹn trả *<VietnameseDateInput key={expectedReturnAt} ariaLabel="Ngày dự kiến trả máy" value={expectedReturnAt} onChange={setExpectedReturnAt} required/></div>
     </div>}
     notes={notes} printNotes={printNotes} notesFields={<>
       <label>Ghi chú nội bộ<textarea value={notes} placeholder={suggestedNotes} onChange={e => setNotes(e.target.value)} rows={2}/></label>
       <label>Ghi chú trên phiếu in<textarea value={printNotes} placeholder="Thông tin dành cho khách" maxLength={2000} onChange={e => setPrintNotes(e.target.value)} rows={2}/></label>
     </>}
-    payment={paymentSection} products={productSection} promotions={discountSection}
+    payment={original ? null : paymentSection} repairSubtotal={repairSubtotal} saleSubtotal={saleSubtotal} reduction={reduction} products={productSection} promotions={discountSection}
     lines={cart} discounts={resolvedDiscounts} subtotal={subtotal} total={total} paid={paid} outstanding={outstanding}
     voucherBusy={voucherMutation.isPending} paymentMode={settlementMode}
     pendingLine={showManualLine && !!(manualLineName.trim() || manualLinePrice)}
     pendingOffer={!!(voucherCode.trim() || promotionId || (showManualDiscount && (manualDiscountName.trim() || manualDiscountAmount)))}
     recheckOffers={async () => {
       if (discounts.some(d => d.source === 'Promotion')) await promotionsQuery.refetch({throwOnError: true})
-      const vouchers = await Promise.all(discounts.filter(d => d.voucherCode).map(async d => {
+      const vouchers = await Promise.all(discounts.filter(d => d.voucherCode && !original?.discounts.some(old => old.id === d.key)).map(async d => {
         const result = await validateVoucher(d.voucherCode!)
         return { ...d, amount: result.discountAmount, name: result.name }
       }))
       setDiscounts(rows => rows.map(row => vouchers.find(v => v.key === row.key) ?? row))
     }}
     validate={getSubmitError} request={buildRequest} create={createInvoice}
-    onClose={onClose} onFinish={id => onCreated(id, undefined, 'Repair')}/>
+    update={async () => {
+      if (!original || !invoiceId || original.id !== invoiceId || readOnly) throw new Error('Không thể sửa phiếu này.')
+      const excess = adjusting && original.totalAmount !== total ? Math.max(0,original.paidAmount - total) : 0
+      if (excess && !confirm('Thu dư ' + currency.format(excess) + '. Giữ nguyên khoản đã thu và lưu giá mới? Chưa thực hiện hoàn tiền.'))
+        throw new Error('Chưa lưu thay đổi.')
+      const result = await saveInvoice(buildRequest(excess))
+      if (result.id !== original.id || result.number !== original.number || result.type !== 'Repair') throw new Error('Phản hồi không khớp mã phiếu.')
+      return result
+    }}
+    onClose={onClose} onFinish={(invoice, action) => {
+      client.setQueryData(['sales-invoice', invoice.id], invoice)
+      client.removeQueries({queryKey:['intake-photos',invoice.id], type:'inactive'})
+      void client.invalidateQueries({queryKey:['intake-photos', invoice.id], refetchType:'none'})
+      void client.invalidateQueries({queryKey:['customer-repair-history']})
+      void client.invalidateQueries({queryKey:['invoice-print',invoice.id]})
+      onCreated(invoice.id, undefined, 'Repair', action)
+    }}/>
+    </IntakeHistory.Provider>
+    {revision && original && <AdminRevision invoice={original} close={() => showRevision(false)}
+      pickup={pickupReady ? pickupFromEditor : undefined}
+      cancelRepair={actionAvailable && !deliveredIds.size && onOverview ? () => onOverview(original) : undefined}
+      saleWorkflow={onOverview ? () => onOverview(original) : undefined}
+      done={updated => {
+        client.setQueryData(['sales-invoice',updated.id],updated)
+        void client.invalidateQueries()
+        onCreated(updated.id, undefined, 'Repair', 'view')
+      }}/>}
+    </>
+  }
   return <><div className="sales-editor-backdrop">
     <form onChangeCapture={event => {
       setSavedMessage('')
