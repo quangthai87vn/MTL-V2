@@ -108,7 +108,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             var receipt = await db.TradeInReceipts.AsNoTracking()
                 .Where(x => x.Id == tradeInId && x.CompanyId == Company && x.Customer.CompanyId == Company)
                 .Select(x => new {
-                    x.Number, x.ReceivedAtUtc, x.Status, x.Customer.FullName, x.TotalAmount,
+                    x.Number, x.ReceivedAtUtc, x.Status, FullName = x.SellerName ?? x.Customer.FullName, x.TotalAmount,
                     Lines = x.Lines.OrderBy(l => l.CreatedAtUtc).ThenBy(l => l.Id)
                         .Select(l => new PrintForms.TradeInLine(l.ProductName, l.Quantity, l.UnitName, l.UnitPrice, l.LineTotal)).ToList()
                 }).SingleOrDefaultAsync(ct);

@@ -26,7 +26,9 @@ internal sealed class FinancialDocumentPaymentGateway(
         object payload,
         CancellationToken cancellationToken = default)
     {
-        EnsureCoreWriter();
+        // Pending trade-in documents also need retry protection before writer cutover.
+        // Actual payments always pass EnsureCoreWriter in PostTradeInAsync.
+        if (scope != "trade-in:save") EnsureCoreWriter();
         if (db.Database.CurrentTransaction is null)
         {
             throw new FinancialServiceException(
@@ -95,8 +97,8 @@ internal sealed class FinancialDocumentPaymentGateway(
         Guid resourceId,
         CancellationToken cancellationToken = default)
     {
-        EnsureCoreWriter();
         var claim = await db.IdempotencyRequests.SingleAsync(item => item.Id == claimId, cancellationToken);
+        if (claim.Scope != "document:trade-in:save") EnsureCoreWriter();
         claim.Status = IdempotencyRequestStatus.Succeeded;
         claim.ResourceId = resourceId;
         claim.HttpStatusCode = 200;
@@ -185,6 +187,72 @@ internal sealed class FinancialDocumentPaymentGateway(
             Math.Max(0m, actual.Sum(item => item.Amount) - refunds.Sum(item => item.Amount)),
             schedules.Sum(item => item.Amount),
             [.. actual, .. refunds, .. schedules]);
+    }
+
+    public async Task<TradeInPosition> GetTradeInAsync(Guid receiptId, CancellationToken cancellationToken = default)
+    {
+        var actual = await db.PaymentTradeInAllocations
+            .AsNoTracking()
+            .Where(allocation =>
+                allocation.TradeInReceiptId == receiptId &&
+                allocation.Status == FinancialRecordStatus.Posted &&
+                allocation.ReversalOfAllocationId == null &&
+                allocation.Payment.Status != PaymentStatus.Reversed &&
+                allocation.Payment.Status != PaymentStatus.Failed &&
+                !db.PaymentTradeInAllocations.Any(reversal =>
+                    reversal.ReversalOfAllocationId == allocation.Id &&
+                    reversal.Status == FinancialRecordStatus.Posted))
+            .OrderBy(allocation => allocation.EffectiveAtUtc)
+            .ThenBy(allocation => allocation.Id)
+            .Select(allocation => new FinancialDocumentPaymentItem(
+                allocation.Payment.Id,
+                allocation.Payment.Method,
+                allocation.Payment.FinancialAccountId,
+                null,
+                allocation.Amount,
+                allocation.EffectiveAtUtc,
+                false,
+                allocation.Payment.BankReference,
+                allocation.Payment.Notes))
+            .ToListAsync(cancellationToken);
+
+        actual = await HydrateAccountNamesAsync(actual, cancellationToken);
+        var reader = new FinancialPositionReader(db);
+        var history = await db.PaymentTradeInAllocations.AnyAsync(a => a.TradeInReceiptId == receiptId, cancellationToken)
+            || await db.DocumentOffsets.AnyAsync(a => a.TradeInReceiptId == receiptId, cancellationToken)
+            || await db.WriteOffs.AnyAsync(a => a.TradeInReceiptId == receiptId, cancellationToken);
+        return new(await reader.GetTradeInOutstandingAsync(receiptId, cancellationToken),
+            await reader.ActiveOffsetsForTradeInAsync(receiptId, cancellationToken), history, actual);
+    }
+
+    public async Task PostTradeInAsync(FinancialTradeInRequest request, CancellationToken cancellationToken = default)
+    {
+        EnsureCoreWriter();
+        if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("Trade-in transaction required.");
+        var (companyId, actorUserId) = GetIdentity();
+        var due = await new FinancialPositionReader(db).GetTradeInOutstandingAsync(request.ReceiptId, cancellationToken);
+        if (due <= 0 || request.Payments.Sum(p => p.Amount) != due ||
+            !await db.TradeInReceipts.AnyAsync(r => r.Id == request.ReceiptId && r.CustomerId == request.CustomerId, cancellationToken))
+            throw new FinancialServiceException(FinancialErrorCodes.ConcurrencyConflict, "Kiểm tra lại số cần chi và người bán.");
+        for (var i = 0; i < request.Payments.Count; i++)
+        {
+            var draft = request.Payments[i];
+            EnsurePositive(draft.Amount);
+            var type = draft.Method == FinancialPaymentMethod.Cash ? FinancialAccountType.Cash : FinancialAccountType.Bank;
+            if (draft.Method is not (FinancialPaymentMethod.Cash or FinancialPaymentMethod.BankTransfer) ||
+                draft.FinancialAccountId is not Guid accountId ||
+                !await db.PaymentAccounts.AnyAsync(a => a.Id == accountId && a.IsActive && a.Currency == "VND" && a.AccountType == type, cancellationToken))
+                throw new FinancialServiceException(FinancialErrorCodes.ValidationFailed, "Nguồn chi không hợp lệ.");
+            var command = new PostPaymentCommand(
+                BuildNumber("CHI", request.Number, request.IdempotencyKey, i),
+                PaymentKind.Disbursement, PaymentDirection.Outbound, FinancialBusinessSource.TradeIn,
+                FinancialPaymentPurpose.ImmediatePayment, draft.Method,
+                new FinancialPartyReference(FinancialPartyKind.Customer, CustomerId: request.CustomerId),
+                accountId, draft.Amount, "VND", draft.PaidAtUtc.ToUniversalTime(), draft.Reference, draft.Notes,
+                TradeInAllocations: [new TradeInPaymentAllocationRequest(request.ReceiptId, draft.Amount, FinancialAllocationPurpose.Settlement)]);
+            await paymentService.PostAsync(BuildContext(companyId, actorUserId, "trade-in-payment-post",
+                request.IdempotencyKey, i, request.CorrelationId, command), command, cancellationToken);
+        }
     }
 
     public async Task<FinancialDocumentPaymentState> GetPurchaseAsync(
@@ -403,7 +471,6 @@ internal sealed class FinancialDocumentPaymentGateway(
                 Notes = request.Notes
             });
         }
-
         await db.SaveChangesAsync(cancellationToken);
     }
 

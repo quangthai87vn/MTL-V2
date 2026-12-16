@@ -5,7 +5,14 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   build: {
-    rollupOptions: { input: ['index.html', 'mobile/index.html'] },
+    rollupOptions: {
+      input: ['index.html', 'mobile/index.html'],
+      output: {
+        // Tesseract resolves <language>.traineddata.gz relative to langPath.
+        assetFileNames: asset => asset.names.includes('vie.traineddata.gz')
+          ? 'assets/ocr-[hash]/vie.traineddata.gz' : 'assets/[name]-[hash][extname]',
+      },
+    },
   },
   css: { postcss: { plugins: [screenPalette] } },
   define: {
@@ -21,4 +28,3 @@ export default defineConfig({
     },
   },
 })
-

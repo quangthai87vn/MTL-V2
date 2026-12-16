@@ -1,3 +1,9 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using MTL.Application.Financial;
+using MTL.Infrastructure.Financial;
+using Microsoft.Extensions.Options;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MTL.Api.Controllers;
@@ -53,7 +59,15 @@ public sealed class TradeInUpdateTests
         await scope.Db.SaveChangesAsync();
         scope.MarkForCleanup(receipt.Id, customer.Id);
 
-        var controller = new TradeInsController(scope.Db, scope.CurrentUser);
+        var controller = new TradeInsController(scope.Db, scope.CurrentUser,
+            new FinancialDocumentPaymentGateway(scope.Db, scope.CurrentUser, null!, Options.Create(new FinancialCoreOptions())),
+            new FinancialPeriodGuard(scope.Db), new FinancialLockManager(scope.Db), new EphemeralDataProtectionProvider())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("permission","tradeins.manage"),new Claim("permission","customers.manage")]))
+            } }
+        };
+        controller.Request.Headers["Idempotency-Key"] = suffix;
         var request = new SaveTradeInRequest(
             new SaveTradeInCustomerRequest(customer.Id, customer.FullName, customer.Phone, "Địa chỉ đã chỉnh sửa", null),
             receipt.ReceivedAtUtc,
@@ -61,7 +75,7 @@ public sealed class TradeInUpdateTests
             null,
             null,
             null,
-            [new SaveTradeInLineRequest("Laptop", "Tên hàng đã chỉnh sửa", 1, "Cái", 9_000_000, null)]);
+            [new SaveTradeInLineRequest("Laptop", "Tên hàng đã chỉnh sửa", 1, "Cái", 9_000_000, null)], Revision: Guid.Empty, UpdateCustomer: true);
 
         ActionResult<TradeInDetails> action;
         try

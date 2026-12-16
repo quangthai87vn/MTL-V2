@@ -8,10 +8,12 @@ import type { TradeInCustomer, TradeInDetails, TradeInStatus } from '../types'
 const money = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
 type DraftLine = { key: string; category: string; productName: string; quantity: number; unitName: string; unitPrice: number; notes: string }
 type IdentitySide = 'front' | 'back'
-type BarcodeResult = { rawValue?: string }
-type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => { detect(source: ImageBitmapSource): Promise<BarcodeResult[]> }
+import { useAuth } from '../auth/AuthProvider'
+import { desktopQr } from '../mobile/tradePhoto'
 
 export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }: { receiptId?: string; readOnly?: boolean; onClose: () => void; onSaved: () => void }) {
+  const {hasPermission}=useAuth()
+  const identity=!readOnly && hasPermission('customers.manage')
   const [customerId, setCustomerId] = useState<string | undefined>()
   const [phone, setPhone] = useState('')
   const [fullName, setFullName] = useState('')
@@ -29,7 +31,18 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
   const frontInput = useRef<HTMLInputElement>(null)
   const backInput = useRef<HTMLInputElement>(null)
 
-  const detailsQuery = useQuery({ queryKey: ['trade-in', receiptId], queryFn: () => api.get<TradeInDetails>(`/api/trade-ins/${receiptId}`), enabled: Boolean(receiptId), gcTime: 0, refetchOnWindowFocus: false })
+  const detailsQuery = useQuery({ queryKey: ['trade-in', receiptId], queryFn: async () => {
+    const path='/api/trade-ins/'+receiptId
+    const row=await api.get<TradeInDetails>(path)
+    if(identity){
+      const secret=await api.get<{front?:string;back?:string;citizenId?:string;revision:string}>(path+'/identity')
+      if(secret.revision!==row.revision)throw Error('Vui lòng mở lại phiếu.')
+      row.citizenIdFrontImageDataUrl=secret.front
+      row.citizenIdBackImageDataUrl=secret.back
+      row.customer.citizenId=secret.citizenId
+    }
+    return row
+  }, enabled: Boolean(receiptId), gcTime: 0, refetchOnWindowFocus: false })
   useEffect(() => {
     const data = detailsQuery.data
     if (!data) return
@@ -43,7 +56,18 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
   }, [detailsQuery.data])
 
   const lookupMutation = useMutation({
-    mutationFn: () => api.get<TradeInCustomer>(`/api/trade-ins/customers/lookup?phone=${encodeURIComponent(phone)}`),
+    gcTime:0, networkMode:'always',
+    mutationFn: async () => {
+      const found=await api.post<TradeInCustomer[]>('/api/trade-ins/customers/matches',{phone})
+      if(!found.length)throw Error('Chưa có hồ sơ.')
+      if(found.length>1){
+        const choice=window.prompt('Chọn số thứ tự người bán\n'+found.map((c,i)=>(i+1)+'. '+c.fullName+' · '+c.code).join('\n'))
+        const selected=found[Number(choice)-1]
+        if(!selected)throw Error('Chưa chọn người bán.')
+        return api.post<TradeInCustomer>('/api/trade-ins/customers/'+selected.id,{phone})
+      }
+      return api.post<TradeInCustomer>('/api/trade-ins/customers/'+found[0]!.id,{phone})
+    },
     onSuccess: (customer) => {
       setCustomerId(customer.id); setFullName(customer.fullName); setPhone(customer.phone ?? phone)
       setCitizenId(customer.citizenId ?? ''); setAddress(customer.address ?? '')
@@ -53,8 +77,15 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       ? lookupError.message
       : 'Chưa tìm thấy khách hàng. Bạn có thể nhập thông tin để tạo hồ sơ mới.'),
   })
+  const lastSave=useRef<{key:string;body:string}|undefined>(undefined)
   const saveMutation = useMutation({
-    mutationFn: (body: unknown) => receiptId ? api.put<TradeInDetails>(`/api/trade-ins/${receiptId}`, body) : api.post<TradeInDetails>('/api/trade-ins', body),
+    gcTime:0, networkMode:'always',
+    mutationFn: (body: unknown) => {
+      const serialized=JSON.stringify(body)
+      if(!lastSave.current || lastSave.current.body!==serialized)lastSave.current={key:crypto.randomUUID(),body:serialized}
+      const options={idempotencyKey:lastSave.current.key}
+      return receiptId ? api.put<TradeInDetails>('/api/trade-ins/'+receiptId, body,options) : api.post<TradeInDetails>('/api/trade-ins', body,options)
+    },
     onSuccess: onSaved,
   })
 
@@ -69,11 +100,15 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
   function submit(event: FormEvent) {
     event.preventDefault()
     if (cannotSave) return
+    const row=detailsQuery.data
+    const image=(next:string,previous?:string)=>next===(previous??'')?'Keep':next?'Replace':'Delete'
+    const frontAction=image(frontImage,row?.citizenIdFrontImageDataUrl),backAction=image(backImage,row?.citizenIdBackImageDataUrl)
     saveMutation.mutate({
-      customer: { id: customerId, fullName, phone, address, citizenId },
+      intent:'Desktop', revision:row?.revision,frontAction,backAction,
+      customer: { id: customerId, fullName, phone, address, citizenId:citizenId.includes("•")?undefined:citizenId },
       receivedAtUtc: fromLocalDate(receivedDate), status, notes,
-      citizenIdFrontImageDataUrl: frontImage || undefined,
-      citizenIdBackImageDataUrl: backImage || undefined,
+      citizenIdFrontImageDataUrl: frontAction==='Replace'?frontImage:undefined,
+      citizenIdBackImageDataUrl: backAction==='Replace'?backImage:undefined,
       lines: lines.map(({ category, productName, quantity, unitName, unitPrice, notes: lineNotes }) => ({ category, productName, quantity, unitName, unitPrice, notes: lineNotes })),
     })
   }
@@ -84,10 +119,10 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
     setPendingImages(count => count + 1)
     try {
       setQrNotice('Đang tối ưu ảnh và đọc mã QR trên CCCD…')
-      const [dataUrl, qr] = await Promise.all([compressImage(file), readQr(file)])
+      const [dataUrl, qr] = await Promise.all([compressImage(file), desktopQr(file)])
       if (side === 'front') setFrontImage(dataUrl); else setBackImage(dataUrl)
       if (qr) {
-        const parsed = parseCitizenQr(qr)
+        const parsed = qr
         if (parsed.citizenId) setCitizenId(parsed.citizenId)
         if (parsed.fullName) setFullName(parsed.fullName)
         if (parsed.address) setAddress(parsed.address)
@@ -112,14 +147,14 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       <fieldset className="tradein-editor-layout" disabled={locked}>
         <main>
           <section className="tradein-form-card">
-            <div className="tradein-card-title"><span className="tradein-card-icon"><ShieldCheck size={20} /></span><div><h3>THÔNG TIN KHÁCH HÀNG</h3><p>Tra cứu khách cũ theo số điện thoại hoặc nhập mới. Dữ liệu sẽ được lưu vào hồ sơ khách hàng.</p></div></div>
+            <div className="tradein-card-title"><span className="tradein-card-icon"><ShieldCheck size={20} /></span><div><h3>THÔNG TIN KHÁCH HÀNG</h3><p>Tra cứu khách cũ theo số điện thoại hoặc nhập mới. Thông tin người bán được lưu trên phiếu.</p></div></div>
             <div className="tradein-customer-grid">
-              <label className="phone"><span>Số điện thoại *</span><div className="tradein-phone-control"><input value={phone} onChange={(e) => { setPhone(e.target.value); setCustomerId(undefined); setCustomerNotice(''); lookupMutation.reset() }} inputMode="tel" required /><button type="button" className="secondary-button" disabled={!phone.trim() || lookupMutation.isPending} onClick={() => lookupMutation.mutate()}><Search size={17} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button></div></label>
+              <label className="phone"><span>Số điện thoại *</span><div className="tradein-phone-control"><input value={phone} onChange={(e) => { setPhone(e.target.value); if(customerId){setFrontImage("");setBackImage("");setCitizenId("");setAddress("");setFullName("")} setCustomerId(undefined); setCustomerNotice(''); lookupMutation.reset() }} inputMode="tel" required /><button type="button" className="secondary-button" disabled={!phone.trim() || lookupMutation.isPending} onClick={() => lookupMutation.mutate()}><Search size={17} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button></div></label>
               <label><span>Tên khách hàng *</span><input value={fullName} onChange={(e) => setFullName(e.target.value)} required /></label>
               <label><span>Số CCCD</span><input value={citizenId} onChange={(e) => setCitizenId(e.target.value.replace(/\D/g, ''))} inputMode="numeric" maxLength={12} /></label>
               <label className="full"><span>Địa chỉ</span><input value={address} onChange={(e) => setAddress(e.target.value)} /></label>
             </div>
-            {customerId && <div className="tradein-customer-found"><CheckCircle /> Hồ sơ khách hàng đã có trong hệ thống; thông tin mới sẽ được cập nhật khi lưu phiếu.</div>}
+            {customerId && <div className="tradein-customer-found"><CheckCircle /> Hồ sơ khách hàng đã có trong hệ thống; thông tin chỉnh sửa được lưu riêng trên phiếu.</div>}
             {!customerId && customerNotice && <div className="tradein-qr-notice"><Search size={16} /> {customerNotice}</div>}
           </section>
 
@@ -186,27 +221,3 @@ function formatCurrency(value: number) { return `${money.format(Math.max(0, Math
 function todayLocal() { const now = new Date(); return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10) }
 function toLocalDate(value: string) { const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10) }
 function fromLocalDate(value: string) { return new Date(`${value}T12:00:00`).toISOString() }
-
-
-async function readQr(file: File): Promise<string | null> {
-  const Detector = (window as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector
-  if (!Detector) return null
-  const bitmap = await createImageBitmap(file)
-  try {
-    const detector = new Detector({ formats: ['qr_code'] })
-    const results = await detector.detect(bitmap)
-    return results.find((result) => result.rawValue)?.rawValue ?? null
-  } catch { return null } finally { bitmap.close() }
-}
-
-function parseCitizenQr(raw: string) {
-  const parts = raw.split('|').map((value) => value.trim())
-  const citizenId = parts.find((value) => /^\d{9,12}$/.test(value)) ?? ''
-  const name = parts.at(2) ?? ''
-  return {
-    citizenId,
-    fullName: /[A-Za-zÀ-ỹ]/.test(name) ? titleCaseName(name) : '',
-    address: parts.at(5) ?? '',
-  }
-}
-function titleCaseName(value: string) { return value.toLocaleLowerCase('vi-VN').replace(/(^|\s)\S/g, (letter) => letter.toLocaleUpperCase('vi-VN')) }

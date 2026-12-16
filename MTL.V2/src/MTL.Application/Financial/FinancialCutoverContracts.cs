@@ -190,8 +190,17 @@ public sealed record FinancialSalesScheduleRequest(
     DateTimeOffset ExpectedAtUtc,
     string? Notes);
 
+public sealed record TradeInPosition(decimal Outstanding, decimal Offset, bool HasHistory,
+    IReadOnlyList<FinancialDocumentPaymentItem> Payments);
+
+public sealed record FinancialTradeInRequest(Guid ReceiptId, Guid CustomerId, string Number,
+    IReadOnlyList<FinancialDocumentPaymentDraft> Payments, string IdempotencyKey, string CorrelationId);
+
 public interface IFinancialDocumentPaymentGateway
 {
+    Task<TradeInPosition> GetTradeInAsync(Guid receiptId, CancellationToken cancellationToken = default);
+    Task PostTradeInAsync(FinancialTradeInRequest request, CancellationToken cancellationToken = default);
+
     bool IsFinancialCoreWriter { get; }
 
     Task<FinancialDocumentRequestClaim> BeginDocumentRequestAsync(

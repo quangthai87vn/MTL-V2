@@ -168,13 +168,16 @@ public sealed class FinancialRehearsalToolPostgresTests
 
             await using (var db = CreateContext(productionBuilder.ConnectionString, companyId))
             {
-                await db.Database.MigrateAsync();
-                db.Companies.Add(new Company
-                {
-                    Id = companyId,
-                    Name = "Production Backfill Guard Test",
-                    Code = $"P03-PROD-{companyId:N}"
-                });
+                // Exercise the original production fingerprint path on the approved P1 schema.
+                // Later migrations include a new trade-in writer and must fail the production guard.
+                await db.Database.MigrateAsync("20261205093731_AddP1RepairWorkflow");
+                var code = $"P03-PROD-{companyId:N}";
+                await db.Database.ExecuteSqlInterpolatedAsync($"""
+                    INSERT INTO "Companies" ("Id", "Name", "Code", "Currency", "TimeZone", "IsActive", "IsDeleted",
+                        "DefaultRepairTurnaroundDays", "CreatedAtUtc", "UpdatedAtUtc")
+                    VALUES ({companyId}, 'Production Backfill Guard Test', {code}, 'VND', 'Asia/Ho_Chi_Minh',
+                        true, false, 5, now(), now())
+                    """);
                 db.Customers.Add(new Customer
                 {
                     Id = customerId,
@@ -272,6 +275,12 @@ public sealed class FinancialRehearsalToolPostgresTests
             Assert.True(applied.Applied);
             Assert.Equal(1, applied.PaymentsInserted);
             Assert.True(applied.Reconciliation!.IsCutoverReady);
+
+            await using (var db = CreateContext(productionBuilder.ConnectionString, companyId))
+                await db.Database.MigrateAsync();
+            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.RunAsync(false, true, CancellationToken.None));
+            Assert.Contains("Production migration", blocked.Message);
         }
         finally
         {

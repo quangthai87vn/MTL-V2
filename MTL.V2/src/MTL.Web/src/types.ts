@@ -479,6 +479,10 @@ export type TradeInDetails = {
   citizenIdBackImageDataUrl?: string
   createdByName: string
   updatedAtUtc: string
+  revision:string
+  hasFront:boolean
+  hasBack:boolean
+  position:{outstanding:number;offset:number;hasHistory:boolean;payments:{id:string;method:string;amount:number;financialAccountName?:string;effectiveAtUtc:string}[]}
   lines: TradeInLine[]
 }
 

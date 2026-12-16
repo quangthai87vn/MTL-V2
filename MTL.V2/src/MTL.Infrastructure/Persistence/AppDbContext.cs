@@ -425,6 +425,7 @@ public sealed class AppDbContext(
 
         builder.Entity<TradeInReceipt>(entity =>
         {
+            entity.Property(x => x.Revision).IsConcurrencyToken();
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
             entity.Property(x => x.TotalAmount).HasPrecision(18, 2);
             entity.Property(x => x.Notes).HasMaxLength(2000);
@@ -599,6 +600,7 @@ public sealed class AppDbContext(
         propertyName.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Secret", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase) ||
+        propertyName.StartsWith("Seller", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("CitizenId", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("ImageDataUrl", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("SecurityStamp", StringComparison.OrdinalIgnoreCase);

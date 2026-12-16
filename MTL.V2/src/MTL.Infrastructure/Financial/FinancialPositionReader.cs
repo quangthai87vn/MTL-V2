@@ -274,7 +274,7 @@ internal sealed class FinancialPositionReader(AppDbContext db)
         return original - reversed;
     }
 
-    private async Task<decimal> ActiveOffsetsForTradeInAsync(Guid receiptId, CancellationToken cancellationToken)
+    internal async Task<decimal> ActiveOffsetsForTradeInAsync(Guid receiptId, CancellationToken cancellationToken)
     {
         var original = await db.DocumentOffsets
             .Where(item => item.TradeInReceiptId == receiptId &&

@@ -22,7 +22,7 @@ using Xunit;
 namespace MTL.Infrastructure.Tests;
 
 [Collection(FinancialPostgresCollection.Name)]
-public sealed class FinancialServicesPostgresTests
+public sealed partial class FinancialServicesPostgresTests
 {
     [PostgresFact]
     public async Task Marketing_ImportScheduleAuditIsolation()

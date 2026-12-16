@@ -1,4 +1,5 @@
-import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
+import { TradeInWizard } from '../mobile/TradeInWizard'
+import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
@@ -7,7 +8,7 @@ import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, CircleDollarSign, Clock3, Ellipsis, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
@@ -17,6 +18,7 @@ import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from 
 
 
 export function TradeInsPage() {
+  const mobile = useContext(MobileLayout)!=='web'
   const phone = usePhoneLayout()
   const [filterOpen, setFilterOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -39,7 +41,10 @@ export function TradeInsPage() {
     enabled: search.trim() === deferredSearch,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ page: String(page), pageSize: '50' })
-      if (deferredSearch) params.set('search', deferredSearch)
+      if (deferredSearch) {
+        if (/^\d{12}$/.test(deferredSearch.replace(/[ .-]/g,''))) throw Error('Tìm bằng số điện thoại hoặc mã phiếu, không nhập số căn cước.')
+        params.set('search', deferredSearch)
+      }
       if (status) params.set('status', status)
       if (from) params.set('from', from)
       if (to) params.set('to', to)
@@ -53,6 +58,10 @@ export function TradeInsPage() {
     void queryClient.invalidateQueries({ queryKey: ['trade-ins'] })
     void queryClient.invalidateQueries({ queryKey: ['trade-ins-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
+  }
+  function savedMobile() {
+    refresh()
+    void queryClient.invalidateQueries({predicate:q=>/trade-in|finance|ledger|cash|report|dashboard|payment|debt/.test(String(q.queryKey[0]))})
   }
   function saved() { setShowCreate(false); setEditId(null); refresh() }
   function remove(receipt: TradeInReceipt) {
@@ -100,7 +109,7 @@ export function TradeInsPage() {
         {phone ? <table className="phone-trades" aria-label="Phiếu thu hàng">
           <tbody ref={resultsRef}>
             {listQuery.isLoading && <tr><td>Đang tải phiếu thu…</td></tr>}
-            {listQuery.data?.items.map(receipt => <tr key={receipt.id}><td>
+            {listQuery.data?.items.map(receipt => <tr key={receipt.id} onClick={e=>{if(!(e.target as Element).closest('button,a')) setEditId(receipt.id)}}><td>
               <div className="trade-contact">
                 <button type="button" className="trade-open" onClick={()=>setEditId(receipt.id)}>{receipt.customerName}</button>
                 <CustomerPhone number={receipt.customerPhone} icon={false}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
@@ -149,8 +158,10 @@ export function TradeInsPage() {
       </div>
       <div className="tradein-pagination"><span>Trang {page} / {totalPages}</span><div><button className="secondary-button" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Trước</button><button className="secondary-button" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Sau</button></div></div>
     </section>
-    {showCreate && <TradeInDialog onClose={() => setShowCreate(false)} onSaved={saved} />}
-    {editId && <TradeInDialog receiptId={editId} readOnly={!canManage} onClose={() => setEditId(null)} onSaved={saved} />}
+    {mobile && (showCreate || editId) && <TradeInWizard key={editId??'new'} receiptId={editId??undefined} canManage={canManage}
+      onSaved={savedMobile} onClose={()=>{setEditId(null);setShowCreate(false)}}/>}
+    {!mobile && showCreate && <TradeInDialog onClose={() => setShowCreate(false)} onSaved={saved} />}
+    {!mobile && editId && <TradeInDialog receiptId={editId} readOnly={!canManage} onClose={() => setEditId(null)} onSaved={saved} />}
     {printing && canManage && <StoreTradeIn receipt={printing} onClose={() => setPrinting(null)}/>}
   </>
 }

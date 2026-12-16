@@ -4,6 +4,8 @@ namespace MTL.Infrastructure.Tests;
 
 internal sealed class TestFinancialDocumentPaymentGateway : IFinancialDocumentPaymentGateway
 {
+    public Task<TradeInPosition> GetTradeInAsync(Guid receiptId, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task PostTradeInAsync(FinancialTradeInRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public bool IsFinancialCoreWriter => false;
 
     public Task<FinancialDocumentRequestClaim> BeginDocumentRequestAsync(

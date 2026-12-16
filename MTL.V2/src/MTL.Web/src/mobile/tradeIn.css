@@ -1,0 +1,34 @@
+.ti-root .ri-head h1 { text-transform:uppercase;font-size:17px }
+.ti-root b { color:var(--red);font-size:17px;display:block }
+.ti-root .ri-foot span { flex:1; font-size:13px }
+.ti-root .ri-review .ri-card {padding:10px 12px;gap:6px}
+.ti-root .ri-review { width:100%;margin:0;padding:6px 0 }
+.ti-root .ri-card h2 { font-size:17px }
+.ti-root .ri-row:has(>button) {margin-block:-6px}
+.ti-root .ti-person,.ti-pills {display:flex;gap:9px;align-items:center}
+.ti-root .ti-person svg,.ti-root .ti-success svg,.ti-root [role=alert] {color:var(--red)}
+.ti-root .ti-check { display:flex;align-items:center;font-size:14px;min-height:44px }
+.ti-root .ti-check input:not([hidden]) { width:21px;min-height:21px;flex:none;accent-color:var(--red);padding:0 }
+.ti-root .ti-guide {background:#f6f8fb;border:2px dashed #adb8c9;border-radius:14px;aspect-ratio:1.586;display:grid;align-content:center;text-align:center;gap:6px}
+.ti-guide span { font-weight:700 }
+.ti-root .ti-thumb img { width:88px; aspect-ratio:1.58;object-fit:contain;border-radius:6px }
+.ti-root .ti-zoom {overflow:auto;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.ti-root .ti-zoom img {max-width:none;width:180%}
+.ti-root .ti-cols,.ti-root .ti-methods {display:grid;gap:8px;grid-template-columns:1.25fr 1fr}
+.ti-root .ti-methods {grid-template-columns:1fr 1.4fr 1fr;gap:5px}
+.ti-root .ti-pick,.ti-root .ti-methods button,.ti-root .ti-pills button {border:1px solid var(--line);border-radius:11px;font-size:14px;min-height:46px;display:flex;align-items:center;justify-content:center;text-align:center}
+.ti-root .ti-pick.main,.ti-root [aria-pressed=true] {color:var(--red);background:#fff2f4;border-color:var(--red)}
+.ti-pills {gap:5px;flex-wrap:wrap}
+.ti-root .ti-pills button {padding:0 9px;font-size:13px}
+.ti-root .ti-due,.ti-root .ti-success {text-align:center;justify-items:center}
+.ti-root .ti-due b,.ti-root .ti-success b {font-size:28px}
+.ti-root .ti-success {padding-block:32px}
+.ti-root .ti-success button {width:100%}
+.ti-root .ti-field small {font-size:13px}
+.ti-root .ti-field button {text-align:left;justify-content:start;font-size:14px}
+.ti-root .vnd-field input:not([hidden]) {padding-right:32px;font-weight:700;color:var(--red)}
+.ti-root .ri-row strong {overflow-wrap:anywhere}
+.ti-root .ri-card details summary {font-size:14px}
+.ti-root .ri-foot button {font-size:14px}
+.ti-root .ri-card input[type=date],.ti-root .ri-card input[type=datetime-local] {appearance:none}
+@media(max-width:360px){.ti-root .ri-card {padding:12px}.ti-root .ti-pick,.ti-root .ti-methods button {font-size:13px}}

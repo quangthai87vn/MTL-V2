@@ -13,6 +13,12 @@ public enum TradeInReceiptStatus
 public sealed class TradeInReceipt : CompanyOwnedEntity
 {
     public string Number { get; set; } = string.Empty;
+    public string? SellerName { get; set; }
+    public string? SellerPhone { get; set; }
+    public string? SellerAddress { get; set; }
+    public string? SellerCitizenId { get; set; }
+    public string? SellerCitizenIdTail { get; set; }
+    public Guid? Revision { get; set; }
     public Guid CustomerId { get; set; }
     public Customer Customer { get; set; } = null!;
     public DateTimeOffset ReceivedAtUtc { get; set; } = DateTimeOffset.UtcNow;

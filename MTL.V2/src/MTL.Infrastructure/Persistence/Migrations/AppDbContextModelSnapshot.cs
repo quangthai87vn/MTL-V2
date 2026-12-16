@@ -4221,6 +4221,25 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<string>("CitizenIdBackImageDataUrl")
                         .HasColumnType("text");
 
+                    b.Property<string>("SellerName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SellerPhone")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SellerAddress")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SellerCitizenId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SellerCitizenIdTail")
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
                     b.Property<string>("CitizenIdFrontImageDataUrl")
                         .HasColumnType("text");
 
