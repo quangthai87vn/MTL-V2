@@ -10,6 +10,7 @@ internal sealed class Printer : IDisposable
 {
     private readonly nint dc;
     private readonly int width, height, outputWidth, outputHeight;
+    private readonly int offsetX, offsetY;
     internal string Info { get; }
 
     internal Printer(string name, string kind)
@@ -35,6 +36,8 @@ internal sealed class Printer : IDisposable
             width = Math.Min(availableX * dpi / dx, kind == "bill" ? 575 : 2480);
             height = Math.Min(availableY * dpi / dy, kind == "bill" ? 2350 : 3507);
             if (width < 330 || height < 180) throw new InvalidDataException("Vùng in quá nhỏ.");
+            offsetX = GetDeviceCaps(dc, 112) * dpi / dx; // PHYSICALOFFSETX/Y
+            offsetY = GetDeviceCaps(dc, 113) * dpi / dy;
             outputWidth = width * dx / dpi;
             outputHeight = height * dy / dpi;
             Info = $"{name} · {size} · {dx} dpi";
@@ -90,7 +93,7 @@ internal sealed class Printer : IDisposable
     internal void Send(Work job)
     {
         var doc = new DocInfo { Size = Marshal.SizeOf<DocInfo>(), Name = $"MTL {job.Id:N}" };
-        using var pages = Raster.Pages(job.Document, job.Kind, width, height).GetEnumerator();
+        using var pages = Raster.Pages(job.Document, job.Kind, width, height, offsetX, offsetY).GetEnumerator();
         if (!pages.MoveNext()) throw new InvalidDataException("Phiếu trống.");
         if (StartDoc(dc, ref doc) <= 0) throw new Win32Exception();
         try

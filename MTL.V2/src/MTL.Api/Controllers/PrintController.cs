@@ -149,7 +149,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             sales.ControllerContext = ControllerContext;
             var result = await sales.GetById(id, ct);
             if (result.Result is not OkObjectResult { Value: SalesInvoiceDetails invoice }) return NotFound();
-            document = PrintForms.Invoice(invoice);
+            document = PrintForms.Invoice(invoice, input.Kind);
         }
         try
         {

@@ -1,0 +1,157 @@
+import { useEffect, useEffectEvent, useRef } from 'react'
+import './saleA4.css'
+
+export type SaleA4 = {
+  version: number; number: string; bars?: string; date: string; status: string; paid: boolean
+  company: string; address?: string; phone?: string; website?: string
+  customer: string; customerPhone?: string; customerAddress?: string; issuer: string; printNotes?: string
+  items: { name: string; configuration?: string; warranty?: string; unit: string; quantity: string; price: string; total: string }[]
+  offers: string[]; words: string; amounts: { label: string; value: string; style: string }[]
+}
+
+function Barcode({ bars }: { bars?: string }) {
+  if (!bars) return null
+  let x = 10
+  const rectangles = [...bars].map((digit, index) => {
+    const left = x
+    x += Number(digit)
+    return index % 2 ? null : <rect key={index} x={left} width={Number(digit)} height="44"/>
+  })
+  return <svg width={((x + 10) * .254) + 'mm'} height="11.176mm" viewBox={`0 0 ${x + 10} 44`} fill="black">{rectangles}</svg>
+}
+
+// Measure with the exact printed widths and fonts. Only the copies are mutated, never React's source.
+function paginate(source: HTMLElement, output: HTMLElement) {
+  const copy = (selector: string) => source.querySelector<HTMLElement>(selector)!.cloneNode(true) as HTMLElement
+  output.replaceChildren()
+  function page(continued: boolean, table = true) {
+    const sheet = copy('.sa-sheet')
+    const content = sheet.querySelector<HTMLElement>('.sa-content')!
+    content.append(copy(continued ? '.sa-continued' : '.sa-start'))
+    if (table) content.append(copy('.sa-columns'))
+    output.append(sheet)
+    return content
+  }
+  let content = page(false)
+  const exceeds = () => content.getBoundingClientRect().bottom > content.parentElement!.querySelector('.sa-end')!.getBoundingClientRect().top - 8
+  const items = [...source.querySelectorAll<HTMLElement>('.sa-line')]
+  for (const item of items) {
+    const row = item.cloneNode(true) as HTMLElement
+    content.append(row)
+    if (exceeds()) {
+      row.remove()
+      content = page(true)
+      content.append(row)
+    }
+  }
+  const payment = copy('.sa-payment')
+  const signatures = copy('.sa-signatures')
+  content.append(payment, signatures)
+  if (exceeds()) {
+    payment.remove()
+    signatures.remove()
+    // Keep the last article with the summary if the new page has room.
+    const last = content.querySelector<HTMLElement>('.sa-line:last-child')
+    const previous = content
+    const move = last && content.querySelectorAll('.sa-line').length > 1
+    content = page(true, !!move)
+    if (move) content.append(last)
+    content.append(payment, signatures)
+    if (move && exceeds()) {
+      previous.append(last)
+      content.querySelector('.sa-columns')!.remove()
+    }
+  }
+  if (exceeds()) {
+    signatures.remove()
+    content = page(true, false)
+    content.append(signatures)
+  }
+  // Keep the writing area near the bottom even on very short invoices.
+  const sheet = content.parentElement!.getBoundingClientRect()
+  const sign = signatures.getBoundingClientRect()
+  const shift = sheet.top + sheet.width * 190 / 210 - sign.top
+  if (shift > 0 && sign.bottom + shift < content.parentElement!.querySelector('.sa-end')!.getBoundingClientRect().top - 8)
+    signatures.style.marginTop = (parseFloat(getComputedStyle(signatures).marginTop) + shift) + 'px'
+  output.querySelectorAll('.sa-page').forEach((label, index, labels) => {
+    label.textContent = `Trang ${index + 1} / ${labels.length}`
+  })
+}
+
+export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: string | null; onClose: () => void}) {
+  const source = useRef<HTMLDivElement>(null)
+  const output = useRef<HTMLDivElement>(null)
+  const close = useEffectEvent(onClose)
+  useEffect(() => {
+    let cancelled = false
+    const src = source.current!
+    const target = output.current!
+    const image = src.querySelector('img')
+    async function prepare() {
+      if (image) {
+        try { await image.decode() } catch { if (!cancelled) image.hidden = true }
+      }
+      await document.fonts.ready
+      if (cancelled) return
+      paginate(src, target)
+      await Promise.allSettled([...target.querySelectorAll('img')].map(i => i.decode()))
+      await new Promise(requestAnimationFrame)
+      if (!cancelled) {
+        window.print()
+        close()
+      }
+    }
+    void prepare()
+    return () => { cancelled = true }
+  }, [d, logo])
+  return <div className="sale-a4">
+    <div className="sa-source" ref={source} aria-hidden="true">
+      <div className="sa-sheet">
+        <div className="sa-content"/>
+        <div className="sa-end sa-rule">
+          <div><strong>Cảm ơn Quý khách đã lựa chọn {d.company}!</strong><b>{d.website}</b></div>
+          <div>Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.<span className="sa-page"/></div>
+        </div>
+      </div>
+      <div className="sa-start">
+        <div className="sa-brand">
+          {logo && <img src={logo} alt=""/>}
+          <div><b>{d.company}</b>{d.address && <div>{d.address}</div>}{d.phone && <div>{d.phone}</div>}<strong>{d.website}</strong></div>
+          <div className="sa-code"><Barcode bars={d.bars}/><b>{d.number}</b></div>
+        </div>
+        <div className="sa-title sa-rule"><b>HÓA ĐƠN BÁN HÀNG</b><strong>
+          {d.paid && <svg width="5mm" height="5mm" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="10" cy="10" r="8.5"/><path d="m6 10 3 3 5-6"/></svg>}
+          {d.status}</strong></div>
+        <div className="sa-date">Ngày lập&#x3000;{d.date}</div>
+        <div className="sa-buyer">
+          <div><small>KHÁCH HÀNG</small>{d.customer}</div>
+          <div><small>ĐIỆN THOẠI</small>{d.customerPhone || '—'}</div>
+          <div><small>NGƯỜI LẬP</small>{d.issuer}</div>
+        </div>
+        {d.customerAddress && <div className="sa-note">Địa chỉ&#x3000;{d.customerAddress}</div>}
+        {d.printNotes && <div className="sa-note">Ghi chú&#x3000;{d.printNotes}</div>}
+      </div>
+      <div className="sa-continued"><b>HÓA ĐƠN BÁN HÀNG</b><b>{d.number}</b></div>
+      <div className="sa-columns sa-grid"><span>STT</span><span>HÀNG HÓA / DỊCH VỤ</span><span>ĐVT</span><span>SL</span><span>ĐƠN GIÁ</span><span>THÀNH TIỀN</span></div>
+      {d.items.map((item, i) => <div key={i} className="sa-line sa-grid">
+        <span>{i + 1}</span><div><b>{item.name}</b>
+          {item.configuration && <div className="sa-spec">{item.configuration}</div>}
+          {item.warranty && <div className="sa-warranty">
+            <svg width="4mm" height="4mm" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5">
+              <path d="M9 1 16 4V9Q16 14 9 17Q2 14 2 9V4Z M6 8l2 2 4-4"/></svg>{item.warranty}</div>}
+        </div><span>{item.unit}</span><span>{item.quantity}</span><span>{item.price}</span><b>{item.total}</b>
+      </div>)}
+      <div className="sa-payment">
+        <div>{d.offers.length > 0 && <><small>ƯU ĐÃI ÁP DỤNG</small>
+          {d.offers.map((offer,i) => <div className="sa-offer" key={i}>{offer}</div>)}</>}
+          <div className="sa-words"><small>SỐ TIỀN BẰNG CHỮ</small>{d.words}</div>
+        </div>
+        <div>{d.amounts.map(a => <div className={'sa-amount sa-' + a.style} key={a.label}>
+          <span>{a.label}</span><span>{a.value}</span></div>)}</div>
+      </div>
+      <div className="sa-signatures">{[d.customer,d.issuer].map((name,i) =>
+        <div key={i}><b>{i ? 'NGƯỜI LẬP PHIẾU' : 'KHÁCH HÀNG'}</b><i>Ký và ghi rõ họ tên</i><div>{name}</div></div>)}</div>
+    </div>
+    <div ref={output} className="sa-pages"/>
+  </div>
+}

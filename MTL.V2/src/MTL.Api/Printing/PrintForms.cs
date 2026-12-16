@@ -45,7 +45,7 @@ public static class PrintForms
         return new(number, rows.ToArray(), []);
     }
 
-    public static PrintDocument Invoice(SalesInvoiceDetails invoice)
+    public static PrintDocument Invoice(SalesInvoiceDetails invoice, string kind = "bill")
     {
         var rows = new List<PrintLine> { new(invoice.Company.Name, "title") };
         void Add(string? text, string style = "body", string? amount = null)
@@ -102,6 +102,7 @@ public static class PrintForms
         Add(stopped ? "Thực thu" : "Đã thu", "body", Money(invoice.PaidAmount));
         Add("Còn phải thu", "bold", Money(invoice.OutstandingAmount));
         Add("Khách hàng                   Người lập", "center");
-        return new(invoice.Number, rows.ToArray(), []);
+        return new(invoice.Number, rows.ToArray(), [], SaleA4: kind == "a4" && invoice.Type == SalesInvoiceType.Sale
+            ? SalePrintModel.Create(invoice, includeLogo: true) : null);
     }
 }

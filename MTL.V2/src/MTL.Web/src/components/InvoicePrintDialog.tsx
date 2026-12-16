@@ -6,6 +6,7 @@ import { api } from '../lib/api'
 import type { SalesInvoiceDetails, RepairOrder } from '../types'
 import { stoppedRepair, repairForm, stage } from './repairLabels'
 
+import { SaleA4Print, type SaleA4 } from './SaleA4Print'
 import { StoreChoices, StoreInvoice, type PrintMode } from './StorePrint'
 
 function title(machines: RepairOrder[]) {
@@ -18,14 +19,15 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
   invoiceId: string; autoPrintMode?: PrintMode; onClose: () => void
 }) {
   const [mode, printInvoice] = useState(autoPrintMode)
-  const query = useQuery({ queryKey: ['invoice-print', invoiceId], gcTime: 0,
-    queryFn: () => api.get<SalesInvoiceDetails>(`/api/sales/${invoiceId}`) })
+  const query = useQuery({ queryKey: ['invoice-print', invoiceId, mode === 'a4'], gcTime: 0,
+    queryFn: () => api.get<SalesInvoiceDetails & { saleA4?: SaleA4 }>(`/api/sales/${invoiceId}${mode === 'a4' ? '?printA4=true' : ''}`) })
   const invoice = query.data
+  const sale = mode === 'a4' && invoice?.type === 'Sale' && invoice.saleA4?.version === 1 ? invoice.saleA4 : null
   const machines = invoice?.repairs?.length ? invoice.repairs : invoice?.repair ? [invoice.repair] : []
   const wholeForm = title(machines)
 
   useEffect(() => {
-    if (!mode || mode==='store-a4' || mode==='store-bill' || mode==='store-label' || !invoice) return
+    if (sale || !mode || mode==='store-a4' || mode==='store-bill' || mode==='store-label' || !invoice) return
     let cancelled = false
     const logo = document.querySelector<HTMLImageElement>('.invoice-print-template img')
     Promise.allSettled([document.fonts.ready, logo?.decode()]).then(() => {
@@ -35,7 +37,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
       }
     })
     return () => { cancelled = true }
-  }, [invoice, mode, onClose])
+  }, [invoice, mode, onClose, sale])
 
   useEffect(() => {
     function escape(event: KeyboardEvent) { if (event.key === 'Escape') onClose() }
@@ -47,6 +49,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
   if (!invoice) return <div className="modal-backdrop save-print-backdrop"><section className="modal-card save-print-dialog">
     <p>{query.error?.message ?? 'Đang tải phiếu…'}</p><button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
   </section></div>
+  if (sale) return createPortal(<SaleA4Print data={sale} logo={invoice.company.logoDataUrl} onClose={onClose}/>, document.body)
   if (mode) return createPortal(<InvoicePrintTemplate invoice={invoice} mode={mode} />, document.body)
   return <div className="modal-backdrop save-print-backdrop no-print" role="dialog" aria-modal="true" aria-label="In phiếu" onMouseDown={event => { event.stopPropagation(); onClose() }}>
         <section className="modal-card save-print-dialog" onMouseDown={event => event.stopPropagation()}>

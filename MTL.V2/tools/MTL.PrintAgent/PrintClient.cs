@@ -7,7 +7,7 @@ namespace MTL.PrintAgent;
 
 internal record Line(string Text, string Style, string? Amount = null);
 internal record Label(string Name, string Sku, string Price);
-internal record Document(string Reference, Line[] Lines, Label[] Labels, int Copies = 1);
+internal record Document(string Reference, Line[] Lines, Label[] Labels, int Copies = 1, MTL.Printing.SaleA4? SaleA4 = null);
 internal record Work(Guid Id, string Kind, string Printer, Document Document);
 
 internal static class PrintClient

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using MTL.PrintAgent;
+using MTL.Printing;
 using SkiaSharp;
 
 namespace MTL.PrintService;
@@ -36,9 +37,38 @@ internal static class SelfTest
         return doc;
     }
 
+    private static void SalePages(string folder, Document legacy)
+    {
+        const string number = "HD20261216-002";
+        var item = new SaleItem("Máy tính văn phòng", "CPU • RAM 8 GB • SSD 128 GB",
+            "Bảo hành 3 tháng", "Cái", "1", "2.990.000 đ", "2.990.000 đ");
+        var data = new SaleA4(1, number, Barcode.InvoicePattern(number), "16/12/2026   ·   14:25",
+            "ĐÃ ĐẶT CỌC", false, "Cửa hàng thử", null, null, null, null,
+            "Nguyễn Thị Bích Phượng", null, null, "Người lập thử", null, [item],
+            ["Ưu đãi · 200.000 đ"], "Hai triệu bảy trăm chín mươi nghìn đồng.",
+            [new("Tiền hàng", "2.990.000 đ"), new("Giảm giá", "−200.000 đ"), new("TỔNG CỘNG", "2.790.000 đ", "total"),
+             new("Đã thu", "1.000.000 đ"), new("Còn phải thu", "1.790.000 đ", "due")]);
+        var doc = legacy with { Reference = number, SaleA4 = data };
+        if (data.Bars == null || Barcode.InvoicePattern("Mã phiếu") != null) throw new InvalidDataException();
+        using (var pages = Raster.Pages(doc, "a4", 2480, 3508).GetEnumerator())
+        {
+            if (!pages.MoveNext()) throw new InvalidDataException();
+            using var image = pages.Current.Encode(SKEncodedImageFormat.Png, 100);
+            using var output = File.Create(Path.Combine(folder, "sale-a4.png"));
+            image.SaveTo(output);
+            if (pages.MoveNext()) throw new InvalidDataException();
+        }
+        var longForm = data with { Items = Enumerable.Repeat(item, 20).ToArray(), LogoPng = "invalid!" };
+        if (Raster.Pages(doc with { SaleA4 = longForm }, "a4", 2300, 3300, 90, 104).Count() < 2 ||
+            Raster.Pages(doc with { SaleA4 = longForm with { Version = 2 } }, "a4", 2300, 3300).Count() != 1 ||
+            Raster.Pages(doc with { SaleA4 = longForm }, "bill", 575, 540).Count() != 1)
+            throw new InvalidDataException("A4 routing or page count");
+    }
+
     internal static void Run(string folder)
     {
         var doc = Render(folder);
+        SalePages(folder, doc);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var job = new Work(Guid.NewGuid(), "label", "mock-usb", doc);
         var fake = new MockApi(job);

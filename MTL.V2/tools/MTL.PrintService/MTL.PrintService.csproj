@@ -11,6 +11,7 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="System.ServiceProcess.ServiceController" />
+    <Compile Include="../MTL.PrintAgent/SaleA4.cs" Link="SaleA4.cs" />
     <Compile Include="../MTL.PrintAgent/Barcode.cs" Link="Barcode.cs" />
     <Compile Include="../MTL.PrintAgent/PrintClient.cs" Link="PrintClient.cs" />
   </ItemGroup>

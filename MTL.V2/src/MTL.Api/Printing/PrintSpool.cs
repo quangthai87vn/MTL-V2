@@ -11,7 +11,9 @@ public sealed record PrintRoutes(string A4 = "", string Bill = "", string Label 
 }
 public sealed record PrintLine(string Text, string Style = "body", string? Amount = null);
 public sealed record PrintLabel(string Name, string Sku, string Price);
-public sealed record PrintDocument(string Reference, PrintLine[] Lines, PrintLabel[] Labels, int Copies = 1);
+public sealed record PrintDocument(string Reference, PrintLine[] Lines, PrintLabel[] Labels, int Copies = 1,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    MTL.Printing.SaleA4? SaleA4 = null);
 public sealed record PrintWork(Guid Id, string Kind, string Printer, PrintDocument Document);
 public sealed record PrintJob(Guid Id, Guid Actor, string Operator, string Kind, string Printer,
     string Reference, string Fingerprint, DateTimeOffset Created, PrintDocument? Document)
@@ -48,6 +50,9 @@ public sealed class PrintState
     }
     public PrintJob Queue(Guid id, Guid actor, string name, string kind, PrintDocument document, DateTimeOffset now)
     {
+        // Fingerprint the actual payload after fitting the optional logo, including Base64 escaping.
+        if (document.SaleA4 is { LogoPng: not null } sale && JsonSerializer.SerializeToUtf8Bytes(document).Length > 128_000)
+            document = document with { SaleA4 = sale with { LogoPng = null } };
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { kind, document })));
         var duplicate = Jobs.Find(j => j.Id == id);
         if (duplicate != null)

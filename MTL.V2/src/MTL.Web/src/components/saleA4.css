@@ -1,0 +1,82 @@
+/* One physical sheet. Use identical geometry for preflight and print. */
+.sale-a4 {
+  --ink: #161f2d;
+  --soft: #49576a;
+  --accent: #bb1629;
+  --line: .24mm solid #b9c5d5;
+  color: var(--ink);
+  background: #fff;
+  font: 10.5pt/1.35 Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.sale-a4 * { box-sizing: border-box; margin: 0; padding: 0; letter-spacing: normal; }
+.sale-a4 strong { color: var(--accent); }
+.sale-a4 small { display: block; font-weight: 700; font-size: 8.7pt; color: var(--soft); letter-spacing: .18mm; margin-bottom: 1.6mm; }
+.sale-a4 .sa-source { position: absolute; visibility: hidden; width: 182mm; }
+.sale-a4 .sa-sheet { width: 210mm; height: 296.8mm; padding: 10mm 14mm 0; position: relative; break-after: page; }
+.sale-a4 .sa-sheet:last-child { break-after: auto; }
+.sale-a4 .sa-content { display: flex; flex-direction: column; }
+.sale-a4 .sa-rule { border-top: .3mm solid var(--ink); position: relative; }
+.sale-a4 .sa-rule::before { content: ''; width: 27mm; position: absolute; top: -.55mm; left: 0; border-top: .8mm solid var(--accent); }
+.sale-a4 .sa-brand { display: flex; gap: 5mm; align-items: center; font-size: 9.6pt; line-height: 1.55; min-height: 27mm; margin-bottom: 3mm; }
+.sale-a4 .sa-brand img { width: 27mm; height: 27mm; object-fit: contain; flex: none; }
+.sale-a4 .sa-brand img[hidden] { display: none; }
+.sale-a4 .sa-brand > div:first-of-type { flex: 1; min-width: 0; white-space: pre-wrap; }
+.sale-a4 .sa-brand > div:first-of-type b { display: block; font-size: 15.5pt; line-height: 1.35; }
+.sale-a4 .sa-code { flex: 0 0 60mm; display: flex; flex-direction: column; align-items: center; gap: 1.5mm; margin-right: -3mm; }
+.sale-a4 .sa-code b { font-size: 10.5pt; letter-spacing: .22mm; max-width: 55mm; }
+.sale-a4 .sa-title, .sale-a4 .sa-end > div, .sale-a4 .sa-continued {
+  display: flex; justify-content: space-between; align-items: center; gap: 3mm;
+}
+.sale-a4 .sa-title { padding-top: 5.7mm; }
+.sale-a4 .sa-title b { font-size: 23pt; line-height: 1.22; letter-spacing: -.06mm; }
+.sale-a4 .sa-title strong { display: flex; align-items: center; gap: 2mm; font-size: 9.6pt; letter-spacing: .14mm; }
+.sale-a4 .sa-date { color: var(--soft); margin-top: 1mm; white-space: pre-wrap; }
+.sale-a4 .sa-buyer { display: grid; grid-template-columns: 31.5% 33.5% 35%; margin-top: 7mm; font-size: 12pt; font-weight: bold; line-height: 1.2; }
+.sale-a4 .sa-buyer > div { padding-right: 3mm; }
+.sale-a4 .sa-buyer > div + div { border-left: var(--line); padding-left: 7.5mm; }
+.sale-a4 .sa-note { margin-top: 2mm; white-space: pre-wrap; }
+.sale-a4 .sa-start { padding-bottom: 8mm; }
+.sale-a4 .sa-continued { padding: 4mm 0 5mm; font-size: 12pt; }
+.sale-a4 .sa-grid { display: grid; grid-template-columns: 7% 39% 9% 7% 19% 19%; align-items: baseline; text-align: center; }
+.sale-a4 .sa-grid > :nth-child(2) { text-align: left; padding: 0 1.8mm; }
+.sale-a4 .sa-grid > :nth-last-child(-n+2) { text-align: right; padding-right: 2.6mm; }
+.sale-a4 .sa-columns { font-size: 9pt; font-weight: bold; padding: 3mm 0; border-top: .35mm solid var(--ink); border-bottom: var(--line); background: #f0f3f6; }
+.sale-a4 .sa-line { padding: 4mm 0 5mm; font-size: 10.8pt; border-bottom: var(--line); }
+.sale-a4 .sa-line > div > b { font-size: 12.5pt; }
+.sale-a4 .sa-spec, .sale-a4 .sa-warranty { margin-top: 1.6mm; font-size: 9.6pt; }
+.sale-a4 .sa-spec { color: var(--soft); }
+.sale-a4 .sa-warranty { display: flex; gap: 1.5mm; align-items: center; }
+.sale-a4 .sa-warranty svg { flex: none; color: var(--soft); }
+.sale-a4 .sa-payment { border-top: .35mm solid var(--ink); margin-top: -.2mm; display: grid; grid-template-columns: 49% 44%; justify-content: space-between; padding-top: 5.5mm; }
+.sale-a4 .sa-payment > div:first-child { display: flex; flex-direction: column; padding-top: 1.5mm; }
+.sale-a4 .sa-payment > div > small { color: var(--accent); }
+.sale-a4 .sa-offer { font-weight: bold; margin-bottom: 1.5mm; }
+.sale-a4 .sa-words { margin-top: auto; padding: 4mm 0 5mm; font-size: 10pt; }
+.sale-a4 .sa-amount { display: flex; justify-content: space-between; padding: .7mm 2.6mm 1.9mm 0; gap: 2mm; align-items: baseline; font-size: 10.7pt; }
+.sale-a4 .sa-amount span:last-child { text-align: right; }
+.sale-a4 .sa-normal span:first-child { color: var(--soft); }
+.sale-a4 .sa-total { margin: 2mm 0 2.5mm; padding-block: 3.1mm; font-weight: bold; border-block: var(--line); }
+.sale-a4 .sa-total span:first-child { flex: none; }
+.sale-a4 .sa-total span:last-child { color: var(--accent); font-size: 16.5pt; }
+.sale-a4 .sa-due { font-weight: bold; }
+.sale-a4 .sa-signatures { display: grid; grid-template-columns: 46% 46%; justify-content: space-between; margin-top: 6mm; padding: 8mm 0 0; border-top: var(--line); text-align: center; font-weight: bold; }
+.sale-a4 .sa-signatures i { margin: 1mm auto 31mm; display: block; font-weight: normal; font-size: 9.6pt; color: var(--soft); }
+.sale-a4 .sa-signatures div div { margin: auto; width: 65mm; border-top: var(--line); padding-top: 2mm; }
+.sale-a4 .sa-end { position: absolute; top: 262mm; width: 182mm; padding-top: 4.5mm; }
+.sale-a4 .sa-end > div + div { color: var(--soft); margin-top: 2mm; font-size: 9.6pt; }
+.sale-a4 .sa-page { flex: none; }
+@media screen {
+  body > .sale-a4 { position: fixed; left: -300mm; top: 0; width: 210mm; visibility: hidden; pointer-events: none; }
+}
+@media print {
+  @page mtl-sale-a4 { size: 210mm 297mm; margin: 0; }
+  html:has(body > .sale-a4), body:has(> .sale-a4) { page: mtl-sale-a4; margin: 0 !important; padding: 0 !important; height: auto !important; width: 210mm !important; overflow: visible !important; position: static !important; }
+  body:has(> .sale-a4) > :not(.sale-a4), .sale-a4 .sa-source { display: none !important; }
+  body > .sale-a4, body > .sale-a4 * { visibility: visible !important; }
+  body > .sale-a4 { page: mtl-sale-a4; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

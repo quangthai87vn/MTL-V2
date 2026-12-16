@@ -19,8 +19,14 @@ internal static class Raster
         return text[..n].TrimEnd();
     }
 
-    internal static IEnumerable<SKBitmap> Pages(Document doc, string kind, int w, int h)
+    internal static IEnumerable<SKBitmap> Pages(Document doc, string kind, int w, int h, int offsetX = 0, int offsetY = 0)
     {
+        if (kind == "a4" && doc.SaleA4 is { Version: 1 } sale && sale.Number == doc.Reference)
+        {
+            using var renderer = new SaleRenderer(sale);
+            foreach (var page in renderer.Pages(w, h, offsetX, offsetY)) yield return page;
+            yield break;
+        }
         bool bill = kind == "bill";
         using var regularFace = SKTypeface.FromFamilyName("Arial");
         using var boldFace = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);

@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS print-service
 WORKDIR /src
 COPY global.json Directory.Build.props Directory.Packages.props ./
-COPY tools/MTL.PrintAgent/Barcode.cs tools/MTL.PrintAgent/PrintClient.cs tools/MTL.PrintAgent/
+COPY tools/MTL.PrintAgent/Barcode.cs tools/MTL.PrintAgent/SaleA4.cs tools/MTL.PrintAgent/PrintClient.cs tools/MTL.PrintAgent/
 COPY tools/MTL.PrintService/ tools/MTL.PrintService/
 RUN pwsh -NoProfile -File tools/MTL.PrintService/Package.ps1
 
@@ -19,6 +19,7 @@ COPY src/MTL.Domain src/MTL.Domain
 COPY src/MTL.Application src/MTL.Application
 COPY src/MTL.Infrastructure src/MTL.Infrastructure
 COPY src/MTL.Api src/MTL.Api
+COPY tools/MTL.PrintAgent/Barcode.cs tools/MTL.PrintAgent/SaleA4.cs tools/MTL.PrintAgent/
 RUN dotnet publish src/MTL.Api/MTL.Api.csproj -c Release -o /app/publish --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime

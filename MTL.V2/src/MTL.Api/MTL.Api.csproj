@@ -18,6 +18,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../../tools/MTL.PrintAgent/SaleA4.cs" Link="Printing/SaleA4.cs" />
+    <Compile Include="../../tools/MTL.PrintAgent/Barcode.cs" Link="Printing/Barcode.cs" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />

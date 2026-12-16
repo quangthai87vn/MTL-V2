@@ -782,7 +782,7 @@ public sealed partial class SalesController(
 
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet("{id:guid}")]
-    public async Task<ActionResult<SalesInvoiceDetails>> GetById(Guid id, CancellationToken cancellationToken)
+    public async Task<ActionResult<SalesInvoiceDetails>> GetById(Guid id, CancellationToken cancellationToken, [FromQuery] bool printA4 = false)
     {
         var invoice = await db.SalesInvoices.AsNoTracking()
             .Include(x => x.Lines)
@@ -792,7 +792,11 @@ public sealed partial class SalesController(
             .Include(x => x.Repairs).ThenInclude(x => x.ServiceTypes).ThenInclude(x => x.ServiceType)
             .Include(x => x.ServiceTypes).ThenInclude(x => x.ServiceType)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-        return invoice is null ? NotFound() : Ok(await ToDetailsAsync(invoice, cancellationToken));
+        if (invoice is null) return NotFound();
+        var details = await ToDetailsAsync(invoice, cancellationToken);
+        if (printA4 && details.Type == SalesInvoiceType.Sale)
+            details = details with { SaleA4 = Printing.SalePrintModel.Create(details, includeLogo: false) };
+        return Ok(details);
     }
 
     [Authorize(Policy = Permissions.SalesManage)]
@@ -4676,6 +4680,8 @@ public sealed record SalesInvoiceDetails(Guid Id, string Number, SalesInvoiceTyp
     public decimal RefundedAmount { get; init; }
     public bool RepairWorkflowEnabled { get; init; }
     public bool SaleWizardEnabled { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public MTL.Printing.SaleA4? SaleA4 { get; init; }
     public bool Archived { get; init; }
     public decimal TaxAmount { get; init; }
     public int RepairDeviceCount => Repairs.Count;

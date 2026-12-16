@@ -16,15 +16,17 @@ internal static class Barcode
         "214121 412121 111143 111341 131141 114113 114311 411113 411311 113141 " +
         "114131 311141 411131 211412 211214 211232 2331112").Split(' ');
 
+    // A4 uses three dots per module at 300 dpi. Reserve 10 white modules on either side.
+    internal static string? InvoicePattern(string value)
+    {
+        if (value.Length is < 1 or > 16 || value.Any(c => c is < ' ' or > '~')) return null;
+        return Pattern(value);
+    }
+
     internal static void Draw(string sku, int width, Action<int, int> drawBar)
     {
         if (sku.Length is < 1 or > 12 || sku.Any(c => c is < ' ' or > '~')) throw new InvalidDataException("SKU không vừa tem.");
-        var codes = sku.Select(c => c - 32).ToList();
-        int checksum = 104 + codes.Select((n, i) => (i + 1) * n).Sum();
-        codes.Insert(0, 104);
-        codes.Add(checksum % 103);
-        codes.Add(106);
-        var pattern = string.Concat(codes.Select(n => Symbols[n]));
+        var pattern = Pattern(sku);
         int modules = pattern.Sum(c => c - '0');
         int unit = Math.Min(3, width / (modules + 20));
         if (unit < 2) throw new InvalidDataException("Vùng in không đủ rộng cho mã vạch.");
@@ -37,5 +39,15 @@ internal static class Barcode
             x += pixels;
             black = !black;
         }
+    }
+
+    private static string Pattern(string value)
+    {
+        var codes = value.Select(c => c - 32).ToList();
+        int checksum = 104 + codes.Select((n, i) => (i + 1) * n).Sum();
+        codes.Insert(0, 104);
+        codes.Add(checksum % 103);
+        codes.Add(106);
+        return string.Concat(codes.Select(n => Symbols[n]));
     }
 }
