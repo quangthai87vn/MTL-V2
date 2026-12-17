@@ -1,10 +1,10 @@
 using MTL.Printing;
 using SkiaSharp;
 
-namespace MTL.PrintService;
+namespace MTL.Api.Printing;
 
-// All positions are absolute millimetres on physical A4. Measure in the same 300 dpi
-// fonts as the raster pass, before opening the Windows document.
+// Measure in 300 dpi coordinates. The PDF page transform maps these to points,
+// keeping text, barcode and rules as vectors at the printer's native resolution.
 internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
 {
     private const float Dots = 300 / 25.4f;
@@ -14,9 +14,20 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
     private bool Dense => layout == Layout.Dense;
     private float End => Small ? 267 : 259;
     private const uint Ink = 0xff161f2d, Soft = 0xff49576a, Red = 0xffbb1629, Grey = 0xffb9c5d5;
-    private readonly SKTypeface regular = SKTypeface.FromFamilyName("Arial");
-    private readonly SKTypeface bold = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);
-    private readonly SKTypeface italic = SKTypeface.FromFamilyName("Arial", SKFontStyle.Italic);
+    private static SKTypeface Face(string name, SKFontStyle style)
+    {
+        if (OperatingSystem.IsWindows()) return SKTypeface.FromFamilyName("Arial", style);
+        // SkiaSharp.NoDependencies does not use fontconfig.
+        foreach (var folder in new[] { "liberation2", "liberation" })
+        {
+            var path = $"/usr/share/fonts/truetype/{folder}/LiberationSans-{name}.ttf";
+            if (File.Exists(path) && SKTypeface.FromFile(path) is { } face) return face;
+        }
+        throw new InvalidDataException("Thiếu phông Liberation Sans trên máy chủ.");
+    }
+    private readonly SKTypeface regular = Face("Regular", SKFontStyle.Normal);
+    private readonly SKTypeface bold = Face("Bold", SKFontStyle.Bold);
+    private readonly SKTypeface italic = Face("Italic", SKFontStyle.Italic);
     private readonly Dictionary<(float, int), SKFont> fonts = [];
     private readonly SKPaint paint = new() { IsAntialias = true };
     private SKCanvas? canvas;
@@ -436,8 +447,10 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         }
     }
 
-    internal IEnumerable<SKBitmap> Pages(int width, int height, int offsetX, int offsetY)
+    internal byte[] Pdf()
     {
+        using var stream = new MemoryStream();
+        using var pdf = SKDocument.CreatePdf(stream) ?? throw new InvalidDataException("Không thể tạo PDF.");
         if (sale.LogoPng is { Length: > 0 and <= 128000 } png)
         {
             try
@@ -453,11 +466,8 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         for (int index = 0; index < plan.Count; index++)
         {
             var sheet = plan[index];
-            using var image = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            using var target = new SKCanvas(image);
-            target.Clear(SKColors.White);
-            target.Translate(-offsetX, -offsetY);
-            canvas = target;
+            canvas = pdf.BeginPage(210 * 72 / 25.4f, 297 * 72 / 25.4f);
+            canvas.Scale(72f / 300);
             var y = Start(index == 0);
             if (sheet.From < sheet.To) y = Columns(y);
             for (int row = sheet.From; row < sheet.To; row++) y = Row(row, y);
@@ -468,9 +478,13 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
                 Sign(signatureHeight <= End - preferred ? Math.Max(y, preferred) : y);
             }
             Footer(index + 1, plan.Count);
+            pdf.EndPage();
             canvas = null;
-            yield return image;
         }
+        pdf.Close();
+        if (stream.Length is < 100 or > 8_388_608)
+            throw new InvalidDataException("Dung lượng PDF nằm ngoài giới hạn in.");
+        return stream.ToArray();
     }
 
     public void Dispose()

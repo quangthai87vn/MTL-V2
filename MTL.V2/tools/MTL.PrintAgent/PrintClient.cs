@@ -7,16 +7,16 @@ namespace MTL.PrintAgent;
 
 internal record Line(string Text, string Style, string? Amount = null);
 internal record Label(string Name, string Sku, string Price);
-internal record Document(string Reference, Line[] Lines, Label[] Labels, int Copies = 1, MTL.Printing.SaleA4? SaleA4 = null);
-internal record Work(Guid Id, string Kind, string Printer, Document Document);
+internal record Document(string Reference, Line[] Lines, Label[] Labels, int Copies = 1, System.Text.Json.JsonElement? SaleA4 = null);
+internal record Work(Guid Id, string Kind, string Printer, Document Document, byte[]? PdfA4 = null);
 
 internal static class PrintClient
 {
     internal static async Task Run(Func<string> readKey, Func<string[]> printers, Action<Work> print,
-        Action<string> status, CancellationToken stopping, HttpMessageHandler? handler = null)
+        Action<string> status, CancellationToken stopping, HttpMessageHandler? handler = null, bool acceptsPdfA4 = false)
     {
         using var http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
-        { Timeout = TimeSpan.FromSeconds(15) };
+        { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 12 * 1024 * 1024 };
         const string endpoint = "https://admin.mtl.vn/api/print/poll";
         string[] queues = [];
         var refresh = DateTime.MinValue;
@@ -42,7 +42,7 @@ internal static class PrintClient
                     queues = printers();
                     refresh = DateTime.UtcNow.AddMinutes(1);
                 }
-                using var response = await http.PostAsJsonAsync(endpoint, new { machine = Environment.MachineName, printers = queues, done, error });
+                using var response = await http.PostAsJsonAsync(endpoint, new { machine = Environment.MachineName, printers = queues, done, error, acceptsPdfA4 });
                 response.EnsureSuccessStatusCode();
                 if (done.HasValue)
                 {

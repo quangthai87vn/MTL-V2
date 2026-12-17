@@ -1,5 +1,21 @@
 # Hóa đơn bán hàng A4 · Bàn giao và cập nhật
 
+## PDF do máy chủ dựng
+
+Trong hộp thoại in hóa đơn bán hàng, chọn **Xem PDF A4** để xem mẫu trên máy chủ. Chọn **In tại cửa hàng → A4** để gửi thẳng đến máy Windows đã ghép nối. Có thể thao tác từ xa nếu điện thoại và máy tại cửa hàng cùng có Internet, dịch vụ đang chạy và máy in sẵn sàng. AirPrint và in trực tiếp từ trình duyệt vẫn có mẫu riêng. Bill, tem, sửa chữa và thu hàng giữ cách in cũ.
+
+1. Cập nhật API và Web trước. Image API cài Liberation Sans. Máy Windows cũ tiếp tục nhận định dạng cũ trong thời gian chuyển đổi.
+2. Nâng cấp một lần trên Windows 10 từ bản 2004 hoặc Windows 11 x64. Chờ hết lệnh in, sao lưu thư mục cài đặt vào chỗ chỉ quản trị viên truy cập được. Tải bộ cài ở **Cấu hình → Máy in**, giải nén, chạy `Kiem-tra.cmd` rồi `Cai-dat.cmd` với quyền quản trị. Giữ khóa và cấu hình ba máy in. Kiểm tra kết nối và in thử. Nếu cần quay về phiên bản trước, khôi phục dịch vụ Windows trước khi hạ phiên bản API.
+3. Các lần đổi bố cục tiếp theo chỉ cần sửa `src/MTL.Api/Printing/SaleRenderer.cs`, kiểm thử và triển khai API. Giữ hợp đồng PDF A4 dọc, tối đa 40 trang và 8 MiB. Windows đọc từng trang ở 300 dpi và gửi qua driver, không cần cài trình xem PDF.
+
+Lệnh lưu bản chụp dữ liệu tại lúc gửi trong hàng đợi mã hóa. Khi máy đã ghép nối nhận lệnh với `acceptsPdfA4`, API dựng PDF ngoài khóa hàng đợi rồi trả qua HTTPS. PDF không lưu trong lịch sử. Bản xem trước dùng dữ liệu tại thời điểm mở, yêu cầu quyền đọc hóa đơn và không tạo lệnh in. Nếu sửa hóa đơn, hãy mở lại bản xem trước.
+
+Trạng thái đã chuyển cho Windows chỉ xác nhận Windows đã nhận lệnh. Kiểm tra hàng đợi và máy in trước khi gửi lại nếu bị mất kết nối.
+
+## Hồ sơ bàn giao trước khi chuyển sang PDF máy chủ
+
+Các mã băm, đường dẫn trình vẽ Windows và hướng dẫn phát hành bên dưới thuộc bản cũ.
+
 Mẫu mới chỉ áp dụng cho hóa đơn bán hàng khổ A4. Web/PWA và dịch vụ Windows dùng chung dữ liệu hiển thị từ API. Bản in lấy logo của đúng doanh nghiệp, giữ số liệu đã ghi nhận và giữ từng ưu đãi khi chưa có dữ liệu xác định quan hệ giữa chúng. Không cần đổi cấu hình nghiệp vụ hoặc chạy migration cho thay đổi này.
 
 ## Bản thử trong thư mục `output/pdf`

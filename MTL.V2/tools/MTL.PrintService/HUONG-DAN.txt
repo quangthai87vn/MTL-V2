@@ -4,6 +4,12 @@
 Chỉ dùng trên một máy Windows 64-bit tại cửa hàng, có Internet và ở cùng mạng với máy in.
 Bộ cài đã có .NET. Không cần đăng nhập Windows sau khi khởi động. Máy phải bật và không Sleep.
 
+Hóa đơn bán hàng A4 dùng PDF do máy chủ MTL dựng sẵn. Cập nhật máy chủ trước khi
+cài bản này. Dùng Windows 10 từ bản 2004 hoặc Windows 11 x64. Không cần Adobe Reader.
+Khi nâng cấp trên cùng máy, chờ hết lệnh in, chạy Kiem-tra.cmd rồi Cai-dat.cmd
+với quyền quản trị, giữ nguyên khóa và ba máy in. Không tạo khóa mới.
+Sau lần nâng cấp này, thay đổi bố cục PDF A4 chỉ cần cập nhật trên máy chủ.
+
 1. Chuẩn bị trước khi chuyển máy
 - Cài đúng driver của nhà sản xuất trên máy mới. Thêm máy in cục bộ qua Standard TCP/IP
   hoặc USB, không dùng máy in chia sẻ từ máy cũ. In thử Windows Test Page từng máy.

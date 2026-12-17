@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using MTL.PrintAgent;
-using MTL.Printing;
 using SkiaSharp;
 
 namespace MTL.PrintService;
@@ -37,80 +36,54 @@ internal static class SelfTest
         return doc;
     }
 
-    private static void SalePages(string folder, Document legacy)
+    private static byte[] CheckPdf(string folder)
     {
-        const string number = "HD20261216-002";
-        var item = new SaleItem("Máy tính văn phòng", "CPU • RAM 8 GB • SSD 128 GB",
-            "Bảo hành 3 tháng", "Cái", "1", "2.990.000 đ", "2.990.000 đ");
-        var data = new SaleA4(1, number, Barcode.InvoicePattern(number), "16/12/2026   ·   14:25",
-            "ĐÃ ĐẶT CỌC", false, "Cửa hàng thử", null, null, null, null,
-            "Nguyễn Thị Bích Phượng", null, null, "Người lập thử", null, [item],
-            ["Ưu đãi · 200.000 đ"], "Hai triệu bảy trăm chín mươi nghìn đồng.",
-            [new("Tiền hàng", "2.990.000 đ"), new("Giảm giá", "−200.000 đ"), new("TỔNG CỘNG", "2.790.000 đ", "total"),
-             new("Đã thu", "1.000.000 đ"), new("Còn phải thu", "1.790.000 đ", "due")]);
-        var doc = legacy with { Reference = number, SaleA4 = data };
-        if (data.Bars == null || Barcode.InvoicePattern("Mã phiếu") != null) throw new InvalidDataException();
-        using (var pages = Raster.Pages(doc, "a4", 2480, 3508).GetEnumerator())
+        using var output = new MemoryStream();
+        using (var pdf = SKDocument.CreatePdf(output))
         {
-            if (!pages.MoveNext()) throw new InvalidDataException();
-            using var image = pages.Current.Encode(SKEncodedImageFormat.Png, 100);
-            using var output = File.Create(Path.Combine(folder, "sale-a4.png"));
-            image.SaveTo(output);
-            if (pages.MoveNext()) throw new InvalidDataException();
+            foreach (var color in new[] { SKColors.Black, SKColors.Red })
+            {
+                var page = pdf.BeginPage(210 * 72 / 25.4f, 297 * 72 / 25.4f);
+                using var brush = new SKPaint { Color = color };
+                page.DrawRect(72, 72, 12, 12, brush);
+                pdf.EndPage();
+            }
+            pdf.Close();
         }
-        var part = item with { Warranty = "Bảo hành 36 tháng", Price = "100.000 đ", Total = "100.000 đ" };
-        var pc = data with
+        var bytes = output.ToArray();
+        int n = 0;
+        foreach (var page in PdfPages.Read(bytes, "a4", 2300, 3300, 90, 104))
         {
-            Company = "MỸ THO LAPTOP", Address = "46/7 Lê Thị Hồng Gấm, P. Thới Sơn, Đồng Tháp",
-            Phone = "Kinh doanh 0907 077 226 · Kỹ thuật 0918 738 281", Website = "mytholaptop.vn",
-            Customer = "Nguyễn Thị Bích Phượng Ánh", CustomerPhone = "0900 000 123",
-            CustomerAddress = "Phường Thới Sơn, tỉnh Đồng Tháp", PrintNotes = "Giữ hóa đơn để đối chiếu khi bảo hành.",
-            Items = Enumerable.Range(1, 10).Select(i => part with { Name = $"Linh kiện máy tính số {i}" }).ToArray(),
-            Words = "Tám trăm nghìn đồng.",
-            Amounts = [new("Tiền hàng", "1.000.000 đ"), new("Giảm giá", "−200.000 đ"),
-                new("TỔNG CỘNG", "800.000 đ", "total"), new("Đã thu", "300.000 đ"), new("Còn phải thu", "500.000 đ", "due")]
-        };
-        var gift = data with { Items = [item, new("Chuột tặng kèm", null, null, "Cái", "1", "0 đ", "0 đ")] };
-        var detailed = pc with { Items = pc.Items.Select(x => x with {
-            Configuration = "Cấu hình mở rộng · RAM 16 GB · SSD 512 GB · Bàn phím tiếng Việt và phụ kiện kèm theo"
-        }).ToArray() };
-        foreach (var (key, sale) in new[] { ("pc10", pc), ("gift2", gift), ("long10", detailed) })
-        {
-            using var run = Raster.Pages(doc with { SaleA4 = sale }, "a4", 2300, 3300, 90, 104).GetEnumerator();
-            if (!run.MoveNext()) throw new InvalidDataException($"Missing A4 page for {key}.");
-            using var png = run.Current.Encode(SKEncodedImageFormat.Png, 100);
-            using var file = File.Create(Path.Combine(folder, $"sale-a4-{key}.png"));
-            png.SaveTo(file);
-            if (run.MoveNext()) throw new InvalidDataException($"Expected one A4 page for {key}.");
+            if (page.GetPixel(225, 211) != (n == 0 ? SKColors.Black : SKColors.Red) ||
+                page.GetPixel(200, 180) != SKColors.White) throw new InvalidDataException("PDF scale or offsets");
+            using var png = page.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(Path.Combine(folder, $"pdf-{++n}.png"), png.ToArray());
         }
-        foreach (var (count, expected) in new[] { (5, 1), (12, 2), (21, 2) })
+        if (n != 2) throw new InvalidDataException("PDF page count");
+        foreach (var kind in new[] { "bill", "label", "a4" })
         {
-            var test = detailed with { Items = Enumerable.Repeat(detailed.Items[0], count).ToArray() };
-            if (Raster.Pages(doc with { SaleA4 = test }, "a4", 2300, 3300, 90, 104).Count() != expected)
-                throw new InvalidDataException($"Unexpected A4 page count for {count} detailed items.");
+            try { PdfPages.Read(kind == "a4" ? [] : bytes, kind, 2300, 3300, 0, 0).First(); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidDataException("Invalid PDF was accepted");
         }
-        var longForm = data with { Items = Enumerable.Repeat(item, 20).ToArray(), LogoPng = "invalid!" };
-        if (Raster.Pages(doc with { SaleA4 = longForm }, "a4", 2300, 3300, 90, 104).Count() < 2 ||
-            Raster.Pages(doc with { SaleA4 = longForm with { Version = 2 } }, "a4", 2300, 3300).Count() != 1 ||
-            Raster.Pages(doc with { SaleA4 = longForm }, "bill", 575, 540).Count() != 1)
-            throw new InvalidDataException("A4 routing or page count");
+        return bytes;
     }
 
     internal static void Run(string folder)
     {
         var doc = Render(folder);
-        SalePages(folder, doc);
+        var bytes = CheckPdf(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var job = new Work(Guid.NewGuid(), "label", "mock-usb", doc);
+        var job = new Work(Guid.NewGuid(), "a4", "mock-a4", new("PDF", [], []), bytes);
         var fake = new MockApi(job);
         int prints = 0;
         PrintClient.Run(() => "offline", () => [job.Printer], received =>
         {
-            if (received.Id == job.Id) prints++;
+            if (received.Id == job.Id && received.PdfA4 != null && received.PdfA4.SequenceEqual(bytes)) prints++;
             timeout.Cancel(); // service stop while handling work must still send the acknowledgement
-        }, _ => { }, timeout.Token, fake).GetAwaiter().GetResult();
+        }, _ => { }, timeout.Token, fake, acceptsPdfA4: true).GetAwaiter().GetResult();
         if (prints != 1 || !fake.Acknowledged || fake.Calls != 2) throw new InvalidDataException();
-        Console.WriteLine("PASS · A4, POS80, Code 128, poll/ack");
+        Console.WriteLine("PASS · PDF A4, A4, POS80, Code 128, poll/ack");
     }
 
     private sealed class MockApi(Work job) : HttpMessageHandler
@@ -119,8 +92,10 @@ internal static class SelfTest
         public bool Acknowledged;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
-            if (++Calls == 1) return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
+
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
+            if (!body.GetProperty("acceptsPdfA4").GetBoolean()) throw new InvalidDataException();
+            if (++Calls == 1) return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
             Acknowledged = body.GetProperty("done").GetGuid() == job.Id && body.GetProperty("error").ValueKind == JsonValueKind.Null;
             return new(HttpStatusCode.NoContent);
         }

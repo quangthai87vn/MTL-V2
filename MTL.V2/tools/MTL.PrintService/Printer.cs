@@ -93,7 +93,9 @@ internal sealed class Printer : IDisposable
     internal void Send(Work job)
     {
         var doc = new DocInfo { Size = Marshal.SizeOf<DocInfo>(), Name = $"MTL {job.Id:N}" };
-        using var pages = Raster.Pages(job.Document, job.Kind, width, height, offsetX, offsetY).GetEnumerator();
+        using var pages = (job.PdfA4 is { } pdf
+            ? PdfPages.Read(pdf, job.Kind, width, height, offsetX, offsetY)
+            : Raster.Pages(job.Document, job.Kind, width, height, offsetX, offsetY)).GetEnumerator();
         if (!pages.MoveNext()) throw new InvalidDataException("Phiếu trống.");
         if (StartDoc(dc, ref doc) <= 0) throw new Win32Exception();
         try

@@ -144,11 +144,8 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         else
         {
             if (input.InvoiceId is not Guid id) return BadRequest();
-            // Use the same tenant-scoped invoice projection as the existing print view.
-            var sales = ActivatorUtilities.CreateInstance<SalesController>(HttpContext.RequestServices);
-            sales.ControllerContext = ControllerContext;
-            var result = await sales.GetById(id, ct);
-            if (result.Result is not OkObjectResult { Value: SalesInvoiceDetails invoice }) return NotFound();
+            var invoice = await InvoiceForPrint(id, ct);
+            if (invoice == null) return NotFound();
             document = PrintForms.Invoice(invoice, input.Kind);
         }
         try
@@ -166,7 +163,30 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         s.Jobs.Find(j => j.Id == id && (j.Actor == Actor || Can(Permissions.SettingsManage))) is { } job
             ? Ok(job.Summary()) : NotFound());
 
-    public sealed record Poll(string Machine, string[] Printers, Guid? Done = null, string? Error = null);
+    private async Task<SalesInvoiceDetails?> InvoiceForPrint(Guid id, CancellationToken ct)
+    {
+        var sales = ActivatorUtilities.CreateInstance<SalesController>(HttpContext.RequestServices);
+        sales.ControllerContext = ControllerContext;
+        var result = await sales.GetById(id, ct);
+        return (result.Result as OkObjectResult)?.Value as SalesInvoiceDetails;
+    }
+
+    [Authorize(Policy = Permissions.SalesRead), HttpGet("sales/{id:guid}/a4.pdf")]
+    public async Task<IActionResult> SalePdf(Guid id, CancellationToken ct)
+    {
+        var invoice = await InvoiceForPrint(id, ct);
+        if (invoice?.Type != SalesInvoiceType.Sale) return NotFound();
+        try
+        {
+            var snapshot = PrintForms.Invoice(invoice, "a4").FitLogo();
+            using var renderer = new SaleRenderer(snapshot.SaleA4!);
+            return File(renderer.Pdf(), "application/pdf");
+        }
+        catch (InvalidDataException e) { return UnprocessableEntity(new { message = e.Message }); }
+    }
+
+    public sealed record Poll(string Machine, string[] Printers, Guid? Done = null, string? Error = null,
+        bool AcceptsPdfA4 = false);
     // No cookie authorization on this endpoint. A dedicated random device token is required.
     [HttpPost("poll"), AllowAnonymous, IgnoreAntiforgeryToken, RequestSizeLimit(16384)]
     public IActionResult PollAgent(Poll request)
@@ -178,7 +198,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             request.Printers.Any(p => string.IsNullOrWhiteSpace(p) || p.Length > 200)) return BadRequest();
         try
         {
-            return spool.Use<IActionResult>(company, (s, now) => {
+            var work = spool.Use<PrintWork?>(company, (s, now) => {
                 if (!s.Seen.HasValue || now - s.Seen >= TimeSpan.FromSeconds(8)) s.Seen = now;
                 s.Machine = request.Machine;
                 s.Printers = request.Printers.Distinct().ToArray();
@@ -187,10 +207,22 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
                     var job = s.Jobs.Find(j => j.Id == id);
                     if (job?.Status is "claimed" or "unknown")
                         job.Finish(request.Error == null ? "spooled" : "failed", request.Error?[..Math.Min(200, request.Error.Length)]);
-                    return NoContent();
+                    return null;
                 }
-                return s.Claim(now) is { } work ? Ok(work) : NoContent();
+                return s.Claim(now);
             }, agent: header[7..]);
+            if (work == null) return NoContent();
+            try { return Ok(work.ForDevice(request.AcceptsPdfA4)); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                var message = e is InvalidDataException ? e.Message : "Máy chủ không tạo được PDF A4.";
+                HttpContext.RequestServices.GetRequiredService<ILogger<PrintController>>()
+                    .LogError("A4 job {JobId} failed during PDF rendering ({ErrorType})", work.Id, e.GetType().Name);
+                return spool.Use<IActionResult>(company, (s, _) => {
+                    s.Jobs.Find(j => j.Id == work.Id && j.Status == "claimed")?.Finish("failed", message);
+                    return NoContent();
+                }, agent: header[7..]);
+            }
         }
         catch (UnauthorizedAccessException) { return Unauthorized(); }
     }

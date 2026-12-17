@@ -13,8 +13,27 @@ public sealed record PrintLine(string Text, string Style = "body", string? Amoun
 public sealed record PrintLabel(string Name, string Sku, string Price);
 public sealed record PrintDocument(string Reference, PrintLine[] Lines, PrintLabel[] Labels, int Copies = 1,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    MTL.Printing.SaleA4? SaleA4 = null);
-public sealed record PrintWork(Guid Id, string Kind, string Printer, PrintDocument Document);
+    MTL.Printing.SaleA4? SaleA4 = null)
+{
+    public PrintDocument FitLogo() =>
+        SaleA4 is { LogoPng: not null } sale && JsonSerializer.SerializeToUtf8Bytes(this).Length > 128_000
+            ? this with { SaleA4 = sale with { LogoPng = null } } : this;
+}
+public sealed record PrintWork(Guid Id, string Kind, string Printer, PrintDocument Document,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    byte[]? PdfA4 = null)
+{
+    // Render the immutable queued snapshot after the claim is durable and the spool lock released.
+    // The PDF never goes into the queue, job history or a public download directory.
+    public PrintWork ForDevice(bool acceptsPdf)
+    {
+        if (!acceptsPdf || Kind != "a4" || Document.SaleA4 is not { } sale) return this;
+        if (sale.Version != 1 || sale.Number != Document.Reference)
+            throw new InvalidDataException("Dữ liệu hóa đơn A4 không khớp.");
+        using var renderer = new SaleRenderer(sale);
+        return this with { Document = new(Document.Reference, [], []), PdfA4 = renderer.Pdf() };
+    }
+}
 public sealed record PrintJob(Guid Id, Guid Actor, string Operator, string Kind, string Printer,
     string Reference, string Fingerprint, DateTimeOffset Created, PrintDocument? Document)
 {
@@ -51,8 +70,7 @@ public sealed class PrintState
     public PrintJob Queue(Guid id, Guid actor, string name, string kind, PrintDocument document, DateTimeOffset now)
     {
         // Fingerprint the actual payload after fitting the optional logo, including Base64 escaping.
-        if (document.SaleA4 is { LogoPng: not null } sale && JsonSerializer.SerializeToUtf8Bytes(document).Length > 128_000)
-            document = document with { SaleA4 = sale with { LogoPng = null } };
+        document = document.FitLogo();
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { kind, document })));
         var duplicate = Jobs.Find(j => j.Id == id);
         if (duplicate != null)

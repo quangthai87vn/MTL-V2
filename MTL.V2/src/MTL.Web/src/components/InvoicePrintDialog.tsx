@@ -1,4 +1,4 @@
-import { Printer, ReceiptText } from 'lucide-react'
+import { FileText, Printer, ReceiptText } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -54,6 +54,10 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
   return <div className="modal-backdrop save-print-backdrop no-print" role="dialog" aria-modal="true" aria-label="In phiếu" onMouseDown={event => { event.stopPropagation(); onClose() }}>
         <section className="modal-card save-print-dialog" onMouseDown={event => event.stopPropagation()}>
           <h3>{invoice.type === 'Sale' ? 'HOÁ ĐƠN BÁN HÀNG' : wholeForm}</h3>
+          {invoice.type === 'Sale' && <a className="secondary-button" target="_blank" rel="noopener noreferrer"
+            href={`/api/print/sales/${encodeURIComponent(invoiceId)}/a4.pdf`}>
+            <FileText size={18} /> Xem PDF A4
+          </a>}
           <StoreChoices choose={printInvoice} repair={invoice.type === 'Repair'}/>
           <div className="save-print-options">
             <button type="button" onClick={() => printInvoice('a4')}><Printer size={20} /> In A4</button>

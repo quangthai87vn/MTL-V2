@@ -121,7 +121,7 @@ internal sealed class Agent : ServiceBase
             await Task.Delay(3000, cancel);
         }
         var token = Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Key), null, DataProtectionScope.LocalMachine));
-        await PrintClient.Run(() => token, CheckStation, Print, Status, cancel);
+        await PrintClient.Run(() => token, CheckStation, Print, Status, cancel, acceptsPdfA4: true);
     }
 
     protected override void OnStop()

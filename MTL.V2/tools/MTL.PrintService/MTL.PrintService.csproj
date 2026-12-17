@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <OutputType>Exe</OutputType>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
@@ -11,7 +12,6 @@
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <PackageReference Include="System.ServiceProcess.ServiceController" />
-    <Compile Include="../MTL.PrintAgent/SaleA4.cs" Link="SaleA4.cs" />
     <Compile Include="../MTL.PrintAgent/Barcode.cs" Link="Barcode.cs" />
     <Compile Include="../MTL.PrintAgent/PrintClient.cs" Link="PrintClient.cs" />
   </ItemGroup>
