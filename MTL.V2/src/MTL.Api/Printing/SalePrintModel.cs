@@ -163,7 +163,7 @@ public static class SalePrintModel
         return i.SalesOrderStatus == SalesOrderStatus.Delivered ? "CÒN NỢ" : "CHƯA THANH TOÁN";
     }
 
-    private static string? Logo(string? data)
+    internal static string? Logo(string? data, bool thermal = false)
     {
         if (string.IsNullOrEmpty(data) || data.Length > 12_000_000 ||
             !data.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) return null;
@@ -176,13 +176,13 @@ public static class SalePrintModel
             if (codec == null || (long)codec.Info.Width * codec.Info.Height > 16_000_000) return null;
             using var bitmap = SKBitmap.Decode(codec);
             if (bitmap == null) return null;
-            foreach (var size in new[] { 320, 192, 112 })
+            foreach (var size in thermal ? new[] { 144, 112, 88 } : new[] { 320, 192, 112 })
             {
                 var scale = Math.Min(1d, (double)size / Math.Max(bitmap.Width, bitmap.Height));
                 using var small = bitmap.Resize(new SKImageInfo(Math.Max(1, (int)(bitmap.Width * scale)),
                     Math.Max(1, (int)(bitmap.Height * scale))), new SKSamplingOptions(SKFilterMode.Linear));
                 using var png = small?.Encode(SKEncodedImageFormat.Png, 100);
-                if (png is { Size: <= 80000 }) return Convert.ToBase64String(png.ToArray());
+                if (png != null && png.Size <= (thermal ? 32000 : 80000)) return Convert.ToBase64String(png.ToArray());
             }
         }
         catch (FormatException) { return null; }

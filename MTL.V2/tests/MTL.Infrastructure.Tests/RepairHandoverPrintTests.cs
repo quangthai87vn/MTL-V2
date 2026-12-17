@@ -124,6 +124,41 @@ public class RepairHandoverPrintTests
     }
 
     [Fact]
+    public void Bill_preview_and_station_share_pixels_without_requiring_a_pdf_capable_agent()
+    {
+        using var logo = new SkiaSharp.SKBitmap(64, 64);
+        logo.Erase(SkiaSharp.SKColors.Black);
+        using var png = logo.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        var invoice = Example();
+        var doc = PrintForms.Invoice(invoice with {
+            Company = invoice.Company with { LogoDataUrl = "data:image/png;base64," + Convert.ToBase64String(png.ToArray()) }
+        });
+        doc = doc with { Bill = doc.Bill! with { PageHeight = 1678 } };
+        var preview = BillRenderer.Render(doc);
+        using var first = SkiaSharp.SKBitmap.Decode(Assert.Single(preview));
+        Assert.Equal(575, first.Width);
+        Assert.Equal(SkiaSharp.SKColors.Black, first.GetPixel(287, 45));
+        var copy = JsonSerializer.Deserialize<PrintDocument>(JsonSerializer.Serialize(doc))!;
+        var job = new PrintWork(Guid.NewGuid(), "bill", "POS80", copy);
+        var rendered = job.ForDevice(false, 1678);
+        Assert.Equal(preview[0], Assert.Single(rendered.BillPng!));
+        Assert.Null(rendered.PdfA4);
+        Assert.Empty(rendered.Document.Lines);
+        Assert.Throws<InvalidDataException>(() => job.ForDevice(true, 0));
+        var old = job with { Document = copy with { Bill = null } };
+        Assert.Same(old, old.ForDevice(true));
+        var many = doc with { Lines = Enumerable.Repeat(doc.Lines, 3).SelectMany(x => x).ToArray() };
+        var pages = BillRenderer.Render(many);
+        Assert.True(pages.Length > 1);
+        foreach (var page in pages)
+        {
+            using var image = SkiaSharp.SKBitmap.Decode(page);
+            Assert.InRange(image.Height, 1, 1678);
+        }
+        Assert.Throws<InvalidDataException>(() => BillRenderer.Render(doc with { Bill = doc.Bill with { PageHeight = 0 } }));
+    }
+
+    [Fact]
     public void Handover_snapshot_survives_queue_and_falls_back_safely_on_legacy_agents()
     {
         var doc = PrintForms.Invoice(Example(), "a4");

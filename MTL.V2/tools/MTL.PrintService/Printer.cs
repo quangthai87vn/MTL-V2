@@ -12,6 +12,8 @@ internal sealed class Printer : IDisposable
     private readonly int width, height, outputWidth, outputHeight;
     private readonly int offsetX, offsetY;
     internal string Info { get; }
+    // Report the usable page height in server pixels, preserving the aspect ratio.
+    internal int BillHeight => Math.Min(2350, height * BillPages.Width / width);
 
     internal Printer(string name, string kind)
     {
@@ -93,7 +95,10 @@ internal sealed class Printer : IDisposable
     internal void Send(Work job)
     {
         var doc = new DocInfo { Size = Marshal.SizeOf<DocInfo>(), Name = $"MTL {job.Id:N}" };
-        using var pages = (job.PdfA4 is { } pdf
+        if (job.BillPng != null && job.PdfA4 != null) throw new InvalidDataException("Nhiều định dạng in.");
+        using var pages = (job.BillPng is { } bill
+            ? BillPages.Read(bill, job.Kind, width, height)
+            : job.PdfA4 is { } pdf
             ? PdfPages.Read(pdf, job.Kind, width, height, offsetX, offsetY)
             : Raster.Pages(job.Document, job.Kind, width, height, offsetX, offsetY)).GetEnumerator();
         if (!pages.MoveNext()) throw new InvalidDataException("Phiếu trống.");

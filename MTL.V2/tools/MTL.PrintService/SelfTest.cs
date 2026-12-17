@@ -72,6 +72,25 @@ internal static class SelfTest
     internal static void Run(string folder)
     {
         var doc = Render(folder);
+        using var strip = new SKBitmap(BillPages.Width, 560);
+        strip.Erase(SKColors.White);
+        strip.SetPixel(113, 300, SKColors.Black);
+        using var encoded = strip.Encode(SKEncodedImageFormat.Png, 100);
+        var png = encoded.ToArray();
+        int seen = 0;
+        foreach (var page in BillPages.Read([png, png], "bill", 575, 1678))
+        {
+            if (page.GetPixel(113, 300) != SKColors.Black || page.GetPixel(113, 800) != SKColors.White)
+                throw new InvalidDataException("Bill scale or padding");
+            seen++;
+        }
+        if (seen != 2) throw new InvalidDataException("Bill page count");
+        foreach (var invalid in new[] { ("a4", png), ("label", png), ("bill", new byte[80]) })
+        {
+            try { BillPages.Read([png, invalid.Item2], invalid.Item1, 575, 1678).First(); }
+            catch (InvalidDataException) { continue; }
+            throw new InvalidDataException("Unexpected bill format accepted");
+        }
         var bytes = CheckPdf(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var job = new Work(Guid.NewGuid(), "a4", "mock-a4", new("PDF", [], []), bytes);
@@ -81,9 +100,9 @@ internal static class SelfTest
         {
             if (received.Id == job.Id && received.PdfA4 != null && received.PdfA4.SequenceEqual(bytes)) prints++;
             timeout.Cancel(); // service stop while handling work must still send the acknowledgement
-        }, _ => { }, timeout.Token, fake, acceptsPdfA4: true).GetAwaiter().GetResult();
+        }, _ => { }, timeout.Token, fake, acceptsPdfA4: true, billPngHeight: () => 1678).GetAwaiter().GetResult();
         if (prints != 1 || !fake.Acknowledged || fake.Calls != 2) throw new InvalidDataException();
-        Console.WriteLine("PASS · PDF A4, A4, POS80, Code 128, poll/ack");
+        Console.WriteLine("PASS · PNG POS80, PDF A4, A4, POS80, Code 128, poll/ack");
     }
 
     private sealed class MockApi(Work job) : HttpMessageHandler
@@ -94,7 +113,7 @@ internal static class SelfTest
         {
 
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(token);
-            if (!body.GetProperty("acceptsPdfA4").GetBoolean()) throw new InvalidDataException();
+            if (!body.GetProperty("acceptsPdfA4").GetBoolean() || body.GetProperty("billPngHeight").GetInt32() != 1678) throw new InvalidDataException();
             if (++Calls == 1) return new(HttpStatusCode.OK) { Content = JsonContent.Create(job) };
             Acknowledged = body.GetProperty("done").GetGuid() == job.Id && body.GetProperty("error").ValueKind == JsonValueKind.Null;
             return new(HttpStatusCode.NoContent);

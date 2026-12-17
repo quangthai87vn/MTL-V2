@@ -80,7 +80,7 @@ internal sealed class Agent : ServiceBase
         });
     }
 
-    private static string[] Probe(Dictionary<string,string> routes, Action<string> report)
+    private static string[] Probe(Dictionary<string,string> routes, Action<string> report, Action<int>? setBillHeight = null)
     {
         if (routes.Count != 3 || Kinds.Any(k => !routes.ContainsKey(k)) ||
             routes.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 3) throw new InvalidDataException();
@@ -90,6 +90,11 @@ internal sealed class Agent : ServiceBase
             try
             {
                 using var device = new Printer(routes[kind], kind);
+                if (kind == "bill")
+                {
+                    // Preserve the legacy text path on unusually short paper profiles.
+                    if (device.BillHeight >= 320) setBillHeight?.Invoke(device.BillHeight);
+                }
                 diagnostics.Add($"OK {kind} · {device.Info}");
                 ready.Add(routes[kind]);
             }
@@ -102,7 +107,12 @@ internal sealed class Agent : ServiceBase
     private static async Task Serve(CancellationToken cancel)
     {
         var routes = JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(Path.Combine(Home, "printers.json")))!;
-        string[] CheckStation() => Probe(routes, message => WriteState("printers.txt", message));
+        int billHeight = 0;
+        string[] CheckStation()
+        {
+            billHeight = 0;
+            return Probe(routes, message => WriteState("printers.txt", message), h => billHeight = h);
+        }
         void Print(Work job)
         {
             if (!routes.TryGetValue(job.Kind, out var chosen) || chosen != job.Printer)
@@ -121,7 +131,7 @@ internal sealed class Agent : ServiceBase
             await Task.Delay(3000, cancel);
         }
         var token = Encoding.ASCII.GetString(ProtectedData.Unprotect(File.ReadAllBytes(Key), null, DataProtectionScope.LocalMachine));
-        await PrintClient.Run(() => token, CheckStation, Print, Status, cancel, acceptsPdfA4: true);
+        await PrintClient.Run(() => token, CheckStation, Print, Status, cancel, acceptsPdfA4: true, billPngHeight: () => billHeight);
     }
 
     protected override void OnStop()

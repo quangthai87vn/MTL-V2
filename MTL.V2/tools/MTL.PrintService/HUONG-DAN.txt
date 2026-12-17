@@ -8,7 +8,10 @@ Hóa đơn bán hàng A4 dùng PDF do máy chủ MTL dựng sẵn. Cập nhật 
 cài bản này. Dùng Windows 10 từ bản 2004 hoặc Windows 11 x64. Không cần Adobe Reader.
 Khi nâng cấp trên cùng máy, chờ hết lệnh in, chạy Kiem-tra.cmd rồi Cai-dat.cmd
 với quyền quản trị, giữ nguyên khóa và ba máy in. Không tạo khóa mới.
-Sau lần nâng cấp này, thay đổi bố cục PDF A4 chỉ cần cập nhật trên máy chủ.
+Máy chủ dựng bill 80 mm thành ảnh PNG có logo theo cấu hình. Bản xem trước
+và trạm in dùng cùng mẫu. Đặt khổ POS80 theo driver (ví dụ 72 × 210 mm).
+Nếu trạm cũ hoặc vùng in quá ngắn, bản xem trước sẽ báo bill dạng chữ.
+Sau lần nâng cấp này, thay đổi bố cục PDF A4 và bill chỉ cần cập nhật máy chủ.
 
 1. Chuẩn bị trước khi chuyển máy
 - Cài đúng driver của nhà sản xuất trên máy mới. Thêm máy in cục bộ qua Standard TCP/IP

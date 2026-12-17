@@ -1,0 +1,13 @@
+.mtl-pv .server-bill { width: 72mm; margin: auto; }
+.server-bill > img { display: block; width: 100%; height: auto; }
+.bill-transcript { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media screen {
+  .mtl-pv .server-bill > img + img { border-top: 1px dashed #bbb; }
+}
+@media print {
+  @page mtl-thermal { size: 80mm 297mm; margin: 0; }
+  body > .invoice-print-template.print-bill.server-bill {
+    page: mtl-thermal; width: 72mm !important; padding: 0 !important; border: 0 !important;
+  }
+  .server-bill > img + img { break-before: page; }
+}

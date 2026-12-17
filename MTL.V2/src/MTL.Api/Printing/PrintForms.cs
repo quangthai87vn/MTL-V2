@@ -98,6 +98,7 @@ public static class PrintForms
             handover ? "PHIẾU BÀN GIAO" :
             machines.Count == 0 || machines.All(m => m.Status == RepairStatus.Received) ? "PHIẾU TIẾP NHẬN" :
             machines.All(m => m.Status.ToString() is "Diagnosing" or "Quoted" or "AwaitingCustomerApproval" or "Repairing" or "InProgress" or "AwaitingParts") ? "PHIẾU BÁO GIÁ" : "PHIẾU SỬA CHỮA";
+        var titleIndex = rows.Count;
         Add(title, "title");
         Add(handover ? invoice.Number : invoice.Number + " · " + Date(invoice.InvoiceDateUtc), "center");
         if (handover) Add("Ngày lập: " + Date(invoice.InvoiceDateUtc), "center");
@@ -108,6 +109,7 @@ public static class PrintForms
         Add("Người lập: " + invoice.Issuer.Name);
         if (!handover && invoice.ExpectedReturnAtUtc is { } due) Add("Dự kiến trả: " + Date(due));
         Add(invoice.PrintNotes);
+        var itemIndex = rows.Count;
         Add(handover ? "MÁY / DỊCH VỤ" : "HÀNG HÓA / DỊCH VỤ", "heading");
         if (stopped)
         {
@@ -138,6 +140,7 @@ public static class PrintForms
             if (model == null)
                 foreach (var discount in invoice.Discounts) Add(discount.Name, "body", Money(-discount.Amount));
         }
+        var paymentIndex = rows.Count;
         if (model != null)
         {
             if (model.Offers.Length > 0) Add("ƯU ĐÃI ÁP DỤNG", "bold");
@@ -153,6 +156,8 @@ public static class PrintForms
             Add("Còn phải thu", "bold", Money(invoice.OutstandingAmount));
         }
         Add(handover ? "Người nhận       Người bàn giao" : "Khách hàng                   Người lập", "center");
-        return new(invoice.Number, rows.ToArray(), [], SaleA4: kind == "a4" ? model : null);
+        return new(invoice.Number, rows.ToArray(), [], SaleA4: kind == "a4" ? model : null,
+            Bill: kind == "bill" ? new BillLayout(SalePrintModel.Logo(invoice.Company.LogoDataUrl, thermal: true),
+                titleIndex, itemIndex, paymentIndex, invoice.Type == SalesInvoiceType.Repair) : null);
     }
 }

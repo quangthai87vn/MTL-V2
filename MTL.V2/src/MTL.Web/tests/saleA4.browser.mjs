@@ -8,6 +8,9 @@ import assert from 'node:assert/strict'
 const {chromium,webkit}=createRequire(import.meta.url)('playwright')
 // Optional second argument is a directory of synthetic JSON API responses for PDF proofs.
 const root=process.argv[2] && resolve(process.argv[2])
+const billImage=process.env.MTL_TEST_BILL_PNG ? fs.readFileSync(process.env.MTL_TEST_BILL_PNG).toString('base64') :
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+const billRoute='**/api/print/sales/test/bill'
 function fixture(name) {
   if (['pc10','gift2','syntheticLong10'].includes(name)) {
     const base = fixture('paid')
@@ -151,7 +154,7 @@ async function verifyStation(browser,width) {
   await page.route('**/api/auth/csrf',r=>r.fulfill({json:{token:'test'}}))
   await page.route('**/api/print/preview',r=>{
    requests.push(r.request().postDataJSON())
-   return r.fulfill({json:{printer:job.printer,previewKey:'proof',document:{
+   return r.fulfill({json:{printer:job.printer,previewKey:'proof',billPng:kind==='bill'?[billImage]:undefined,document:{
     reference:'TEST',copies:1,lines:[{text:'Giảm giá',style:'body',amount:'0 đ'}],
     labels:[{name:'Tem thử',sku:'ABC',price:'0 đ'}],saleA4:kind==='a4'?fixture('paid').saleA4:undefined
    }}})
@@ -170,6 +173,10 @@ async function verifyStation(browser,width) {
   assert.equal(jobs.length,0)
   assert.equal(await page.evaluate(()=>window.calls||0),0)
   assert.equal(requests.at(-1).kind,kind)
+  if(kind==='bill'){
+    await dlg.locator('[data-confirm-print]:enabled').waitFor()
+    assert.equal(await dlg.locator('.server-bill img').getAttribute('src'),'data:image/png;base64,'+billImage)
+  }
   await dlg.locator('[data-confirm-print]').evaluate(b=>{b.click();b.click()})
   await page.locator('.station-message').waitFor({timeout:5000})
   assert.equal(jobs.length,1)
@@ -204,6 +211,9 @@ async function verifyHandover(browser,width) {
    repairs:model.items.map((i,n)=>({id:String(n),status:'AwaitingPickup',deviceModel:i.name.split(' · ')[1],
      estimatedCost:[100000,850000][n],services:[]}))}
  await page.route('**/api/sales/**',r=>r.fulfill({json:invoice}))
+ await page.route(billRoute,r=>r.fulfill({json:{reference:model.number,billPng:[billImage],
+   lines:(invoice.saleA4 ? ['PHIẾU BÀN GIAO',model.status,...model.items.flatMap(i=>[i.name,i.configuration,i.warranty]),
+     ...model.amounts.flatMap(a=>[a.label,a.value])] : ['Dự kiến trả']).map(text=>({text}))}}))
  await page.route('**/api/auth/csrf',r=>r.fulfill({json:{token:'test'}}))
  await page.route('**/api/print/preview',r=>r.fulfill({json:{previewKey:'test',printer:'A4',
    document:{reference:model.number,copies:1,lines:[],labels:[],saleA4:model}}}))
@@ -239,6 +249,10 @@ async function verifyHandover(browser,width) {
  await proof.waitFor({timeout:12000})
  assert.match(await proof.textContent(),/Dự kiến trả/)
  assert.doesNotMatch(await proof.textContent(),/PHIẾU BÀN GIAO/)
+ await page.route(billRoute,r=>r.fulfill({json:{reference:model.number,billPng:['corrupt'],lines:[]}}))
+ await page.reload()
+ await proof.locator('[role=alert]').waitFor({timeout:5000})
+ assert(await page.locator('[data-confirm-print]').isDisabled())
  assert.deepEqual(jobs,[])
  assert.deepEqual(errors,[])
  await page.close()
@@ -262,6 +276,7 @@ async function verify(engine,width,samples) {
     assert.equal(new URL(route.request().url()).searchParams.has('printA4'),true)
     return route.fulfill({json:sale})
   })
+  if (bill) await page.route(billRoute,r=>r.fulfill({json:{reference:'TEST',lines:[],billPng:[billImage,billImage]}}))
   await page.goto(base+'test.html?'+(bill?'bill':'a4'))
   await confirmPreview(page,name)
   await page.emulateMedia({media:'print'})
@@ -269,6 +284,13 @@ async function verify(engine,width,samples) {
   if(bill||name==='repair'){
     assert.equal(await page.locator('.sale-a4').count(),0)
     assert.equal(await page.locator('body > .invoice-print-template').count(),1)
+    if(bill){
+      const printed=page.locator('body > .server-bill img')
+      assert.equal(await printed.count(),2)
+      assert(await printed.first().isVisible())
+      assert.equal(await printed.first().getAttribute('src'),'data:image/png;base64,'+billImage)
+      assert.equal(await printed.last().evaluate(img=>getComputedStyle(img).breakBefore),'page')
+    }
   }else{
     const rows=page.locator('.sa-pages .sa-line')
     assert.equal(await rows.count(),sale.lines.length)

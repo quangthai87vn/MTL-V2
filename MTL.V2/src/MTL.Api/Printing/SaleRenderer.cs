@@ -18,7 +18,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         : "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.";
     private float End => Small ? 267 : 259;
     private const uint Ink = 0xff161f2d, Soft = 0xff49576a, Red = 0xffbb1629, Grey = 0xffb9c5d5;
-    private static SKTypeface Face(string name, SKFontStyle style)
+    internal static SKTypeface Face(string name, SKFontStyle style)
     {
         if (OperatingSystem.IsWindows()) return SKTypeface.FromFamilyName("Arial", style);
         // SkiaSharp.NoDependencies does not use fontconfig.

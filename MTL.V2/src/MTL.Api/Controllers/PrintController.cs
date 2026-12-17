@@ -107,6 +107,13 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         {
             document = new("TEST", [new("MTL TECHNOLOGY", "title"), new("IN THỬ · " + input.Kind.ToUpperInvariant(), "bold"),
                 new("Kiểm tra tiếng Việt • 123.456 đ")], [new("MTL • In thử", "MTL-123", "123.456 đ")]);
+            if (input.Kind == "bill")
+            {
+                var company = await db.Companies.Where(c => c.Id == Company).Select(c => new { c.Name, c.LogoDataUrl }).SingleAsync(ct);
+                document = document with { Lines = [new(company.Name, "title"), new("IN THỬ BILL 80 MM", "title"),
+                    new("TEST"), new("Kiểm tra tiếng Việt", "bold", "123.456 đ")],
+                    Bill = new(SalePrintModel.Logo(company.LogoDataUrl, true), 1, 4, 4, false) };
+            }
         }
         else if (input.TradeInId is Guid tradeInId)
         {
@@ -119,9 +126,11 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
                         .Select(l => new PrintForms.TradeInLine(l.ProductName, l.Quantity, l.UnitName, l.UnitPrice, l.LineTotal)).ToList()
                 }).SingleOrDefaultAsync(ct);
             if (receipt == null) return NotFound();
-            var companyName = await db.Companies.Where(c => c.Id == Company).Select(c => c.Name).SingleAsync(ct);
-            document = PrintForms.TradeIn(companyName, receipt.Number, receipt.ReceivedAtUtc, receipt.Status,
+            var shop = await db.Companies.Where(c => c.Id == Company).Select(c => new { c.Name, c.LogoDataUrl }).SingleAsync(ct);
+            document = PrintForms.TradeIn(shop.Name, receipt.Number, receipt.ReceivedAtUtc, receipt.Status,
                 receipt.FullName, receipt.Lines, receipt.TotalAmount);
+            if (input.Kind == "bill")
+                document = document with { Bill = new(SalePrintModel.Logo(shop.LogoDataUrl, true), 1, 6, 6 + receipt.Lines.Count * 2, false, true) };
         }
         else if (repairLabel)
         {
@@ -156,17 +165,27 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         }
         try
         {
+            // Render outside the spool lock. Recheck the negotiated format before committing a job.
+            int height = input.Kind == "bill" ? spool.Use(Company, (s, _) => s.BillHeight) : 0;
+            var fitted = document.FitLogo();
+            byte[][]? pages = null;
+            if (fitted.Bill is { } bill)
+            {
+                fitted = fitted with { Bill = height == 0 ? null : bill with { PageHeight = height } };
+                if (preview && height > 0) pages = BillRenderer.Render(fitted);
+            }
             return spool.Use<IActionResult>(Company, (s, now) => {
                 if (!Authorized(s)) return Forbid();
+                if (input.Kind == "bill" && height != s.BillHeight)
+                    throw new PrintConflict("Khổ giấy hoặc trạm in thay đổi. Hãy mở lại bản xem trước.");
                 var printer = s.Routes.For(input.Kind);
-                var fitted = document.FitLogo();
                 var key = Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
                     new { Company, Actor, input.Id, input.Kind, input.InvoiceId, input.TradeInId,
-                        input.Products, input.Copies, input.Test, printer, fitted })));
+                        input.Products, input.Copies, input.Test, printer, fitted, billVersion = height > 0 ? BillRenderer.Version : 0 })));
                 if (preview)
                 {
                     s.CheckDestination(input.Kind, now);
-                    return Ok(new { previewKey = key, printer, document = fitted });
+                    return Ok(new { previewKey = key, printer, document = fitted, billPng = pages });
                 }
                 // Older clients do not send the key. Updated UIs always send the preview's key.
                 if (input.PreviewKey != null && !string.Equals(key, input.PreviewKey, StringComparison.Ordinal))
@@ -175,6 +194,22 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             });
         }
         catch (PrintConflict e) { return Conflict(new { message = e.Message }); }
+        catch (InvalidDataException e) { return UnprocessableEntity(new { message = e.Message }); }
+    }
+
+    [Authorize(Policy = Permissions.SalesRead), HttpGet("sales/{id:guid}/bill")]
+    public async Task<IActionResult> BrowserBill(Guid id, CancellationToken ct)
+    {
+        var invoice = await InvoiceForPrint(id, ct);
+        if (invoice == null) return NotFound();
+        var doc = PrintForms.Invoice(invoice, "bill");
+        var height = spool.Use(Company, (s, _) => s.BillHeight);
+        var layout = doc.Bill! with { PageHeight = height > 0 ? height : BillRenderer.DefaultHeight };
+        try
+        {
+            return Ok(new { doc.Reference, doc.Lines, billPng = BillRenderer.Render(doc with { Bill = layout }) });
+        }
+        catch (InvalidDataException e) { return UnprocessableEntity(new { message = e.Message }); }
     }
 
     [Authorize, HttpGet("jobs/{id:guid}")]
@@ -205,7 +240,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
     }
 
     public sealed record Poll(string Machine, string[] Printers, Guid? Done = null, string? Error = null,
-        bool AcceptsPdfA4 = false);
+        bool AcceptsPdfA4 = false, int BillPngHeight = 0);
     // No cookie authorization on this endpoint. A dedicated random device token is required.
     [HttpPost("poll"), AllowAnonymous, IgnoreAntiforgeryToken, RequestSizeLimit(16384)]
     public IActionResult PollAgent(Poll request)
@@ -220,6 +255,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
             var work = spool.Use<PrintWork?>(company, (s, now) => {
                 if (!s.Seen.HasValue || now - s.Seen >= TimeSpan.FromSeconds(8)) s.Seen = now;
                 s.Machine = request.Machine;
+                s.BillHeight = request.BillPngHeight is >= BillRenderer.MinHeight and <= BillRenderer.MaxHeight ? request.BillPngHeight : 0;
                 s.Printers = request.Printers.Distinct().ToArray();
                 if (request.Done is Guid id)
                 {
@@ -231,12 +267,12 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
                 return s.Claim(now);
             }, agent: header[7..]);
             if (work == null) return NoContent();
-            try { return Ok(work.ForDevice(request.AcceptsPdfA4)); }
+            try { return Ok(work.ForDevice(request.AcceptsPdfA4, request.BillPngHeight)); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                var message = e is InvalidDataException ? e.Message : "Máy chủ không tạo được PDF A4.";
+                var message = e is InvalidDataException ? e.Message : "Máy chủ không tạo được bản in.";
                 HttpContext.RequestServices.GetRequiredService<ILogger<PrintController>>()
-                    .LogError("A4 job {JobId} failed during PDF rendering ({ErrorType})", work.Id, e.GetType().Name);
+                    .LogError("Print job {JobId} failed during rendering ({ErrorType})", work.Id, e.GetType().Name);
                 return spool.Use<IActionResult>(company, (s, _) => {
                     s.Jobs.Find(j => j.Id == work.Id && j.Status == "claimed")?.Finish("failed", message);
                     return NoContent();

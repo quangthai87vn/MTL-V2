@@ -7,6 +7,7 @@ import type { SalesInvoiceDetails } from '../types'
 import { stoppedRepair, repairForm, stage } from './repairLabels'
 
 import { PrintPreview, PrintedCopy } from './PrintPreview'
+import { BrowserBill } from './BillPreview'
 import { printContact } from './printContact'
 import { SaleA4Print, type SaleA4 } from './SaleA4Print'
 import { StoreChoices, StoreInvoice, type PrintMode } from './StorePrint'
@@ -31,7 +32,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
 }) {
   const [mode, printInvoice] = useState(autoPrintMode)
   const station = mode==='store-a4' || mode==='store-bill' || mode==='store-label'
-  const query = useQuery({ queryKey: ['invoice-print-preview', invoiceId], gcTime: 0, enabled: !station,
+  const query = useQuery({ queryKey: ['invoice-print-preview', invoiceId], gcTime: 0, enabled: !station && mode!=='bill',
     refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false,
     queryFn: () => api.get<SalesInvoiceDetails & { saleA4?: SaleA4 }>(`/api/sales/${invoiceId}?printA4=true`) })
   const invoice = query.data
@@ -50,6 +51,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
     return () => window.removeEventListener('keydown', escape)
   }, [onClose])
 
+  if (mode==='bill') return <BrowserBill invoiceId={invoiceId} onClose={onClose}/>
   if (mode==='store-a4' || mode==='store-bill' || mode==='store-label') return <StoreInvoice mode={mode} invoiceId={invoiceId} onClose={onClose}/>
   if (!invoice) return <div className="modal-backdrop save-print-backdrop"><section className="modal-card save-print-dialog">
     <p>{query.error?.message ?? 'Đang tải phiếu…'}</p><button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
@@ -75,7 +77,7 @@ export function InvoicePrintDialog({ invoiceId, autoPrintMode, onClose }: {
       </div>
 }
 
-type BrowserProps = { invoice: SalesInvoiceDetails; mode: 'a4' | 'bill'; model?: SaleA4 }
+type BrowserProps = { invoice: SalesInvoiceDetails; mode: 'a4'; model?: SaleA4 }
 function BrowserPreview({invoice, mode, model, onClose}: BrowserProps & {onClose:()=>void}) {
   const ref = useRef<HTMLElement>(null)
   const [proof, setProof] = useState<{node:HTMLElement;invoice:SalesInvoiceDetails}>()
@@ -150,7 +152,7 @@ function InvoicePrintTemplate({ invoice, mode, model, ref }: BrowserProps & {ref
             {item.configuration && <div style={{whiteSpace:'pre-line'}}>{item.configuration}</div>}
             <small>{item.quantity} × {item.price} · {item.unit}{item.warranty && ' · ' + item.warranty}</small>
           </td><td>{item.quantity}</td><td>{item.price}</td><td>{item.total}</td>
-        </tr>) : printLines.map((line, index) => <tr key={line.key}><td>{index + 1}</td><td>{line.productName}<small>{mode === 'bill' && `${line.quantity} × ${formatPrintMoney(line.unitPrice)} · `}{line.unitName}{line.warrantyPeriod ? ` · ${formatWarrantyLabel(line.warrantyPeriod)}` : ''}</small></td><td>{line.quantity.toLocaleString('vi-VN')}</td><td>{formatPrintMoney(line.unitPrice)}</td><td>{formatPrintMoney(line.lineTotal)}</td></tr>)}
+        </tr>) : printLines.map((line, index) => <tr key={line.key}><td>{index + 1}</td><td>{line.productName}<small>{line.unitName}{line.warrantyPeriod ? ` · ${formatWarrantyLabel(line.warrantyPeriod)}` : ''}</small></td><td>{line.quantity.toLocaleString('vi-VN')}</td><td>{formatPrintMoney(line.unitPrice)}</td><td>{formatPrintMoney(line.lineTotal)}</td></tr>)}
         {!model && !stopped && invoice.discounts.map((discount, index) => <tr className="print-discount-row" key={discount.id || `${discount.source}-${index}`}><td>{printLines.length + index + 1}</td><td>{discount.source === 'Voucher' ? `Voucher ${discount.code || ''} — ${discount.name}` : discount.name}</td><td>1</td><td>{discount.amount ? '−' + formatPrintMoney(discount.amount) : '0'}</td><td>{discount.amount ? '−' + formatPrintMoney(discount.amount) : '0'}</td></tr>)}
       </tbody>
     </table>

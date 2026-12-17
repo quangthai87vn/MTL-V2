@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import { SaleA4Print, type SaleA4 } from './SaleA4Print'
 import { PrintPreview } from './PrintPreview'
 import { LabelPreview } from './LabelPreview'
+import { BillPreview } from './BillPreview'
 import './storePrint.css'
 
 type StoreMode = 'store-a4' | 'store-bill' | 'store-label'
@@ -66,6 +67,7 @@ export function StoreChoices({choose,repair=false}:{choose:(mode:StoreMode)=>voi
 }
 
 type Proof = {
+  billPng?: string[]
   previewKey: string; printer: string
   document: {
     reference: string; copies: number; saleA4?: SaleA4
@@ -103,12 +105,16 @@ function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
   const doc=proof.document
   const confirm=()=>send.mutate(proof.previewKey)
   const destination=proof.printer || 'Chưa chọn máy in'
+  if (kind==='bill' && proof.billPng) return <BillPreview
+    bill={{reference:doc.reference,lines:doc.lines,billPng:proof.billPng}}
+    station={{printer:proof.printer,confirm}} onClose={onClose}/>
   const data=doc.saleA4
   if (kind==='a4' && data && ((data.version===1 && !data.handover) || (data.version===2 && data.handover))) {
     return createPortal(<SaleA4Print data={data} logo={data.logoPng ? 'data:image/png;base64,'+data.logoPng : null}
       onClose={onClose} destination={destination} onConfirm={confirm} disabled={!proof.printer}/>,document.body)
   }
-  return <PrintPreview format={kind} reference={doc.reference} destination={destination}
+  return <PrintPreview format={kind} reference={doc.reference}
+    destination={kind==='bill' ? destination+' · Trạm cũ, bill dạng chữ' : destination}
     disabled={!proof.printer || (kind==='label' ? !doc.labels.length : !doc.lines.length)}
     onClose={onClose} onPrint={confirm} warning={doc.lines.some(l=>l.text==='CẦN ĐỐI SOÁT')}>
     {kind==='label' ? <LabelPreview labels={doc.labels} copies={doc.copies}/> :

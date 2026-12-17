@@ -13,7 +13,9 @@ public sealed record PrintLine(string Text, string Style = "body", string? Amoun
 public sealed record PrintLabel(string Name, string Sku, string Price);
 public sealed record PrintDocument(string Reference, PrintLine[] Lines, PrintLabel[] Labels, int Copies = 1,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    MTL.Printing.SaleA4? SaleA4 = null)
+    MTL.Printing.SaleA4? SaleA4 = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    BillLayout? Bill = null)
 {
     public PrintDocument FitLogo() =>
         SaleA4 is { LogoPng: not null } sale && JsonSerializer.SerializeToUtf8Bytes(this).Length > 128_000
@@ -21,12 +23,20 @@ public sealed record PrintDocument(string Reference, PrintLine[] Lines, PrintLab
 }
 public sealed record PrintWork(Guid Id, string Kind, string Printer, PrintDocument Document,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    byte[]? PdfA4 = null)
+    byte[]? PdfA4 = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    byte[][]? BillPng = null)
 {
     // Render the immutable queued snapshot after the claim is durable and the spool lock released.
     // The PDF never goes into the queue, job history or a public download directory.
-    public PrintWork ForDevice(bool acceptsPdf)
+    public PrintWork ForDevice(bool acceptsPdf, int billHeight = 0)
     {
+        if (Kind == "bill" && Document.Bill is { PageHeight: > 0 } layout)
+        {
+            if (billHeight < layout.PageHeight)
+                throw new InvalidDataException("Trạm in hoặc khổ bill đã thay đổi. Hãy mở lại bản xem trước.");
+            return this with { Document = new(Document.Reference, [], []), BillPng = BillRenderer.Render(Document) };
+        }
         if (Kind != "a4" || Document.SaleA4 is not { } sale) return this;
         // Old agents have the sale title hard-coded. Send only the handover text
         // to those agents instead of risking a document labelled as a sale.
@@ -57,6 +67,7 @@ public sealed class PrintState
 {
     public PrintRoutes Routes { get; set; } = new();
     public string[] Printers { get; set; } = [];
+    public int BillHeight { get; set; }
     public string Machine { get; set; } = "";
     public DateTimeOffset? Seen { get; set; }
     public List<PrintJob> Jobs { get; set; } = [];
@@ -147,6 +158,7 @@ public sealed class PrintSpool(IConfiguration configuration, IDataProtectionProv
             if (newKey != null)
             {
                 state.Seen = null;
+                state.BillHeight = 0;
                 state.Machine = "";
                 state.Printers = [];
                 state.Routes = new();
