@@ -23,7 +23,7 @@ function fixture(name) {
     const saleA4={...base.saleA4,customer:'Nguyễn Thị Bích Phượng Ánh',customerPhone:'0900 000 123',
       customerAddress:'Phường Thới Sơn, tỉnh Đồng Tháp',printNotes:'Giữ hóa đơn để đối chiếu khi bảo hành.',
       address:'46/7 Lê Thị Hồng Gấm, P. Thới Sơn, Đồng Tháp',company:'MỸ THO LAPTOP',
-      website:'mytholaptop.vn',phone:'Kinh doanh 0907 077 226 · Kỹ thuật 0918 738 281',items,
+      email:'admin@abc.vn',website:'mytholaptop.vn',phone:'Kinh doanh 0907 077 226 · Kỹ thuật 0918 738 281',items,
       offers:['Ưu đãi · 20.000 đ'],words:gift?'Tám mươi nghìn đồng.':'Chín trăm tám mươi nghìn đồng.',
       amounts:[{style:'normal',label:'Tiền hàng',value:gift?'100.000 đ':'1.000.000 đ'},
         {style:'normal',label:'Giảm giá',value:'−20.000 đ'},{style:'total',label:'TỔNG CỘNG',value},
@@ -58,6 +58,9 @@ import React from 'react'
 import {createRoot} from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {InvoicePrintDialog} from './components/InvoicePrintDialog'
+import {ProductLabelPrintDialog} from './components/ProductLabelPrintDialog'
+import {StoreTradeIn} from './components/StorePrint'
+import {MobileLayout} from './mobile/layout'
 import {readProductCode} from './lib/readProductCode'
 import './styles.css'
 import './flat.css'
@@ -67,14 +70,121 @@ import './mobile/workspace.css'
 import './mobile/phone.css'
 window.readProductCode=readProductCode
 window.print=()=>{window.calls=(window.calls||0)+1}
-createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},React.createElement(InvoicePrintDialog,{invoiceId:'test',autoPrintMode:location.search.slice(1),onClose:()=>{}})))
+const mode=location.search.slice(1)
+const onClose=()=>{window.closedPreviews=(window.closedPreviews||0)+1}
+const form=mode==='sku' ? React.createElement(ProductLabelPrintDialog,{products:[{id:'item',name:'SSD 512 GB',salePrice:900000}],onClose})
+ : mode==='trade' ? React.createElement(StoreTradeIn,{receipt:{id:'trade-id',number:'TH-01'},onClose})
+ : React.createElement(InvoicePrintDialog,{invoiceId:'test',autoPrintMode:mode,onClose})
+createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},
+ React.createElement(MobileLayout.Provider,{value:innerWidth<768?'phone':'web'},form)))
 `}
 }]})
 await server.listen()
 const base=server.resolvedUrls.local[0]
+async function confirmPreview(page,name) {
+ const dlg=page.locator('dialog.mtl-pv[open]')
+ await dlg.waitFor({timeout:12000})
+ if(root && page.viewportSize().width===390 && ['pc','bill'].includes(name))
+   await page.screenshot({path:resolve(root,'mobile-'+name+'.png')})
+ assert.equal(await page.evaluate(()=>window.calls||0),0)
+ await dlg.locator('[data-confirm-print]').click()
+ await page.waitForFunction(()=>window.calls===1,undefined,{timeout:5000})
+}
+async function verifyMobileActions(browser) {
+ for (const mode of ['sku','trade']) {
+  const page=await browser.newPage({viewport:{width:320,height:568}})
+  await page.addInitScript(()=>{
+   if(window!==window.top) window.print=()=>{window.parent.labelPrints=(window.parent.labelPrints||0)+1}
+  })
+  const errors=[],jobs=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.route('**/api/auth/csrf',r=>r.fulfill({json:{token:'test'}}))
+  await page.route('**/api/print/status',r=>r.fulfill({json:{online:true,label:true,barcode:true,tradeIn:true,a4:true,bill:true}}))
+  await page.route('**/api/print/preview',r=>{
+   const order=r.request().postDataJSON()
+   if(mode==='sku') assert.deepEqual(order.products,['item'])
+   else assert.equal(order.tradeInId,'trade-id')
+   return r.fulfill({json:{previewKey:'sample',printer:mode==='sku'?'Xprinter XP-420B':'POSPrinter POS80',
+    document:{reference:mode==='sku'?'WOO-7201':'TH-01',copies:order.copies??1,
+     labels:[{name:'SSD 512 GB',sku:'WOO-7201',price:'900.000 đ'}],lines:[{text:'PHIẾU THU HÀNG',style:'title'}]}}})
+  })
+  await page.route('**/api/print/jobs',r=>{jobs.push(r.request().postDataJSON());return r.fulfill({status:409,json:{message:'Thay đổi máy in'}})})
+  const open=async()=>{
+   await page.goto(base+'test.html?'+mode)
+   await page.locator(mode==='sku'?'.station-labels button':'.station-choices button:last-child').click({timeout:6000})
+   await page.locator('dialog.mtl-pv[open]').waitFor({timeout:6000})
+  }
+  await open()
+  const dlg=page.locator('dialog.mtl-pv[open]')
+  if(root&&mode==='sku')await page.screenshot({path:resolve(root,'mobile-label.png')})
+  for(const [width,height] of [[320,568],[844,390],[430,932]]){
+   await page.setViewportSize({width,height})
+   await dlg.locator('button[aria-label="Phóng to"]').click()
+   const box=await dlg.locator('[data-confirm-print]').boundingBox()
+   assert(box && box.y>0 && box.y+box.height<=height && box.x+box.width<=width)
+   await dlg.locator('button[aria-label="Vừa chiều rộng"]').click()
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(()=>window.closedPreviews===1,undefined,{timeout:4000})
+  assert.equal(jobs.length,0)
+  await open()
+  await dlg.locator('[data-confirm-print]').click()
+  await page.getByText('Thay đổi máy in').waitFor({timeout:5000})
+  if(mode==='sku') {
+   await page.goto(base+'test.html?sku')
+   await page.getByRole('button',{name:'In tem giá'}).evaluate(b=>{b.click();b.click()})
+   await page.waitForFunction(()=>window.labelPrints===1,undefined,{timeout:4000})
+   assert.equal(await page.locator('iframe').count(),1)
+  }
+  assert.equal(jobs.length,1)
+  assert.equal(await page.evaluate(()=>window.calls||0),0)
+  assert.deepEqual(errors,[])
+  await page.close()
+ }
+}
+async function verifyStation(browser,width) {
+ for (const kind of ['bill','a4','label']) {
+  const page=await browser.newPage({viewport:{width,height:844}})
+  const errors=[],jobs=[],requests=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  const job={id:'test',status:'failed',reference:'TEST',printer:'Máy thử'}
+  await page.route('**/api/auth/csrf',r=>r.fulfill({json:{token:'test'}}))
+  await page.route('**/api/print/preview',r=>{
+   requests.push(r.request().postDataJSON())
+   return r.fulfill({json:{printer:job.printer,previewKey:'proof',document:{
+    reference:'TEST',copies:1,lines:[{text:'Giảm giá',style:'body',amount:'0 đ'}],
+    labels:[{name:'Tem thử',sku:'ABC',price:'0 đ'}],saleA4:kind==='a4'?fixture('paid').saleA4:undefined
+   }}})
+  })
+  await page.route('**/api/print/jobs/test',r=>r.fulfill({json:job}))
+  await page.route('**/api/print/jobs',r=>{jobs.push(r.request().postDataJSON());return r.fulfill({json:job})})
+  await page.goto(base+'test.html?store-'+kind)
+  const dlg=page.locator('dialog.mtl-pv[open]')
+  await dlg.waitFor({timeout:12000})
+  assert.equal(await dlg.getAttribute('data-kind'),kind)
+  assert.equal(jobs.length,0)
+  await dlg.locator('[aria-label="Đóng xem trước"]').click()
+  // Test harness keeps the parent mounted. Reload starts a fresh preview.
+  await page.reload()
+  await dlg.waitFor({timeout:12000})
+  assert.equal(jobs.length,0)
+  assert.equal(await page.evaluate(()=>window.calls||0),0)
+  assert.equal(requests.at(-1).kind,kind)
+  await dlg.locator('[data-confirm-print]').evaluate(b=>{b.click();b.click()})
+  await page.locator('.station-message').waitFor({timeout:5000})
+  assert.equal(jobs.length,1)
+  assert.equal(jobs[0].id,requests.at(-1).id)
+  assert.equal(jobs[0].previewKey,'proof')
+  assert.equal(await page.evaluate(()=>window.calls||0),0)
+  assert.deepEqual(errors,[])
+  await page.close()
+ }
+}
 async function verify(engine,width,samples) {
  const browser=await engine.launch(engine===chromium ? {channel:'msedge'} : {})
  try {
+ await verifyStation(browser,width)
+ await verifyMobileActions(browser)
  const extra = root ? ['five','pc','pcDebt','long10','long12','extra'].filter(k=>fs.existsSync(resolve(root,k+'.json'))) : []
  for (const name of [...(root?samples:['paid','many','bill','repair']),...extra,'gift2','pc10','syntheticLong10']) {
   const page=await browser.newPage({viewport:{width,height:844}})
@@ -85,16 +195,16 @@ async function verify(engine,width,samples) {
   const sale=fixture(bill||name==='repair'?'paid':name)
   if(name==='repair'){sale.type='Repair';delete sale.saleA4}
   await page.route('**/api/sales/**',route=>{
-    assert.equal(new URL(route.request().url()).searchParams.has('printA4'),!bill)
+    assert.equal(new URL(route.request().url()).searchParams.has('printA4'),true)
     return route.fulfill({json:sale})
   })
   await page.goto(base+'test.html?'+(bill?'bill':'a4'))
-  await page.waitForFunction(()=>window.calls,undefined,{timeout:12000})
+  await confirmPreview(page,name)
   await page.emulateMedia({media:'print'})
   assert.equal(await page.evaluate(()=>window.calls),1)
   if(bill||name==='repair'){
     assert.equal(await page.locator('.sale-a4').count(),0)
-    assert.equal(await page.locator('.invoice-print-template').count(),1)
+    assert.equal(await page.locator('body > .invoice-print-template').count(),1)
   }else{
     const rows=page.locator('.sa-pages .sa-line')
     assert.equal(await rows.count(),sale.lines.length)
@@ -117,6 +227,8 @@ async function verify(engine,width,samples) {
         assert.equal(await rows.locator('.sa-bh').count(),items.length)
       }
     }
+    if (['pc10','gift2','syntheticLong10'].includes(name))
+      assert.equal(await page.locator('.sa-pages .sa-contact').textContent(),'Website: www.mytholaptop.vn - Email: admin@abc.vn')
     if (name==='gift'||name==='paid')assert.equal(await page.locator('.sa-pages .sa-sheet:not(.sa-compact)').count(),1)
     if (name==='many'||name==='long12')assert.equal(await page.locator('.sa-pages .sa-sheet').count(),2)
     if (name==='broken')assert.equal(await page.locator('.sa-pages img:visible').count(),0)
@@ -135,7 +247,7 @@ async function verify(engine,width,samples) {
       if(name==='paid') {
         await page.emulateMedia({media:'screen'})
         await page.reload()
-        await page.waitForFunction(()=>window.calls)
+        await confirmPreview(page)
         await page.emulateMedia({media:'print'})
         assert.equal(await page.locator('.sa-pages .sa-code b').innerText(),sale.number)
       }

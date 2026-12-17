@@ -143,3 +143,5 @@
 .sale-a4 .sa-dense .sa-spec { margin-top: .15mm; }
 .sale-a4 .sa-dense .sa-amount { padding-block: .3mm; }
 .sale-a4 .sa-dense .sa-total { padding-block: .6mm; }
+
+.sale-a4 .sa-brand .sa-contact { display:block; font-size:9pt; line-height:1.24; overflow-wrap:anywhere; }

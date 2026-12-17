@@ -177,4 +177,157 @@ public class SalePrintTests
         Assert.Throws<PrintConflict>(() => state.Queue(Guid.NewGuid(), id, "test", "a4",
             broken with { Lines = [new PrintLine(new string('x', 128001))] }, now));
     }
+
+    [Theory]
+    [InlineData(" https://mytholaptop.vn/ ", " sales@example.org ", "Website: www.mytholaptop.vn - Email: sales@example.org")]
+    [InlineData("shop.example.org", " ", "Website: shop.example.org")]
+    [InlineData(null, "sales@example.org", "Email: sales@example.org")]
+    [InlineData("", null, "")]
+    public void Contact_line_uses_only_configured_values(string? site, string? email, string expected) =>
+        Assert.Equal(expected, MTL.Printing.SaleA4.ContactLine(site, email));
+
+    [Theory]
+    [InlineData(15980000, 0, 15980000, 15980000, 0)]
+    [InlineData(14330000, 0, 14330000, 14330000, 0)]
+    [InlineData(14330000, 0, 14330000, 5000000, 9330000)]
+    [InlineData(14330000, 200000, 14130000, 5000000, 9130000)]
+    [InlineData(14330000, 200000, 14130000, 0, 14130000)]
+    [InlineData(14330000, 200000, 14130000, 14150000, 0)]
+    public void Acceptance_totals_match_for_PC_and_components_on_both_papers(int goods, int discount, int total, int paid, int due)
+    {
+        var sample = Example();
+        int[] prices = goods == 15980000
+            ? [12450000, 0, 2490000, 490000, 350000, 200000]
+            : [3490000, 1690000, 1680000, 350000, 890000, 2490000, 110000, 1590000, 1490000];
+        var invoice = sample with {
+            Lines = prices.Select((price, index) => {
+                var quantity = index == 6 ? 6 : 1;
+                return sample.Lines[0] with { Id = Guid.NewGuid(), Quantity = quantity, UnitPrice = price,
+                    LineTotal = price * quantity, ProductName = price == 0 ? "Quà tặng" : $"Linh kiện {index + 1}" };
+            }).ToArray(),
+            Subtotal = goods, Discounts = discount == 0 ? [] : sample.Discounts, DiscountAmount = discount,
+            TotalAmount = total, PaidAmount = paid, OutstandingAmount = due,
+            PaymentStatus = paid == 0 ? DocumentPaymentStatus.Unpaid :
+                due == 0 ? DocumentPaymentStatus.Paid : DocumentPaymentStatus.PartiallyPaid
+        };
+        var a4 = PrintForms.Invoice(invoice, "a4").SaleA4!;
+        var bill = PrintForms.Invoice(invoice, "bill").Lines;
+        Assert.Equal(prices.Length, a4.Items.Length);
+        Assert.NotEqual("CẦN ĐỐI SOÁT", a4.Status);
+        Assert.Equal(PrintForms.Money(goods), a4.Amounts[0].Value);
+        Assert.Equal(discount == 0 ? "0 đ" : "−200.000 đ", a4.Amounts[1].Value);
+        Assert.Equal(PrintForms.Money(total), a4.Amounts[2].Value);
+        Assert.Equal(PrintForms.Money(paid), a4.Amounts[3].Value);
+        Assert.Equal(PrintForms.Money(due), a4.Amounts.Last().Value);
+        Assert.Equal(total switch {
+            15980000 => "Mười lăm triệu chín trăm tám mươi nghìn đồng.",
+            14330000 => "Mười bốn triệu ba trăm ba mươi nghìn đồng.",
+            _ => "Mười bốn triệu một trăm ba mươi nghìn đồng."
+        }, a4.Words);
+        foreach (var amount in a4.Amounts)
+            Assert.Single(bill, row => row.Text == amount.Label && row.Amount == amount.Value);
+    }
+
+    [Fact]
+    public void Partial_return_keeps_the_official_total_and_flags_a_mismatch_with_original_lines()
+    {
+        var sale = Example() with { TotalAmount = 1790000, PaidAmount = 1790000, RefundedAmount = 1000000 };
+        var print = PrintForms.Invoice(sale, "a4").SaleA4!;
+        Assert.Equal("CẦN ĐỐI SOÁT", print.Status);
+        Assert.Equal("1.790.000 đ", print.Amounts.Single(x => x.Style == "total").Value);
+        Assert.Equal("Một triệu bảy trăm chín mươi nghìn đồng.", print.Words);
+        Assert.Equal("0 đ", print.Amounts.Last().Value);
+        Assert.Contains(PrintForms.Invoice(sale).Lines, row => row.Text == "CẦN ĐỐI SOÁT");
+    }
+
+    [Theory]
+    [InlineData(15980000, "15.980.000 đ")]
+    [InlineData(14330000, "14.330.000 đ")]
+    public void Old_discount_equal_to_total_does_not_turn_a_paid_sale_into_a_free_sale(int goods, string value)
+    {
+        var sale = Example();
+        var line = sale.Lines.Single();
+        sale = sale with
+        {
+            Lines = [line with { UnitPrice = goods, LineTotal = goods },
+                line with { Id = Guid.NewGuid(), ProductName = "Quà tặng", UnitPrice = 0, LineTotal = 0 }],
+            Subtotal = goods, DiscountAmount = goods, Discounts = [], TotalAmount = goods, PaidAmount = goods,
+            Company = sale.Company with { Email = "admin@example.org" }
+        };
+        var print = PrintForms.Invoice(sale, "a4").SaleA4!;
+        Assert.True(print.Paid);
+        Assert.Equal(new[] { value, "0 đ", value, value, "0 đ" }, print.Amounts.Select(x => x.Value).ToArray());
+        Assert.Equal("0 đ", print.Items.Last().Total);
+        Assert.Equal("admin@example.org", print.Email);
+        var bill = PrintForms.Invoice(sale).Lines;
+        Assert.Contains(bill, row => row.Text == "Website: www.mytholaptop.vn - Email: admin@example.org");
+        foreach (var amount in print.Amounts)
+            Assert.Single(bill, row => row.Text == amount.Label && row.Amount == amount.Value);
+    }
+
+    [Fact]
+    public void Order_discounts_are_counted_once_and_never_include_line_discounts_or_free_gifts()
+    {
+        var sale = Example();
+        var manual = sale.Discounts.Single();
+        var voucher = manual with { Id = Guid.NewGuid(), Source = SalesDiscountSource.Voucher, Amount = 50000 };
+        var gift = manual with { Id = Guid.NewGuid(), Source = SalesDiscountSource.Promotion, Name = "Quà tặng", Amount = 0 };
+        sale = sale with
+        {
+            Lines = [sale.Lines.Single() with { DiscountAmount = 100000, LineTotal = 2890000 }],
+            Subtotal = 2890000, Discounts = [manual, voucher, gift],
+            PromotionDiscountAmount = 200000, VoucherDiscountAmount = 50000, DiscountAmount = 250000,
+            TaxAmount = 10000, TotalAmount = 2650000, PaidAmount = 2650000
+        };
+        var a4 = SalePrintModel.Create(sale, false);
+        Assert.Equal("−250.000 đ", a4.Amounts.Single(x => x.Label == "Giảm giá").Value);
+        Assert.Equal("2.650.000 đ", a4.Amounts.Single(x => x.Style == "total").Value);
+        Assert.True(a4.Paid);
+        Assert.Equal(3, a4.Offers.Length);
+        var inconsistent = SalePrintModel.Create(sale with { TotalAmount = 2640000 }, false);
+        Assert.Equal("CẦN ĐỐI SOÁT", inconsistent.Status);
+        Assert.False(inconsistent.Paid);
+    }
+
+    [Fact]
+    public void Planned_installments_are_not_receipts_and_refunds_are_not_subtracted_twice()
+    {
+        var sale = Example();
+        var payment = new SalesPaymentItem(Guid.NewGuid(), default, null, null, 1000000,
+            sale.InvoiceDateUtc, false, null, null);
+        var planned = payment with { Id = Guid.NewGuid(), Amount = 1790000, IsScheduled = true };
+        var legacy = SalePrintModel.Create(sale with { IsInstallment = true, Payments = [payment, planned] }, false);
+        Assert.False(legacy.Paid);
+        Assert.Equal("1.000.000 đ", legacy.Amounts.Single(x => x.Label == "Đã thu").Value);
+        Assert.Equal("1.790.000 đ", legacy.Amounts.Last().Value);
+        var core = SalePrintModel.Create(sale with { SaleWizardEnabled = true, PaidAmount = 800000,
+            RefundedAmount = 200000, OutstandingAmount = 1990000, PaymentStatus = DocumentPaymentStatus.PartiallyPaid,
+            Payments = [payment, planned, payment with { Id = Guid.NewGuid(), IsRefund = true, Amount = 200000 }] }, false);
+        Assert.Equal("800.000 đ", core.Amounts.Single(x => x.Label == "Thực thu").Value);
+        Assert.Equal("1.990.000 đ", core.Amounts.Last().Value);
+        var closed = SalePrintModel.Create(sale with { SalesOrderStatus = SalesOrderStatus.Returned,
+            PaidAmount = 0, RefundedAmount = 2790000 }, false);
+        Assert.False(closed.Paid);
+        Assert.Equal("0 đ", closed.Amounts.Last().Value);
+    }
+
+    [Fact]
+    public void Unpaid_deposit_and_overpayment_are_balances_not_discounts()
+    {
+        var sale = Example();
+        var line = sale.Lines.Single() with { UnitPrice = 14330000, LineTotal = 14330000 };
+        sale = sale with { Subtotal = 14330000, Lines = [line], TotalAmount = 14130000,
+            PaidAmount = 0, OutstandingAmount = 14130000, PaymentStatus = DocumentPaymentStatus.Unpaid };
+        var unpaid = SalePrintModel.Create(sale, false);
+        Assert.Equal("14.130.000 đ", unpaid.Amounts.Last().Value);
+        Assert.Equal("0 đ", unpaid.Amounts.Single(x => x.Label == "Đã thu").Value);
+        var deposit = SalePrintModel.Create(sale with { PaidAmount = 5000000, OutstandingAmount = 9130000,
+            PaymentStatus = DocumentPaymentStatus.PartiallyPaid }, false);
+        Assert.Equal("−200.000 đ", deposit.Amounts.Single(x => x.Label == "Giảm giá").Value);
+        Assert.Equal("9.130.000 đ", deposit.Amounts.Last().Value);
+        var overpaid = SalePrintModel.Create(sale with { PaidAmount = 14150000, OutstandingAmount = 0,
+            PaymentStatus = DocumentPaymentStatus.Paid }, false);
+        Assert.Equal("20.000 đ", overpaid.Amounts.Single(x => x.Label == "Thu dư").Value);
+        Assert.Equal("0 đ", overpaid.Amounts.Last().Value);
+    }
 }

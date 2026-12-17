@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useRef } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import './saleA4.css'
+import { printContact } from './printContact'
+import { PrintPreview, PrintedCopy } from './PrintPreview'
 
 export type SaleA4 = {
   version: number; number: string; bars?: string; date: string; status: string; paid: boolean
-  company: string; address?: string; phone?: string; website?: string
+  company: string; address?: string; phone?: string; website?: string | null; email?: string | null; logoPng?: string | null
   customer: string; customerPhone?: string; customerAddress?: string; issuer: string; printNotes?: string
   items: { name: string; configuration?: string; warranty?: string; unit: string; quantity: string; price: string; total: string }[]
   offers: string[]; words: string; amounts: { label: string; value: string; style: string }[]
@@ -138,7 +140,12 @@ function layout(source: HTMLElement, output: HTMLElement, density: Density) {
   })
 }
 
-export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: string | null; onClose: () => void}) {
+export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
+  data: SaleA4; logo?: string | null; onClose: () => void; onConfirm?: () => void; destination?: string
+}) {
+  const [proof, setProof] = useState<{ data: SaleA4; node: HTMLElement; pages: number; logo?: string | null }>()
+  const ready = proof && proof.data === d && logo === proof.logo ? proof : undefined
+  const contact = printContact(d.website, d.email)
   const source = useRef<HTMLDivElement>(null)
   const output = useRef<HTMLDivElement>(null)
   const close = useEffectEvent(onClose)
@@ -160,15 +167,21 @@ export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: stri
       }
       await Promise.allSettled([...target.querySelectorAll('img')].map(i => i.decode()))
       await new Promise(requestAnimationFrame)
-      if (!cancelled) {
-        window.print()
-        close()
-      }
+      if (!cancelled) setProof({data:d, node:target, pages:target.children.length, logo})
     }
     void prepare()
     return () => { cancelled = true }
   }, [d, logo])
-  return <div className="sale-a4">
+  return <>
+    {ready ? <PrintPreview format="a4" reference={d.number + ' · ' + ready.pages + ' trang'}
+      destination={destination || 'Trình duyệt / AirPrint'} onClose={onClose}
+      warning={d.status === 'CẦN ĐỐI SOÁT'}
+      onPrint={onConfirm ?? (()=>{ window.print(); onClose() })}>
+      <PrintedCopy node={ready.node} a4/>
+    </PrintPreview> : <div className="modal-backdrop save-print-backdrop no-print"><section className="modal-card save-print-dialog">
+      <p role="status">Đang dàn trang A4…</p><button type="button" onClick={onClose}>Đóng</button>
+    </section></div>}
+    <div className="sale-a4">
     <div className="sa-source" ref={source} aria-hidden="true">
       <div className="sa-sheet">
         <div className="sa-content"/>
@@ -180,7 +193,7 @@ export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: stri
       <div className="sa-start">
         <div className="sa-brand">
           {logo && <img src={logo} alt=""/>}
-          <div><b>{d.company}</b>{d.address && <div>{d.address}</div>}{d.phone && <div>{d.phone}</div>}<strong>{d.website}</strong></div>
+          <div><b>{d.company}</b>{d.address && <div>{d.address}</div>}{d.phone && <div>{d.phone}</div>}{contact && <strong className="sa-contact">{contact}</strong>}</div>
           <div className="sa-code"><Barcode bars={d.bars}/><b>{d.number}</b></div>
         </div>
         <div className="sa-title sa-rule"><b>HÓA ĐƠN BÁN HÀNG</b><strong>
@@ -217,5 +230,5 @@ export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: stri
         <div key={i}><b>{i ? 'NGƯỜI LẬP PHIẾU' : 'KHÁCH HÀNG'}</b><i>Ký và ghi rõ họ tên</i><div>{name}</div></div>)}</div>
     </div>
     <div ref={output} className="sa-pages"/>
-  </div>
+  </div></>
 }

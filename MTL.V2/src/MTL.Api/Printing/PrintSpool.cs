@@ -67,6 +67,14 @@ public sealed class PrintState
         }
         Jobs.RemoveAll(j => now - j.Created > TimeSpan.FromDays(14));
     }
+    internal string CheckDestination(string kind, DateTimeOffset now)
+    {
+        if (!Online(now)) throw new PrintConflict("Máy tính in đang ngoại tuyến. Mở MTL Print Agent hoặc dùng in trình duyệt.");
+        var printer = Routes.For(kind);
+        if (string.IsNullOrEmpty(printer) || !Printers.Contains(printer)) throw new PrintConflict("Chưa có máy in phù hợp. Kiểm tra Cấu hình → Máy in.");
+        return printer;
+    }
+
     public PrintJob Queue(Guid id, Guid actor, string name, string kind, PrintDocument document, DateTimeOffset now)
     {
         // Fingerprint the actual payload after fitting the optional logo, including Base64 escaping.
@@ -81,9 +89,7 @@ public sealed class PrintState
         var recent = Jobs.Find(j => j.Fingerprint == key && (j.Status is "queued" or "claimed" ||
             j.Status == "spooled" && now - j.Created < TimeSpan.FromSeconds(12)));
         if (recent != null) throw new PrintConflict("Phiếu vừa được gửi in. Kiểm tra máy in trước khi in lại.");
-        if (!Online(now)) throw new PrintConflict("Máy tính in đang ngoại tuyến. Mở MTL Print Agent hoặc dùng in trình duyệt.");
-        var printer = Routes.For(kind);
-        if (string.IsNullOrEmpty(printer) || !Printers.Contains(printer)) throw new PrintConflict("Chưa có máy in phù hợp. Kiểm tra Cấu hình → Máy in.");
+        var printer = CheckDestination(kind, now);
         if (Jobs.Count(j => j.Status == "queued") >= 20 || Jobs.Count(j => j.Actor == actor && now - j.Created < TimeSpan.FromMinutes(1)) >= 15)
             throw new PrintConflict("Có nhiều lệnh in. Vui lòng chờ một phút.");
         if (JsonSerializer.SerializeToUtf8Bytes(document).Length > 128_000) throw new PrintConflict("Phiếu quá dài. Hãy dùng in trình duyệt.");

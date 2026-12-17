@@ -1,8 +1,12 @@
-import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useState } from 'react'
 import { MobileLayout } from '../mobile/layout'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, Printer, ScanBarcode } from 'lucide-react'
 import { api } from '../lib/api'
+import { createPortal } from 'react-dom'
+import { SaleA4Print, type SaleA4 } from './SaleA4Print'
+import { PrintPreview } from './PrintPreview'
+import { LabelPreview } from './LabelPreview'
 import './storePrint.css'
 
 type StoreMode = 'store-a4' | 'store-bill' | 'store-label'
@@ -61,19 +65,71 @@ export function StoreChoices({choose,repair=false}:{choose:(mode:StoreMode)=>voi
   return data?.invoice ? <StationButtons data={data} airPrint repair={repair} choose={kind=>choose(`store-${kind}`)}/> : null
 }
 
+type Proof = {
+  previewKey: string; printer: string
+  document: {
+    reference: string; copies: number; saleA4?: SaleA4
+    labels: { name: string; sku: string; price: string }[]
+    lines: { text: string; amount?: string; style: string }[]
+  }
+}
+
+function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
+  // A request ID belongs to one preview, including any duplicate HTTP attempts.
+  const [id] = useState(()=>crypto.randomUUID())
+  const preview = useQuery({
+    queryKey: ['station-preview',id,request], queryFn:()=>api.post<Proof>('/api/print/preview',{...request,id}),
+    gcTime:0, staleTime:Infinity, retry:false, networkMode:'always', refetchOnWindowFocus:false, refetchOnReconnect:false
+  })
+  const send = useMutation({
+    mutationFn:(previewKey:string)=>api.post<Job>('/api/print/jobs',{...request,id,previewKey}),
+    // Never pause a print command for automatic dispatch when connectivity returns.
+    networkMode:'always', retry:false, gcTime:0
+  })
+  const proof=preview.data
+  const kind=request.kind
+  const error=preview.error ?? send.error
+  if (!proof?.previewKey || !send.isIdle) return createPortal(
+    <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true" style={{zIndex:10000}}
+      onMouseDown={e=>e.stopPropagation()} onClick={e=>e.stopPropagation()}>
+      <section className="modal-card save-print-dialog">
+        <h3>{names[kind]} · Tại cửa hàng</h3>
+        {send.data ? <Progress job={send.data} onClose={onClose}/> : error ?
+          <p role="alert">{error.message}</p> : <p role="status">{send.isPending ? 'Đang gửi lệnh in…' :
+            proof ? 'Thiếu mã xác nhận bản in. Hãy kiểm tra phiên bản API.' : 'Đang tải bản xem trước…'}</p>}
+        <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
+      </section>
+    </div>,document.body)
+  const doc=proof.document
+  const confirm=()=>send.mutate(proof.previewKey)
+  const destination=proof.printer || 'Chưa chọn máy in'
+  if (kind==='a4' && doc.saleA4?.version===1 && proof.printer) {
+    const data=doc.saleA4
+    return createPortal(<SaleA4Print data={data} logo={data.logoPng ? 'data:image/png;base64,'+data.logoPng : null}
+      onClose={onClose} destination={destination} onConfirm={confirm}/>,document.body)
+  }
+  return <PrintPreview format={kind} reference={doc.reference} destination={destination}
+    disabled={!proof.printer || (kind==='label' ? !doc.labels.length : !doc.lines.length)}
+    onClose={onClose} onPrint={confirm} warning={doc.lines.some(l=>l.text==='CẦN ĐỐI SOÁT')}>
+    {kind==='label' ? <LabelPreview labels={doc.labels} copies={doc.copies}/> :
+      <div className="mtl-pv-lines">{doc.lines.map((line,index)=>
+        <div className={'pv-row pv-'+line.style} key={index}><span>{line.text}</span>
+          {line.amount && <b>{line.amount}</b>}</div>)}</div>}
+  </PrintPreview>
+}
+
 export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string};onClose:()=>void}) {
   const station=useStation()
-  const send=useSend()
+  const [kind,select]=useState<Kind>()
+  if (kind) return <StoreProof request={{kind,tradeInId:receipt.id}} onClose={onClose}/>
   return <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true" aria-label="In phiếu thu hàng">
     <section className="modal-card save-print-dialog">
       <h3>In phiếu thu hàng</h3>
       <span>{receipt.number}</span>
-      {send.data ? <Progress job={send.data} onClose={onClose}/> : send.error ? <p role="alert">{send.error.message}</p>
-        : send.isPending ? <p role="status">Đang chuyển lệnh in…</p>
-        : station.isError ? <p role="alert">{station.error.message}</p>
+      {station.isError ? <p role="alert">{station.error.message}</p>
         : !station.data ? <p role="status">Đang kiểm tra máy in…</p>
         : !station.data.tradeIn ? <p>Chưa có quyền in phiếu thu hàng.</p>
-        : <StationButtons data={station.data} choose={kind=>send.mutate({kind,tradeInId:receipt.id})}/>}
+        : <StationButtons data={station.data} choose={select}/>}
       <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
     </section>
   </div>
@@ -81,43 +137,20 @@ export function StoreTradeIn({receipt,onClose}:{receipt:{id:string;number:string
 
 export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:StoreMode; onClose:()=>void}) {
   const kind=mode==='store-label'?'label':mode==='store-a4'?'a4':'bill'
-  const result=useSend()
-  const submit=result.mutate
-  const sent=useRef(false)
-  useEffect(()=>{
-    if (sent.current) return
-    sent.current=true
-    submit({kind,invoiceId})
-  },[kind,invoiceId,submit])
-  return <div className="modal-backdrop save-print-backdrop" role="dialog" aria-modal="true">
-    <section className="modal-card save-print-dialog">
-      <h3>In tại cửa hàng · {names[kind]}</h3>
-      {result.data ? <Progress job={result.data} onClose={onClose}/> : <p>{result.error?.message ?? 'Đang chuyển lệnh in…'}</p>}
-      <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
-    </section>
-  </div>
-}
-
-function useSend() {
-  return useMutation({ mutationFn:(request:Request)=>api.post<Job>('/api/print/jobs',{...request,id:crypto.randomUUID()}), retry:false })
+  return <StoreProof key={invoiceId+mode} request={{kind,invoiceId}} onClose={onClose}/>
 }
 
 export function StoreLabels({ids,copies,onClose}:{ids:string[];copies:number;onClose:()=>void}) {
-  const mobile = useContext(MobileLayout) !== 'web'
   const {data}=useStation()
-  const send=useSend()
-  if (mobile && send.data) return <section className="station-labels">
-    <Progress job={send.data} onClose={onClose} retry={send.reset}/>
-  </section>
+  const [selection,select]=useState<Request>()
+  if (selection) return <StoreProof request={selection} onClose={()=>{select(undefined);onClose()}}/>
   if (!data?.label) return null
   return <section className="station-labels">
-    <button type="button" className="primary-button" disabled={!data.online||!data.barcode||send.isPending||ids.length*copies>100}
-      onClick={()=>send.mutate({kind:'label',products:ids,copies})}>
-      <Printer size={16}/>In mã vạch tại cửa hàng
+    <button type="button" className="primary-button" disabled={!data.online||!data.barcode||!ids.length||copies<1||ids.length*copies>100}
+      onClick={()=>select({kind:'label',products:[...ids],copies})}>
+      <Printer size={16}/>Xem trước tem tại cửa hàng
     </button>
     <small>{!data.online?'Agent ngoại tuyến':!data.barcode?'Chưa chọn máy in tem':ids.length*copies>100?'Tối đa 100 tem':'Code 128 theo SKU · 50 × 30 mm'}</small>
-    {send.data && <Progress job={send.data}/>}
-    {send.error && <p role="alert">{send.error.message}</p>}
   </section>
 }
 
@@ -132,11 +165,12 @@ export function PrintSettings({onSaved}:{onSaved:()=>void}) {
   const save=useMutation({mutationFn:(routes:Routes)=>api.put<void>(path,routes),onSuccess:async()=>{
     await station.refetch(); setDraft(undefined); onSaved()
   }})
-  const send=useSend()
+  const [trial, setTrial]=useState<Kind>()
   const s=station.data
   if (!s) return <section className="panel station-settings">{station.error?.message ?? 'Đang kiểm tra máy in…'}</section>
   const routes=draft??s.routes
   return <section className="panel station-settings">
+    {trial && <StoreProof request={{test:true,kind:trial}} onClose={()=>setTrial(undefined)}/>}
     <header><h2>Máy in cửa hàng</h2><strong className={s.online?'is-connected':''}>{s.online?'Đã kết nối':'Ngoại tuyến'} {s.machine}</strong></header>
     <div className="station-installer">
       <div>
@@ -165,15 +199,14 @@ export function PrintSettings({onSaved}:{onSaved:()=>void}) {
         {routes[kind]&&!s.printers.includes(routes[kind])&&<option disabled value={routes[kind]}>Mất kết nối · {routes[kind]}</option>}
         {s.printers.map(p=><option key={p}>{p}</option>)}
       </select></label>
-      <button className="secondary-button" type="button" disabled={!s.online||!!draft||!s.printers.includes(routes[kind])||send.isPending}
-        onClick={()=>{if(window.confirm('In thử ' + names[kind] + ' trên ' + routes[kind] + '?'))send.mutate({test:true,kind})}}>In thử</button>
+      <button className="secondary-button" type="button" disabled={!s.online||!!draft||!s.printers.includes(routes[kind])||!!trial}
+        onClick={()=>setTrial(kind)}>In thử</button>
     </div>)}
     <label><input type="checkbox" checked={routes.allowReaders} disabled={!s.online||save.isPending} onChange={e=>setDraft({...routes,allowReaders:e.target.checked})}/> Cho phép cả nhân viên chỉ có quyền xem hóa đơn in A4 và bill tại cửa hàng</label>
     <p>In phiếu thu hàng cần quyền xem và quản lý Thu hàng. In tem cần quyền quản lý sản phẩm. Quản trị viên có thể in thử.</p>
     <button type="button" className="primary-button" disabled={!draft||!s.online||save.isPending} onClick={()=>save.mutate(routes)}>Lưu cấu hình</button>
     {save.isSuccess&&!draft&&<strong>Đã lưu</strong>}
-    {send.data && <Progress job={send.data}/>}
-    {(save.error||pair.error||send.error||station.error)&&<p role="alert">{(save.error||pair.error||send.error||station.error)?.message}</p>}
+    {(save.error||pair.error||station.error)&&<p role="alert">{(save.error||pair.error||station.error)?.message}</p>}
     <h3>Lịch sử in gần đây</h3>
     {!s.history.length && <p>Chưa có lệnh in.</p>}
     {s.history.map(j=><article key={j.id}><div><strong>{j.reference}</strong> · {j.printer}<br/><small>{new Date(j.created).toLocaleString('vi-VN')} · {j.operator}</small></div>

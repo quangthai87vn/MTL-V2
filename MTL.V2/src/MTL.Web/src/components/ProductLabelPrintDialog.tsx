@@ -1,6 +1,6 @@
 import { StoreLabels } from './StorePrint'
 import { Printer, Tag, X } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Product } from '../types'
 
@@ -27,6 +27,19 @@ function escapeHtml(value: string) {
 export function ProductLabelPrintDialog({ products, onClose }: { products: Product[]; onClose: () => void }) {
   const [sizeKey, setSizeKey] = useState<LabelSizeKey>('50x30')
   const [copies, setCopies] = useState(1)
+  const [printing, setPrinting] = useState(false)
+  const active = useRef<HTMLIFrameElement | null>(null)
+  useEffect(() => {
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !active.current && !document.querySelector('dialog.mtl-pv[open]')) onClose()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [onClose])
+  useEffect(() => () => {
+    active.current?.remove()
+    active.current = null
+  }, [])
   const size = labelSizes[sizeKey]
   const labels = useMemo(
     () => products.flatMap((product) => Array.from({ length: copies }, (_, copyIndex) => ({ product, copyIndex }))),
@@ -35,7 +48,18 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
   const productsWithoutPrice = products.filter((product) => product.salePrice <= 0).length
 
   const printLabels = () => {
+    if (active.current || !labels.length) return
     const frame = document.createElement('iframe')
+    active.current = frame
+    setPrinting(true)
+    const cleanup = () => {
+      window.clearTimeout(timeout)
+      if (active.current !== frame) return
+      frame.remove()
+      active.current = null
+      setPrinting(false)
+    }
+    const timeout = window.setTimeout(cleanup, 120_000)
     frame.title = 'In tem sản phẩm'
     frame.style.position = 'fixed'
     frame.style.left = '-10000px'
@@ -76,18 +100,13 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
     frame.addEventListener('load', () => {
       const printWindow = frame.contentWindow
       const printDocument = frame.contentDocument
-      if (!printWindow || !printDocument) {
-        frame.remove()
-        return
-      }
-
-      const cleanup = () => frame.remove()
+      if (!printWindow || !printDocument) return cleanup()
       printWindow.addEventListener('afterprint', cleanup, { once: true })
-      window.setTimeout(cleanup, 120_000)
       void printDocument.fonts.ready.then(() => {
+        if (active.current !== frame || !frame.isConnected) return
         printWindow.focus()
         printWindow.print()
-      })
+      }).catch(cleanup)
     }, { once: true })
 
     document.body.appendChild(frame)
@@ -101,7 +120,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
         <div>
           <span className="eyebrow accent">TEM SẢN PHẨM</span>
           <h2 id="label-print-title">Xem trước và in tem</h2>
-          <p>{products.length} sản phẩm · {labels.length} tem. {sizeKey === '50x30' && 'Máy in cửa hàng in thêm mã vạch để quét khi bán hàng.'}</p>
+          <p>{products.length} sản phẩm · {labels.length} tem giá. {sizeKey === '50x30' && 'Chọn xem trước tem mã vạch để in tại cửa hàng.'}</p>
         </div>
         <button type="button" className="icon-button" onClick={onClose} aria-label="Đóng cửa sổ in tem"><X size={21} /></button>
       </header>
@@ -109,13 +128,13 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
       <div className="label-print-toolbar">
         <label>
           <span>Khổ tem</span>
-          <select value={sizeKey} onChange={(event) => setSizeKey(event.target.value as LabelSizeKey)}>
+          <select value={sizeKey} disabled={printing} onChange={(event) => setSizeKey(event.target.value as LabelSizeKey)}>
             {Object.entries(labelSizes).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
           </select>
         </label>
         <label>
           <span>Số bản mỗi sản phẩm</span>
-          <input type="number" min={1} max={20} value={copies} onChange={(event) => setCopies(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} />
+          <input type="number" min={1} max={20} step={1} disabled={printing} value={copies} onChange={(event) => setCopies(Math.min(20, Math.max(1, Math.trunc(Number(event.target.value) || 1))))} />
         </label>
         <div className="label-print-tip">
           <Tag size={18} />
@@ -146,7 +165,7 @@ export function ProductLabelPrintDialog({ products, onClose }: { products: Produ
         <span><strong>{labels.length}</strong> tem · khổ {size.width} × {size.height} mm</span>
         <div>
           <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
-          <button type="button" className="secondary-button" onClick={printLabels}><Printer size={18} /> In tem giá</button>
+          <button type="button" className="secondary-button" disabled={printing || !labels.length} onClick={printLabels}><Printer size={18} /> {printing ? 'Đang mở hộp thoại…' : 'In tem giá'}</button>
         </div>
       </footer>
     </section>

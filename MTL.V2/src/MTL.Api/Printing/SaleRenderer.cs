@@ -118,7 +118,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         var y = Text(sale.Company, companyX, 17, companyWidth, 15.5f, 1, leading: 6);
         y = Text(sale.Address, companyX, y, companyWidth, 9.6f, leading: 5.3f);
         y = Text(sale.Phone, companyX, y, companyWidth, 9.6f, leading: 5.3f);
-        y = Text(sale.Website, companyX, y, companyWidth, 9.6f, 1, Red);
+        y = Text(SaleA4.ContactLine(sale.Website, sale.Email), companyX, y, companyWidth, 9, 1, Red);
         Code();
         var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 11, 1, Ink, SKTextAlign.Center);
         y = Math.Max(40, Math.Max(y, codeBottom) + 2);
@@ -162,7 +162,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         var y = Text(sale.Company, x, 15, width, 14, 1, leading: 5.7f);
         y = Text(sale.Address, x, y, width, 9, leading: 4.3f);
         y = Text(sale.Phone, x, y, width, 9, leading: 4.3f);
-        y = Text(sale.Website, x, y, width, 9, 1, Red, leading: 4);
+        y = Text(SaleA4.ContactLine(sale.Website, sale.Email), x, y, width, 9, 1, Red, leading: 4);
         Code();
         var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 10, 1, Ink, SKTextAlign.Center);
         // Text returns the next baseline, not the ink's bottom edge.

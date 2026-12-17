@@ -2,6 +2,7 @@ using System.Globalization;
 using MTL.Api.Controllers;
 using MTL.Domain.Sales;
 using MTL.Domain.TradeIns;
+using MTL.Printing;
 
 namespace MTL.Api.Printing;
 
@@ -53,7 +54,10 @@ public static class PrintForms
             if (!string.IsNullOrWhiteSpace(text)) rows.Add(new(text.Trim(), style, amount));
         }
         Add(invoice.Company.Address, "center");
-        Add(string.Join(" · ", new[] { invoice.Company.Phone, invoice.Company.Website }.Where(x => !string.IsNullOrWhiteSpace(x))), "center");
+        Add(invoice.Company.Phone, "center");
+        Add(SaleA4.ContactLine(invoice.Company.Website, invoice.Company.Email), "center");
+        var sale = invoice.Type == SalesInvoiceType.Sale
+            ? SalePrintModel.Create(invoice, includeLogo: kind == "a4") : null;
         var machines = invoice.Repairs.Count > 0 ? invoice.Repairs : invoice.Repair == null ? [] : new[] { invoice.Repair };
         var stopped = machines.Any(m => m.Status == RepairStatus.Stopped ||
             m.Status == RepairStatus.Returned && m.StatusHistory.Any(h => h.ToStatus == RepairStatus.Stopped));
@@ -65,6 +69,7 @@ public static class PrintForms
             machines.All(m => m.Status.ToString() is "Diagnosing" or "Quoted" or "AwaitingCustomerApproval" or "Repairing" or "InProgress" or "AwaitingParts") ? "PHIẾU BÁO GIÁ" : "PHIẾU SỬA CHỮA";
         Add(title, "title");
         Add(invoice.Number + " · " + Date(invoice.InvoiceDateUtc), "center");
+        if (sale != null) Add(sale.Status, "center");
         Add("Khách hàng: " + invoice.CustomerName, "bold");
         Add(invoice.CustomerPhone);
         Add(invoice.CustomerAddress);
@@ -95,14 +100,24 @@ public static class PrintForms
                 Add(line.Quantity.ToString("0.###", Vietnamese) + " " + line.UnitName + " × " + Money(line.UnitPrice), "body", Money(line.LineTotal));
                 if (!string.IsNullOrWhiteSpace(line.WarrantyPeriod)) Add("Bảo hành: " + line.WarrantyPeriod);
             }
-            foreach (var discount in invoice.Discounts) Add(discount.Name, "body", Money(-discount.Amount));
+            if (sale == null)
+                foreach (var discount in invoice.Discounts) Add(discount.Name, "body", Money(-discount.Amount));
         }
-        Add("Tổng cộng", "heading", Money(invoice.TotalAmount));
-        if (invoice.RefundedAmount > 0) Add("Đã hoàn", "body", Money(invoice.RefundedAmount));
-        Add(stopped ? "Thực thu" : "Đã thu", "body", Money(invoice.PaidAmount));
-        Add("Còn phải thu", "bold", Money(invoice.OutstandingAmount));
+        if (sale != null)
+        {
+            if (sale.Offers.Length > 0) Add("ƯU ĐÃI ÁP DỤNG", "bold");
+            foreach (var offer in sale.Offers) Add(offer);
+            foreach (var amount in sale.Amounts)
+                Add(amount.Label, amount.Style switch { "total" => "heading", "due" => "bold", _ => "body" }, amount.Value);
+        }
+        else
+        {
+            Add("Tổng cộng", "heading", Money(invoice.TotalAmount));
+            if (invoice.RefundedAmount > 0) Add("Đã hoàn", "body", Money(invoice.RefundedAmount));
+            Add(stopped ? "Thực thu" : "Đã thu", "body", Money(invoice.PaidAmount));
+            Add("Còn phải thu", "bold", Money(invoice.OutstandingAmount));
+        }
         Add("Khách hàng                   Người lập", "center");
-        return new(invoice.Number, rows.ToArray(), [], SaleA4: kind == "a4" && invoice.Type == SalesInvoiceType.Sale
-            ? SalePrintModel.Create(invoice, includeLogo: true) : null);
+        return new(invoice.Number, rows.ToArray(), [], SaleA4: kind == "a4" ? sale : null);
     }
 }

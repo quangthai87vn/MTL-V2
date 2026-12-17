@@ -18,15 +18,39 @@ public static class SalePrintModel
         var site = company.Website?.Trim().TrimEnd('/');
         if (Uri.TryCreate(site, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
             site = url.Host + url.AbsolutePath.TrimEnd('/');
-        var amounts = new List<SaleAmount> { new("Tiền hàng", PrintForms.Money(invoice.Subtotal)) };
-        if (invoice.DiscountAmount > 0) amounts.Add(new("Giảm giá", "−" + PrintForms.Money(invoice.DiscountAmount)));
+        // LineTotal already includes its own line discount. SalesController.ToDetailsAsync
+        // supplies discounts from either the applied rows or the legacy promotion/voucher
+        // fields. Never sum both sources or treat the old DiscountAmount as a payment.
+        var goods = invoice.Lines.Count == 0 ? invoice.Subtotal : invoice.Lines.Sum(line => line.LineTotal);
+        var discount = invoice.Discounts.Where(d => d.Amount > 0m).Sum(d => d.Amount);
+        var amounts = new List<SaleAmount> {
+            new("Tiền hàng", PrintForms.Money(goods)),
+            new("Giảm giá", discount > 0m ? "−" + PrintForms.Money(discount) : PrintForms.Money(0m))
+        };
         if (invoice.TaxAmount != 0) amounts.Add(new("Thuế", PrintForms.Money(invoice.TaxAmount)));
         amounts.Add(new("TỔNG CỘNG", PrintForms.Money(invoice.TotalAmount), "total"));
-        if (invoice.RefundedAmount > 0) amounts.Add(new("Đã hoàn", PrintForms.Money(invoice.RefundedAmount)));
-        amounts.Add(new("Đã thu", PrintForms.Money(invoice.PaidAmount)));
-        amounts.Add(new("Còn phải thu", PrintForms.Money(invoice.OutstandingAmount), "due"));
 
-        var status = PaymentLabel(invoice);
+        // Financial Core already reports posted receipts NET of refunds. Legacy
+        // installment invoices could include planned installments in PaidAmount.
+        var legacySchedule = !invoice.SaleWizardEnabled && invoice.Payments.Any(p => p.IsScheduled);
+        var paid = legacySchedule
+            ? Math.Max(0m, invoice.Payments.Where(p => !p.IsScheduled).Sum(p => p.IsRefund ? -p.Amount : p.Amount))
+            : invoice.PaidAmount;
+        var closed = invoice.SalesOrderStatus is SalesOrderStatus.Returned or SalesOrderStatus.Cancelled
+            || invoice.Status is InvoiceStatus.Cancelled or InvoiceStatus.Refunded
+            || invoice.PaymentStatus == DocumentPaymentStatus.Refunded;
+        var due = closed ? 0m : Math.Max(0m, invoice.TotalAmount - paid);
+        if (invoice.RefundedAmount > 0) amounts.Add(new("Đã hoàn", PrintForms.Money(invoice.RefundedAmount)));
+        amounts.Add(new(invoice.RefundedAmount > 0 ? "Thực thu" : "Đã thu", PrintForms.Money(paid)));
+        if (!closed && paid > invoice.TotalAmount)
+            amounts.Add(new("Thu dư", PrintForms.Money(paid - invoice.TotalAmount)));
+        amounts.Add(new("Còn phải thu", PrintForms.Money(due), "due"));
+
+        var mismatch = goods - discount + invoice.TaxAmount != invoice.TotalAmount
+            || invoice.Discounts.Any(d => d.Amount < 0m) || paid < 0m
+            || (!legacySchedule && due != invoice.OutstandingAmount);
+        var status = !closed && mismatch ? "CẦN ĐỐI SOÁT"
+            : PaymentLabel(invoice with { PaidAmount = paid, OutstandingAmount = due });
         var offers = invoice.Discounts.Select(d =>
         {
             var prefix = d.Source == SalesDiscountSource.Voucher && !string.IsNullOrWhiteSpace(d.Code)
@@ -38,7 +62,8 @@ public static class SalePrintModel
             status, status == "ĐÃ THANH TOÁN", company.Name.Trim(), company.Address?.Trim(),
             company.Phone?.Trim(), site, includeLogo ? Logo(company.LogoDataUrl) : null,
             invoice.CustomerName, invoice.CustomerPhone, invoice.CustomerAddress, invoice.Issuer.Name,
-            invoice.PrintNotes, invoice.Lines.Select(Item).ToArray(), offers, Words(invoice.TotalAmount), amounts.ToArray());
+            invoice.PrintNotes, invoice.Lines.Select(Item).ToArray(), offers, Words(invoice.TotalAmount), amounts.ToArray(),
+            Email: company.Email?.Trim());
     }
 
     private static SaleItem Item(SalesInvoiceLineItem line)
@@ -56,7 +81,7 @@ public static class SalePrintModel
     private static string PaymentLabel(SalesInvoiceDetails i)
     {
         if (i.SalesOrderStatus == SalesOrderStatus.Cancelled || i.Status == InvoiceStatus.Cancelled) return "ĐÃ HỦY";
-        if (i.Status == InvoiceStatus.Refunded || i.PaymentStatus == DocumentPaymentStatus.Refunded)
+        if (i.SalesOrderStatus == SalesOrderStatus.Returned || i.Status == InvoiceStatus.Refunded || i.PaymentStatus == DocumentPaymentStatus.Refunded)
             return i.SalesOrderStatus == SalesOrderStatus.Returned && i.RefundedAmount == 0 ? "ĐÃ TRẢ HÀNG" : "ĐÃ HOÀN TIỀN";
         if (i.RefundedAmount > 0) return i.PaidAmount > 0 ? "HOÀN MỘT PHẦN" : "ĐÃ HOÀN TIỀN";
         if (i.Status == InvoiceStatus.Draft) return "BẢN NHÁP";

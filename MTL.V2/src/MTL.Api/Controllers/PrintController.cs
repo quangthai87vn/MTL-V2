@@ -60,7 +60,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         return NoContent();
     });
 
-    public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false, Guid? TradeInId = null);
+    public sealed record Order(Guid Id, string Kind, Guid? InvoiceId, Guid[]? Products, int Copies = 1, bool Test = false, Guid? TradeInId = null, string? PreviewKey = null);
 
     // Existing 50 x 30 mm agents accept at most 12 Code 128-B characters.
     private IQueryable<SalesInvoice> InvoiceMatches(string code)
@@ -85,8 +85,14 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         return Ok(new { invoiceId = matches.Length == 1 ? (Guid?)matches[0] : null, ambiguous = matches.Length > 1, product });
     }
 
+    [Authorize, HttpPost("preview")]
+    public Task<IActionResult> Preview(Order input, CancellationToken ct) => Prepare(input, true, ct);
+
     [Authorize, HttpPost("jobs")]
-    public async Task<IActionResult> Submit(Order input, CancellationToken ct)
+    public Task<IActionResult> Submit(Order input, CancellationToken ct) => Prepare(input, false, ct);
+
+    // Same tenant checks and projection on both requests. A preview never creates a job.
+    private async Task<IActionResult> Prepare(Order input, bool preview, CancellationToken ct)
     {
         if (input.Kind is not ("a4" or "bill" or "label") || input.Id == Guid.Empty) return BadRequest();
         if (input.TradeInId.HasValue && (input.TradeInId == Guid.Empty || input.Test || input.Kind == "label" ||
@@ -152,7 +158,20 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
         {
             return spool.Use<IActionResult>(Company, (s, now) => {
                 if (!Authorized(s)) return Forbid();
-                return Ok(s.Queue(input.Id, Actor, User.Identity?.Name ?? user.Email ?? Actor.ToString(), input.Kind, document, now).Summary());
+                var printer = s.Routes.For(input.Kind);
+                var fitted = document.FitLogo();
+                var key = Convert.ToHexString(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+                    new { Company, Actor, input.Id, input.Kind, input.InvoiceId, input.TradeInId,
+                        input.Products, input.Copies, input.Test, printer, fitted })));
+                if (preview)
+                {
+                    s.CheckDestination(input.Kind, now);
+                    return Ok(new { previewKey = key, printer, document = fitted });
+                }
+                // Older clients do not send the key. Updated UIs always send the preview's key.
+                if (input.PreviewKey != null && !string.Equals(key, input.PreviewKey, StringComparison.Ordinal))
+                    return Conflict(new { message = "Phiếu hoặc máy in đã thay đổi. Đóng và mở lại bản xem trước để kiểm tra." });
+                return Ok(s.Queue(input.Id, Actor, User.Identity?.Name ?? user.Email ?? Actor.ToString(), input.Kind, fitted, now).Summary());
             });
         }
         catch (PrintConflict e) { return Conflict(new { message = e.Message }); }
