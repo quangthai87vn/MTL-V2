@@ -194,7 +194,7 @@ public sealed class PrintController(IConfiguration config, IDataProtectionProvid
     public async Task<IActionResult> SalePdf(Guid id, CancellationToken ct)
     {
         var invoice = await InvoiceForPrint(id, ct);
-        if (invoice?.Type != SalesInvoiceType.Sale) return NotFound();
+        if (invoice == null || (invoice.Type != SalesInvoiceType.Sale && !PrintForms.IsHandover(invoice))) return NotFound();
         try
         {
             var snapshot = PrintForms.Invoice(invoice, "a4").FitLogo();

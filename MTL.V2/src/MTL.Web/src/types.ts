@@ -110,7 +110,16 @@ export type BulkProductResult = {
   errors: string[]
 }
 
+export type CustomerValues = {
+  completed: number
+  openCount: number
+  openAmount: number
+}
+
 export type Customer = {
+  sales?: CustomerValues
+  repairs?: CustomerValues
+  tradeIns?: CustomerValues | null
   id: string
   code: string
   fullName: string
@@ -175,7 +184,9 @@ export type SalesInvoice = {
   repairDeviceModel?: string
   expectedReturnAtUtc?: string
   repairStatus?: RepairStatus
-  machines?: {model:string;repairStartedAtUtc?:string;completedAtUtc?:string;deliveredAtUtc?:string}[]
+  archived?: boolean
+  repairWorkflowEnabled?: boolean
+  machines?: {model:string;status?:RepairStatus;repairStartedAtUtc?:string;completedAtUtc?:string;deliveredAtUtc?:string}[]
   repairDeviceCount: number
   repairPendingCount: number
   repairReadyCount: number
@@ -281,7 +292,6 @@ export type RevenueReport = {
 
 export type SalesInvoiceDetails = SalesInvoice & {
   saleWizardEnabled?: boolean
-  archived?: boolean
   repairWorkflowEnabled: boolean
   taxAmount?: number
   customerEmail?: string
@@ -608,6 +618,8 @@ export type VoucherValidation = {
 }
 
 export type CustomerLookup = {
+  sales?: CustomerValues
+  repairs?: CustomerValues
   id: string
   code: string
   fullName: string
@@ -621,6 +633,8 @@ export type CustomerLookup = {
   invoices: Array<{
     id: string
     number: string
+    included?: boolean
+    open?: boolean
     type: SalesInvoiceType
     invoiceDateUtc: string
     status: InvoiceStatus

@@ -27,13 +27,20 @@ public sealed class CustomerManagementTests
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var phone = $"08{Random.Shared.Next(10_000_000, 99_999_999)}";
 
-        scope.Db.Customers.Add(new Customer
+        var buyer = new Customer
         {
             CompanyId = scope.CurrentUser.CompanyId!.Value,
             Code = $"FILTER-{suffix}",
             FullName = $"Khách doanh thu {suffix}",
-            TotalSpent = 8_000_000,
-            LastPurchaseAtUtc = DateTimeOffset.UtcNow.AddDays(-1)
+            TotalSpent = 1_000_000 // deliberately stale cache
+        };
+        scope.Db.Customers.Add(buyer);
+        await scope.Db.SaveChangesAsync();
+        scope.Db.SalesInvoices.Add(new SalesInvoice
+        {
+            CompanyId = buyer.CompanyId, CustomerId = buyer.Id, Number = $"HD-{suffix}",
+            Status = InvoiceStatus.Paid, SalesOrderStatus = SalesOrderStatus.Delivered,
+            TotalAmount = 8_000_000, DeliveredAtUtc = DateTimeOffset.UtcNow.AddDays(-1)
         });
         await scope.Db.SaveChangesAsync();
 

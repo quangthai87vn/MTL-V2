@@ -27,8 +27,11 @@ public sealed record PrintWork(Guid Id, string Kind, string Printer, PrintDocume
     // The PDF never goes into the queue, job history or a public download directory.
     public PrintWork ForDevice(bool acceptsPdf)
     {
-        if (!acceptsPdf || Kind != "a4" || Document.SaleA4 is not { } sale) return this;
-        if (sale.Version != 1 || sale.Number != Document.Reference)
+        if (Kind != "a4" || Document.SaleA4 is not { } sale) return this;
+        // Old agents have the sale title hard-coded. Send only the handover text
+        // to those agents instead of risking a document labelled as a sale.
+        if (!acceptsPdf) return sale.Handover ? this with { Document = Document with { SaleA4 = null } } : this;
+        if (sale.Version != (sale.Handover ? 2 : 1) || sale.Number != Document.Reference)
             throw new InvalidDataException("Dữ liệu hóa đơn A4 không khớp.");
         using var renderer = new SaleRenderer(sale);
         return this with { Document = new(Document.Reference, [], []), PdfA4 = renderer.Pdf() };

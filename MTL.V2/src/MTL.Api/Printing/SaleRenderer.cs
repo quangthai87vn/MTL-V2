@@ -12,6 +12,10 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
     private Layout layout;
     private bool Small => layout != Layout.Regular;
     private bool Dense => layout == Layout.Dense;
+    private string Title => sale.Handover ? "PHIẾU BÀN GIAO" : "HÓA ĐƠN BÁN HÀNG";
+    private string Description => sale.Handover ? "MÁY / DỊCH VỤ" : "HÀNG HÓA / DỊCH VỤ";
+    private string Help => sale.Handover ? "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã phiếu."
+        : "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.";
     private float End => Small ? 267 : 259;
     private const uint Ink = 0xff161f2d, Soft = 0xff49576a, Red = 0xffbb1629, Grey = 0xffb9c5d5;
     private static SKTypeface Face(string name, SKFontStyle style)
@@ -103,7 +107,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
     {
         if (!first)
         {
-            Text("HÓA ĐƠN BÁN HÀNG", 14, 18, 90, 12, 1);
+            Text(Title, 14, 18, 90, 12, 1);
             return Text(sale.Number, 104, 18, 92, 12, 1, Ink, SKTextAlign.Right) + 2;
         }
         if (Small) return SmallStart();
@@ -123,7 +127,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 11, 1, Ink, SKTextAlign.Center);
         y = Math.Max(40, Math.Max(y, codeBottom) + 2);
         Accent(y);
-        Text("HÓA ĐƠN BÁN HÀNG", 14, y + 14.5f, 118, 23, 1);
+        Text(Title, 14, y + 14.5f, 118, 23, 1);
         var statusX = 196 - Font(10, 1).MeasureText(sale.Status) / Dots;
         if (sale.Paid && canvas != null)
         {
@@ -169,7 +173,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         y = Math.Max(35, Math.Max(y, codeBottom - 1.5f));
         Accent(y);
         y += Dense ? 5.8f : 7;
-        var title = Text("HÓA ĐƠN BÁN HÀNG", 14, y, 65, 15, 1, leading: 6);
+        var title = Text(Title, 14, y, 65, 15, 1, leading: 6);
         var date = Text("Ngày lập  " + sale.Date, 80, y, 61, 9, 0, Soft, leading: 4.3f);
         var status = Text(sale.Status, 142, y, 54, 9.5f, 1, Red, SKTextAlign.Right);
         y = Math.Max(title, Math.Max(date, status));
@@ -214,7 +218,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         }
         var bottom = Cell(0, header ? "STT" : (index + 1).ToString());
         float x = Edges[1] + .8f, width = Edges[2] - x - .8f;
-        var desc = Text(item?.Name ?? "HÀNG HÓA / DỊCH VỤ", x, y, width, header ? 9 : Dense ? 9.5f : 10,
+        var desc = Text(item?.Name ?? Description, x, y, width, header ? 9 : Dense ? 9.5f : 10,
             1, leading: step);
         desc = Text(item?.Configuration, x, desc, width, Dense ? 8.5f : 9, 0, Soft, leading: Dense ? 3.6f : 4);
         bottom = Math.Max(bottom, desc);
@@ -235,7 +239,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         Rule(y, Ink, .3f);
         Rule(y + 10.5f);
         Text("STT", 14, y + 6.5f, 13, 9, 1, Ink, SKTextAlign.Center);
-        Text("HÀNG HÓA / DỊCH VỤ", 28.5f, y + 6.5f, 68, 9, 1);
+        Text(Description, 28.5f, y + 6.5f, 68, 9, 1);
         Text("ĐVT", 98, y + 6.5f, 16, 9, 1, Ink, SKTextAlign.Center);
         Text("SL", 114, y + 6.5f, 13, 9, 1, Ink, SKTextAlign.Center);
         Text("ĐƠN GIÁ", 127, y + 6.5f, 32, 9, 1, Ink, SKTextAlign.Right);
@@ -344,6 +348,8 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             Rule(y + 50, Grey, .24f, x + 9.5f, 65);
             return Text(name, x, y + 56, 84, 10.7f, 1, Ink, SKTextAlign.Center);
         }
+        if (sale.Handover)
+            return Math.Max(One(14, "NGƯỜI NHẬN MÁY", ""), One(112, "NGƯỜI BÀN GIAO", ""));
         return Math.Max(One(14, "KHÁCH HÀNG", sale.Customer), One(112, "NGƯỜI LẬP PHIẾU", sale.Issuer));
     }
 
@@ -355,19 +361,19 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             // The full company and site were already printed in the first-page header.
             var thanks = $"Cảm ơn Quý khách đã lựa chọn {sale.Company}!";
             if (thanks.Contains('\n') || thanks.Contains('\r') || Font(9.5f, 1).MeasureText(thanks) > 126 * Dots)
-                thanks = "Cảm ơn Quý khách đã mua hàng!";
+                thanks = sale.Handover ? "Cảm ơn Quý khách đã sử dụng dịch vụ!" : "Cảm ơn Quý khách đã mua hàng!";
             Text(thanks, 14, 275, 126, 9.5f, 1, Red);
             if (sale.Website is { } site && !site.Contains('\n') && !site.Contains('\r') &&
                 Font(9, 1).MeasureText(site) <= 54 * Dots)
                 Text(site, 142, 275, 54, 9, 1, Ink, SKTextAlign.Right);
-            Text("Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.", 14, 280, 143, 9, 0, Soft);
+            Text(Help, 14, 280, 143, 9, 0, Soft);
             Text($"Trang {index} / {count}", 157, 280, 39, 9, 0, Soft, SKTextAlign.Right);
             return;
         }
         Accent(262);
         var end = Math.Max(Text($"Cảm ơn Quý khách đã lựa chọn {sale.Company}!", 14, 270.5f, 127, 11, 1, Red),
             Text(sale.Website, 142, 270.5f, 54, 10.5f, 1, Ink, SKTextAlign.Right));
-        Text("Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.", 14, end + 1.7f, 143, 9.6f, 0, Soft);
+        Text(Help, 14, end + 1.7f, 143, 9.6f, 0, Soft);
         Text($"Trang {index} / {count}", 157, end + 1.7f, 39, 9.6f, 0, Soft, SKTextAlign.Right);
     }
 

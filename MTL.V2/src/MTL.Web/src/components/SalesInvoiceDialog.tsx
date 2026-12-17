@@ -1,3 +1,4 @@
+import { composeRepairNote, manualRepairNote, repairSummary } from '../lib/repairNotes'
 import { SaleWizard } from '../mobile/SaleWizard'
 import { SalePayment } from '../mobile/SalePayment'
 import { salePermissions } from '../mobile/invoiceAction'
@@ -13,7 +14,7 @@ import { PaymentHistory } from './PaymentHistory'
 import { RepairModelHistory } from './RepairModelHistory'
 import { useRepairHistory } from './useRepairHistory'
 import {AdminRevision} from './AdminRevision'
-import { awaitsPickup } from './RepairPickupDialog'
+import { awaitsPickup } from '../lib/invoiceStatus'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { InvoiceTabs } from './InvoiceTabs'
 import { SalesInvoiceDetailsDialog } from './SalesInvoiceDetailsDialog'
@@ -44,7 +45,7 @@ import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from
 import { CustomerEditorDialog } from './CustomerEditorDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
-import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PagedResult, PaymentAccount, PaymentMethod, Product, Promotion, RepairOrder, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, SalesOrderStatus, SalesSettlementMode, ServiceType, VoucherValidation } from '../types'
+import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PagedResult, PaymentAccount, PaymentMethod, Product, Promotion, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, SalesOrderStatus, SalesSettlementMode, ServiceType, VoucherValidation } from '../types'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 
@@ -210,10 +211,10 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const deliveredIds = new Set(savedMachines
     .filter(machine => machine.deliveredAtUtc || ['Delivered', 'Returned'].includes(machine.status))
     .map(machine => machine.id))
-  const allHandedOver = invoiceType === 'Repair' && (savedMachines.length
+  const allHandedOver = (saved?.type ?? invoiceType) === 'Repair' && (savedMachines.length
     ? savedMachines.every(machine => deliveredIds.has(machine.id))
     : ['Delivered', 'Returned'].includes(repairStatus))
-  const repairLocked = allHandedOver || (invoiceType === 'Repair' && repairStatus === 'Cancelled')
+  const repairLocked = allHandedOver || ((saved?.type ?? invoiceType) === 'Repair' && repairStatus === 'Cancelled')
   const mobileSale = mobile && (sourceId ? sourceQuery.data?.type : initialType) === 'Sale'
   const editingSale = mobileSale && !!invoiceId
   const editingIntake = mobile && !!invoiceId && !copyFrom && saved?.type === 'Repair'
@@ -231,6 +232,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const notesOnly = posted && !administrator
   const locked = (repairLocked && !posted) || (notesOnly && !hasPermission('sales.manage'))
   const fieldsLocked = locked || notesOnly
+  const autoRepairNote = (saved?.type ?? invoiceType) === 'Repair' && !fieldsLocked && (!invoiceId || savedMachines.length > 0)
   const pickupReady = invoiceType === 'Repair' && !repairLocked && awaitsPickup(repairStatus) && !!onPickup
   function pickupFromEditor() {
     if (dirty.current) { window.alert('Vui lòng lưu thay đổi trên phiếu trước khi trả máy.'); return }
@@ -368,13 +370,12 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     setPaymentDueDate(invoice.paymentDueDateUtc ? toDateTimeLocal(new Date(invoice.paymentDueDateUtc)) : '')
     paymentDueCustomized.current = Boolean(invoice.paymentDueDateUtc)
     const hydratedRepairs = invoice.repairs?.length ? invoice.repairs : invoice.repair ? [invoice.repair] : []
-    const hasAutomaticInternalContent = invoice.type === 'Repair'
-      ? isAutomaticRepairNote(invoice.notes, hydratedRepairs, invoice.lines)
-      : isAutomaticSaleNote(invoice.notes, invoice.lines)
-    const postedNotes = invoice.type === 'Sale' ? invoice.salesOrderStatus === 'Delivered'
-      : hydratedRepairs.length ? hydratedRepairs.every(machine => machine.deliveredAtUtc || ['Delivered', 'Returned'].includes(machine.status))
-        : ['Delivered', 'Returned'].includes(invoice.repairStatus ?? '')
-    setNotes(!editingSale && !editingIntake && !administrator && !postedNotes && hasAutomaticInternalContent ? '' : invoice.notes ?? '')
+    if (invoice.type === 'Repair') {
+      setNotes(autoRepairNote ? manualRepairNote(invoice.notes, hydratedRepairs, invoice.lines) : invoice.notes ?? '')
+    } else {
+      const automatic = !editingSale && !administrator && invoice.salesOrderStatus !== 'Delivered' && isAutomaticSaleNote(invoice.notes, invoice.lines)
+      setNotes(automatic ? '' : invoice.notes ?? '')
+    }
     setPrintNotes(invoice.printNotes ?? '')
     setRepairStatus(normalizeProcessingStatus(invoice.repairStatus ?? hydratedRepairs[0]?.status))
     setExpectedReturnAt(invoice.expectedReturnAtUtc
@@ -394,7 +395,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
         : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
     })) : [newRepairDevice()])
-  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator, editingIntake, editingSale, mobileSale])
+  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator, editingIntake, editingSale, mobileSale, autoRepairNote])
 
   useEffect(() => {
     if (!invoiceSettingsQuery.data || invoiceId) return
@@ -463,22 +464,20 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const outstanding = Math.max(0, total - paid)
   const newReceiptAmount = requestedPaymentTotal
   const suggestedNotes = useMemo(() => {
-    if (invoiceType === 'Repair') {
-      const repairDescriptions = repairDevices.map((device, index) => {
-        const model = device.deviceModel.trim() || `Máy ${index + 1}`
-        const serviceNames = device.services
-          .map((service) => {
-            const name = serviceTypesQuery.data?.find((item) => item.id === service.serviceTypeId)?.name
-            return name ? formatRepairServiceDescription(name, service.notes) : ''
-          })
-          .filter(Boolean)
-        return repairNote(model, serviceNames)
-      })
-      return [...repairDescriptions, ...cart.map((line) => line.name.trim()).filter(Boolean)].join(' + ')
-    }
-    return cart.map((line) => line.name.trim()).filter(Boolean).join(' + ')
-  }, [cart, invoiceType, repairDevices, serviceTypesQuery.data])
-  const invoicePurpose = posted || editingIntake || editingSale ? notes.trim() : notes.trim() || suggestedNotes
+    if (invoiceType !== 'Repair') return cart.map(line => line.name.trim()).filter(Boolean).join(' + ')
+    const source = sourceQuery.data
+    const machines = source?.repairs?.length ? source.repairs : source?.repair ? [source.repair] : []
+    return repairSummary(repairDevices, cart, serviceTypesQuery.data, machines)
+  }, [cart, invoiceType, repairDevices, serviceTypesQuery.data, sourceQuery.data])
+  const invoicePurpose = autoRepairNote ? composeRepairNote(suggestedNotes, notes)
+    : invoiceType === 'Repair' || posted || editingSale ? notes.trim() : notes.trim() || suggestedNotes
+  const repairNoteField = <label className="invoice-notes-field">
+    <span>Ghi chú nội bộ{autoRepairNote && ' · Tự cập nhật'}</span>
+    {autoRepairNote && <small style={{ overflowWrap:'anywhere' }}>{suggestedNotes}</small>}
+    <textarea aria-label={autoRepairNote ? 'Ghi chú nội bộ bổ sung' : 'Ghi chú nội bộ'}
+      value={notes} placeholder={autoRepairNote ? 'Thêm ghi chú riêng cho nhân viên' : 'Nội dung dành cho nhân viên'}
+      onChange={event => setNotes(event.target.value)} rows={2}/>
+  </label>
   const findingCustomers = typedPhone !== settledPhone || customerSuggestionsQuery.isFetching
   const customerSuggestions = findingCustomers ? [] : customerSuggestionsQuery.data?.items ?? []
   const exactCustomers = customerSuggestions.filter((customer) => normalizePhone(customer.phone ?? '') === typedPhone)
@@ -1235,8 +1234,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       {original && !adjusting ? <div>Ngày lập phiếu<p>{new Date(original.invoiceDateUtc).toLocaleDateString('vi-VN')}</p></div> : <div>Ngày lập phiếu<VietnameseDateInput key={invoiceDate} ariaLabel="Ngày lập phiếu" value={invoiceDate} onChange={adjusting ? setInvoiceDate : changeInvoiceDate} required/></div>}
       <div>Ngày hẹn trả *<VietnameseDateInput key={expectedReturnAt} ariaLabel="Ngày dự kiến trả máy" value={expectedReturnAt} onChange={setExpectedReturnAt} required/></div>
     </div>}
-    notes={notes} printNotes={printNotes} notesFields={<>
-      <label>Ghi chú nội bộ<textarea value={notes} placeholder={suggestedNotes} onChange={e => setNotes(e.target.value)} rows={2}/></label>
+    notes={notes} internalNote={invoicePurpose} printNotes={printNotes} notesFields={<>
+      {repairNoteField}
       <label>Ghi chú trên phiếu in<textarea value={printNotes} placeholder="Thông tin dành cho khách" maxLength={2000} onChange={e => setPrintNotes(e.target.value)} rows={2}/></label>
     </>}
     payment={original ? null : paymentSection} repairSubtotal={repairSubtotal} saleSubtotal={saleSubtotal} reduction={reduction} products={productSection} promotions={discountSection}
@@ -1373,7 +1372,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
             </div>}
             <div inert={locked} className="invoice-note-card invoice-notes-compact">
             <div className="invoice-notes-grid">
-              <label className="invoice-notes-field"><span>Nội dung hiển thị nội bộ</span><textarea value={posted ? notes : notes || suggestedNotes} onChange={(event) => setNotes(!posted && event.target.value === suggestedNotes ? '' : event.target.value)} placeholder="Nội dung dành cho nhân viên" rows={2} /></label>
+              {invoiceType === 'Repair' ? repairNoteField :
+                <label className="invoice-notes-field"><span>Nội dung hiển thị nội bộ</span><textarea value={posted ? notes : notes || suggestedNotes} onChange={(event) => setNotes(!posted && event.target.value === suggestedNotes ? '' : event.target.value)} placeholder="Nội dung dành cho nhân viên" rows={2} /></label>}
               <label className="invoice-notes-field print-notes-field"><span>Ghi chú trên phiếu in</span><textarea value={printNotes} onChange={(event) => setPrintNotes(event.target.value)} placeholder="Thông tin cần hiển thị khi in bill" rows={2} maxLength={2000} /></label>
             </div>
             </div>
@@ -1558,60 +1558,6 @@ function detectProductServiceTypeCode(name: string, categoryName?: string) {
   if (/\b(LAPTOP|NOTEBOOK|MAY TINH XACH TAY)\b/.test(normalized)) return 'LAPTOP'
   if (/\b(PC|DESKTOP|MAY TINH DE BAN|FULL BO)\b/.test(normalized)) return 'PC'
   return ''
-}
-
-function formatServiceName(name: string) {
-  const acronyms = new Set(['BIOS', 'CPU', 'GPU', 'HDD', 'LCD', 'PC', 'RAM', 'SSD', 'USB', 'WIFI'])
-  return name.trim().toLocaleLowerCase('vi-VN').split(/\s+/).map((word, index) => {
-    const upper = word.toLocaleUpperCase('vi-VN')
-    if (acronyms.has(upper)) return upper
-    return index === 0 ? `${word.charAt(0).toLocaleUpperCase('vi-VN')}${word.slice(1)}` : word
-  }).join(' ')
-}
-
-function repairNote(model: string, services: string[]) {
-  return services.length ? `Dịch vụ ${services.join(' + ')} cho ${model}` : `Sửa chữa cho ${model}`
-}
-
-function formatRepairServiceDescription(name: string, notes?: string) {
-  const formattedName = formatServiceName(name).replace(/^.(?!\p{Lu})/u, first => first.toLocaleLowerCase('vi'))
-  const normalizedNotes = notes?.trim()
-  return normalizedNotes ? `${formattedName} (${normalizedNotes})` : formattedName
-}
-
-function isAutomaticRepairNote(value: string | undefined, repairs: RepairOrder[], lines: SalesInvoiceDetails['lines']) {
-  if (!value?.trim()) return true
-  const normalizedValue = value.trim()
-  const models = repairs.map((repair, index) => repair.deviceModel.trim() || `Máy ${index + 1}`)
-  if (models.length === 0) return false
-  const repairSummary = repairs.map((repair, index) => {
-    const model = repair.deviceModel.trim() || `Máy ${index + 1}`
-    const services = repair.services?.length
-      ? repair.services.map((service) => formatRepairServiceDescription(service.name, service.notes)).filter(Boolean)
-      : repair.serviceTypes?.map((service) => formatRepairServiceDescription(service.name)).filter(Boolean) ?? []
-    return repairNote(model, services)
-  })
-  const oldSummary = repairs.map((repair, index) => {
-    const names = repair.services?.length
-      ? repair.services.map(service => formatServiceName(service.name) + (service.notes?.trim() ? ` (${service.notes.trim()})` : ''))
-      : repair.serviceTypes?.map(service => formatServiceName(service.name)) ?? []
-    return names.length ? `Sửa (Thay) ${names.join(', ')} cho ${models[index]}` : `Sửa chữa cho ${models[index]}`
-  })
-  const unformattedRepairSummary = repairs.map((repair, index) => {
-    const model = repair.deviceModel.trim() || `Máy ${index + 1}`
-    const services = repair.services?.length
-      ? repair.services.map((service) => service.name).filter(Boolean)
-      : repair.serviceTypes?.map((service) => service.name).filter(Boolean) ?? []
-    return services.length > 0 ? `Sửa (Thay) ${services.join(', ')} cho ${model}` : `Sửa chữa cho ${model}`
-  })
-  const extraProducts = lines.filter((line) => line.sku !== 'DICH-VU-SUA-CHUA').map((line) => line.productName.trim()).filter(Boolean)
-  const generatedSummary = [...repairSummary, ...extraProducts].join(' + ')
-  const unformattedGeneratedSummary = [...unformattedRepairSummary, ...extraProducts].join(' + ')
-  const modelSummary = models.join(' + ')
-  const legacySummary = repairs.slice(0, 2)
-    .map((repair) => [repair.deviceModel.trim(), repair.deviceCondition.trim()].filter(Boolean).join(' — '))
-    .join(' + ') + (repairs.length > 2 ? ` + ${repairs.length - 2} máy khác` : '')
-  return normalizedValue === [...oldSummary, ...extraProducts].join(' + ') || normalizedValue === generatedSummary || normalizedValue === unformattedGeneratedSummary || normalizedValue === modelSummary || normalizedValue === legacySummary || normalizedValue === models[0]
 }
 
 function isAutomaticSaleNote(value: string | undefined, lines: SalesInvoiceDetails['lines']) {

@@ -36,7 +36,7 @@ type Props = {
   toggleService: (key: string, id: string) => void
   prices: (d: Device) => ReactNode
   invoiceDate: string; due: string; issuer: string; dates: ReactNode
-  notes: string; printNotes: string; notesFields: ReactNode
+  notes: string; internalNote: string; printNotes: string; notesFields: ReactNode
   payment: ReactNode; paymentMode: string; products: ReactNode; promotions: ReactNode
   lines: { key: string; productId?:string; name: string; quantity: number; unitPrice: number; discountAmount: number }[]
   discounts: {key: string; name: string; amount: number; voucherCode?: string}[]
@@ -144,7 +144,7 @@ function Review({p, photos, edit, changes, zoom}: {
     <section>
       {title(2, '2 · Hẹn trả · ' + (p.due ? date(p.due) : 'Chưa hẹn'), undefined, p.notesOnly ? 'Ghi chú' : 'Sửa')}
       <small>Ngày lập {date(p.invoiceDate)} · {p.issuer}</small>
-      {p.notes && <p>Nội bộ · {p.notes}</p>}
+      {p.internalNote && <p style={{ whiteSpace:'pre-line' }}>Nội bộ · {p.internalNote}</p>}
       {p.printNotes && <p>Ghi chú in · {p.printNotes}</p>}
       {p.devices.map((d,i) => <div key={d.key}>
         {title(2,'Máy ' + (i+1) + ' · ' + d.deviceModel,d.key)}
@@ -528,6 +528,8 @@ export function RepairIntake(p: Props) {
               <p>Chọn nhiều mục hoặc để kỹ thuật viên chẩn đoán sau.</p>
               {!!current.services.length && <details key={current.key}><summary>Ghi chú, bảo hành & báo giá<ChevronDown size={17}/></summary>{voucherNotice && <p>{voucherNotice}</p>}{p.prices(current)}</details>}
             </section>}
+            {p.internalNote && <section className="ri-card"><strong>Ghi chú nội bộ</strong>
+              <p style={{ whiteSpace:'pre-line' }}>{p.internalNote}</p></section>}
           </>}
           {step === 4 && <>
             {p.quoteLocked ? <p>Phiếu đã khóa báo giá.</p> : <section className="ri-card ri-addons">

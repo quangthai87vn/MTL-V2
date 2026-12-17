@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { PackagePlus, PackageOpen, Plus, ReceiptText, ScanBarcode, UserPlus, Wrench, X } from 'lucide-react'
+import { PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
 import { ScanDialog } from '../components/SaleScanner'
 import { api } from '../lib/api'
 import type { Launch } from './layout'
 
 const actions = [
-  ['products', 'product', 'Thêm sản phẩm', PackagePlus],
   ['sales', 'Sale', 'Lập hóa đơn bán hàng', ReceiptText],
   ['sales', 'Repair', 'Tiếp nhận sửa chữa', Wrench],
   ['tradeins', 'trade', 'Tạo phiếu thu hàng', PackageOpen],
-  ['customers', 'customer', 'Thêm khách hàng', UserPlus],
 ] as const
 
 type Match = { invoiceId?: string; product: boolean; ambiguous: boolean }

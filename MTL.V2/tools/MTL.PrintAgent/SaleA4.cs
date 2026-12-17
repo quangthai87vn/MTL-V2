@@ -6,6 +6,10 @@ public sealed record SaleA4(int Version, string Number, string? Bars, string Dat
     string Customer, string? CustomerPhone, string? CustomerAddress, string Issuer, string? PrintNotes,
     SaleItem[] Items, string[] Offers, string Words, SaleAmount[] Amounts, string? Email = null)
 {
+    // v1 is a sale. v2 is a repair handover. Older clients fall back to the text lines.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Handover { get; init; }
+
     // Keep configuration unchanged. Normalize only the display string for print.
     public static string ContactLine(string? website, string? email)
     {

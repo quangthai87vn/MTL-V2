@@ -3,19 +3,25 @@ import { useQuery } from '@tanstack/react-query'
 import { ReceiptText, RefreshCw, Wrench, X } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import { currency, formatDateTime } from '../lib/displayFormat'
-import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
+import { listStatus, listSummary, processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import type { SalesInvoice, SalesInvoiceDetails } from '../types'
 import { CustomerPhone } from './CustomerPhone'
 
 function Status({ row }: { row: SalesInvoice }) {
-  const repair = row.type === 'Repair'
-  const state = repair ? row.repairStatus : row.salesOrderStatus
-  const paid = !repair && state === 'Delivered' && row.paymentStatus === 'Paid'
-  const label = repair ? processingLabel(row.repairStatus) : paid ? 'Đã thanh toán' : salesOrderLabel(row.salesOrderStatus)
-  const tone = state === 'Cancelled' || state === 'Stopped' || (!repair && state === 'Returned') ? 'red'
-    : state === 'Delivered' || state === 'Returned' ? 'green'
-    : state === 'AwaitingPickup' || state === 'ReadyForReturn' ? 'purple' : 'blue'
-  return <span className={'bill-state ' + tone}>{label}</span>
+  const {tone, label} = listStatus(row)
+  return <span className="bill-state order-label" data-order-tone={tone}>{label}</span>
+}
+
+function paymentHint(row: SalesInvoice) {
+  if (row.archived || row.status === 'Cancelled' || row.repairStatus === 'Cancelled' ||
+      row.salesOrderStatus === 'Cancelled' || row.salesOrderStatus === 'Returned') return ''
+  if (row.paymentStatus === 'Refunded') return 'Đã hoàn tiền'
+  if (!row.totalAmount) return ''
+  if (row.paymentStatus === 'Paid') return 'Đã thanh toán'
+  if (row.isInstallment) return 'Trả góp'
+  if (row.paymentStatus === 'PartiallyPaid') return 'Còn thu ' + currency.format(row.outstandingAmount)
+  if (row.type === 'Sale' || row.repairReadyCount > 0 || row.deliveredAtUtc) return 'Chưa thanh toán'
+  return ''
 }
 
 function Contact({ row }: { row: SalesInvoice }) {
@@ -40,13 +46,15 @@ type ListProps = {
   refreshing: boolean
   refresh: () => void
   open: (row: SalesInvoice) => void
+  canPickup: (row: SalesInvoice) => boolean
+  pickup: (row: SalesInvoice) => void
   reset: () => void
   filtered: boolean
   sort: string
   changeSort: (value: string) => void
 }
 
-export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, reset, filtered, sort, changeSort }: ListProps) {
+export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, canPickup, pickup, reset, filtered, sort, changeSort }: ListProps) {
   return <div className="bill-list" aria-busy={loading}>
     <div className="bill-count">
       <strong role="status">{loading ? 'Đang tìm…' : rows && total.toLocaleString('vi-VN') + ' hóa đơn'}</strong>
@@ -60,15 +68,18 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
       </select>
     </div>
     {rows?.map(row => {
-      const device = row.machines?.map(m => m.model).filter(Boolean).join(', ') || row.repairDeviceModel
-      const summary = device && !row.notes?.startsWith(device) ? [device, row.notes].filter(Boolean).join(' · ') : row.notes
-      return <article key={row.id} className="bill-card">
+      const summary = listSummary(row)
+      const hint = paymentHint(row)
+      const ready = canPickup(row)
+      return <article key={row.id} className="bill-card" data-order-tone={listStatus(row).tone}>
         <Contact row={row}/>
         <Reference row={row}/>
         {summary && <p>{summary}</p>}
         <footer>
-          <Status row={row}/>
+          <div className="bill-status"><Status row={row}/>{hint && <small>{hint}</small>}</div>
           <b>{currency.format(row.totalAmount)}</b>
+          {ready && <button type="button" className="bill-pickup" aria-haspopup="dialog"
+            aria-label={'Trả máy · ' + row.number} onClick={() => pickup(row)}>Trả máy</button>}
         </footer>
         <button type="button" className="bill-open" aria-label={'Xem phiếu ' + row.number + ' của ' + row.customerName}
           aria-haspopup="dialog" onClick={() => open(row)}/>

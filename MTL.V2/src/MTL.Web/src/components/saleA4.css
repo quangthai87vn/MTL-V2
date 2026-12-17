@@ -145,3 +145,9 @@
 .sale-a4 .sa-dense .sa-total { padding-block: .6mm; }
 
 .sale-a4 .sa-brand .sa-contact { display:block; font-size:9pt; line-height:1.24; overflow-wrap:anywhere; }
+
+/* Preserve the larger type for two machines with completion dates and warranty. */
+.sale-a4 .sa-handover .sa-spec { white-space: pre-line; }
+.sale-a4 .sa-handover:not(.sa-compact) .sa-start { padding-bottom: 5mm; }
+.sale-a4 .sa-handover:not(.sa-compact) .sa-line { padding-block: 3mm; }
+.sale-a4 .sa-handover:not(.sa-compact) .sa-signatures i { margin-bottom: 26mm; }

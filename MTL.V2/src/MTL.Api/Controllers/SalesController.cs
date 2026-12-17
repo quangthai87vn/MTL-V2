@@ -46,8 +46,8 @@ public sealed partial class SalesController(
                  m.Status == RepairStatus.AwaitingParts)),
             "working" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Diagnosing || m.Status == RepairStatus.Quoted ||
                 m.Status == RepairStatus.AwaitingCustomerApproval || m.Status == RepairStatus.Repairing ||
-                m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts)),
-            "pickup" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
+                m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts || m.Status == RepairStatus.RepairCompleted)),
+            "pickup" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Stopped ||
                 m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn)),
             "busy" => repair.Where(x => x.Repairs.Any(m => m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled)),
             "completed" => q.Where(x => (x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
@@ -82,8 +82,9 @@ public sealed partial class SalesController(
         var machines = FilterQuick(active, "repair").SelectMany(x => x.Repairs);
         counts["workingMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Diagnosing ||
             m.Status == RepairStatus.Quoted || m.Status == RepairStatus.AwaitingCustomerApproval ||
-            m.Status == RepairStatus.Repairing || m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts, ct);
-        counts["waitingMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
+            m.Status == RepairStatus.Repairing || m.Status == RepairStatus.InProgress || m.Status == RepairStatus.AwaitingParts ||
+            m.Status == RepairStatus.RepairCompleted, ct);
+        counts["waitingMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Stopped ||
             m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn, ct);
         counts["receivedMachines"] = await machines.CountAsync(m => m.Status == RepairStatus.Received, ct);
         return Ok(counts);
@@ -500,6 +501,8 @@ public sealed partial class SalesController(
                 x.Notes ?? x.Lines.OrderBy(line => line.CreatedAtUtc).Select(line => line.ProductName).FirstOrDefault())
             {
                 SalesOrderStatus = x.SalesOrderStatus,
+                Archived = recordView == "archived" || (recordView != "active" && archived.Contains(x.Id.ToString())),
+                RepairWorkflowEnabled = useFinancialCore,
                 PaymentStatus = x.PaidAmount >= x.TotalAmount
                     ? x.SalesOrderStatus == SalesOrderStatus.Returned ? DocumentPaymentStatus.Refunded : DocumentPaymentStatus.Paid
                     : x.PaidAmount > 0m ? DocumentPaymentStatus.PartiallyPaid : DocumentPaymentStatus.Unpaid,
@@ -514,7 +517,7 @@ public sealed partial class SalesController(
                     .FirstOrDefault(),
                 Machines = x.Repairs.OrderBy(m => m.CreatedAtUtc).ThenBy(m => m.Id)
                     .Select(m => new MachineDates(m.DeviceModel, m.RepairStartedAtUtc, m.CompletedAtUtc,
-                        m.Status == RepairStatus.Delivered || m.Status == RepairStatus.Returned ? m.DeliveredAtUtc : null)).ToList(),
+                        m.Status == RepairStatus.Delivered || m.Status == RepairStatus.Returned ? m.DeliveredAtUtc : null, m.Status)).ToList(),
                 RepairDeviceCount = x.Repairs.Count,
                 RepairPendingCount = x.Repairs.Count(m => m.Status != RepairStatus.Stopped && m.Status != RepairStatus.AwaitingPickup &&
                     m.Status != RepairStatus.ReadyForReturn && m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled),
@@ -774,7 +777,7 @@ public sealed partial class SalesController(
         }
         var machines = FilterQuick(active, "repair").SelectMany(x => x.Repairs);
         var activeRepairs = await machines.CountAsync(m => m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled, cancellationToken);
-        var readyForReturnRepairs = await machines.CountAsync(m => m.Status == RepairStatus.Stopped || m.Status == RepairStatus.RepairCompleted ||
+        var readyForReturnRepairs = await machines.CountAsync(m => m.Status == RepairStatus.Stopped ||
             m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn, cancellationToken);
 
         return Ok(new SalesSummary(invoiceTotalToday, collectedToday, outstanding, activeRepairs, readyForReturnRepairs));
@@ -796,6 +799,8 @@ public sealed partial class SalesController(
         var details = await ToDetailsAsync(invoice, cancellationToken);
         if (printA4 && details.Type == SalesInvoiceType.Sale)
             details = details with { SaleA4 = Printing.SalePrintModel.Create(details, includeLogo: false) };
+        else if (printA4 && Printing.PrintForms.IsHandover(details))
+            details = details with { SaleA4 = Printing.SalePrintModel.CreateHandover(details, includeLogo: false) };
         return Ok(details);
     }
 
@@ -4630,7 +4635,7 @@ public sealed partial class SalesController(
             RepairStatus = invoice.RepairStatus,
             RepairWorkflowEnabled = financialPayments.IsFinancialCoreWriter,
             SaleWizardEnabled = invoice.Type == SalesInvoiceType.Sale && financialPayments.IsFinancialCoreWriter,
-            Archived = invoice.Type == SalesInvoiceType.Sale && await ArchivedInvoiceIds().ContainsAsync(invoice.Id.ToString(), cancellationToken),
+            Archived = await ArchivedInvoiceIds().ContainsAsync(invoice.Id.ToString(), cancellationToken),
             TaxAmount = invoice.TaxAmount,
             ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc,
             PrintNotes = invoice.PrintNotes,
@@ -4653,6 +4658,8 @@ public sealed record SalesInvoiceListItem(Guid Id, string Number, SalesInvoiceTy
     public decimal ScheduledAmount { get; init; }
     public decimal CustomerTotalSpent { get; init; }
     public int CustomerInvoiceCount { get; init; }
+    public bool Archived { get; init; }
+    public bool RepairWorkflowEnabled { get; init; }
     public IReadOnlyList<MachineDates> Machines { get; init; } = [];
     public int RepairDeviceCount { get; init; }
     public int RepairPendingCount { get; init; }
@@ -4663,7 +4670,7 @@ public sealed record SalesInvoiceListItem(Guid Id, string Number, SalesInvoiceTy
     public IReadOnlyList<SalesPaymentSourceListItem> PaymentSources { get; init; } = [];
     public IReadOnlyList<ServiceTypeItem> ServiceTypes { get; init; } = [];
 }
-public sealed record MachineDates(string Model, DateTimeOffset? RepairStartedAtUtc, DateTimeOffset? CompletedAtUtc, DateTimeOffset? DeliveredAtUtc);
+public sealed record MachineDates(string Model, DateTimeOffset? RepairStartedAtUtc, DateTimeOffset? CompletedAtUtc, DateTimeOffset? DeliveredAtUtc, RepairStatus Status);
 public sealed record SalesPaymentSourceListItem(PaymentMethod Method, Guid? PaymentAccountId, string? PaymentAccountName, string? BankName, string? AccountNumber, decimal Amount, bool IsScheduled);
 public sealed record SalesCreatorFilterItem(Guid Id, string Name);
 public sealed record SalesFilterOptions(IReadOnlyList<SalesCreatorFilterItem> Creators, IReadOnlyList<PaymentAccountItem> PaymentAccounts);

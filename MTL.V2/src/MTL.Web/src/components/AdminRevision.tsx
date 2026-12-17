@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {api} from '../lib/api'
 import {repairStatusLabel} from './repairLabels'
-import {awaitsPickup} from './RepairPickupDialog'
+import {awaitsPickup} from '../lib/invoiceStatus'
 import type {SalesInvoiceDetails} from '../types'
 
 function local(value?:string){

@@ -1,3 +1,4 @@
+import { awaitsPickup } from '../lib/invoiceStatus'
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
@@ -11,10 +12,6 @@ import { api } from '../lib/api'
 import type { PaymentAccount, SalesInvoiceDetails } from '../types'
 
 const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' })
-
-export function awaitsPickup(status?: string) {
-  return ['AwaitingPickup', 'ReadyForReturn', 'Stopped'].includes(status ?? '')
-}
 
 type Props = {
   invoiceId: string
@@ -49,7 +46,7 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   const [selection, setSelection] = useState<string[] | null>(null)
   const remaining = machines.filter(item => !['Delivered', 'Returned', 'Cancelled'].includes(item.status))
   const eligible = remaining.filter(item => awaitsPickup(item.status))
-  const ready = invoice?.type === 'Repair' && invoice.repairWorkflowEnabled && eligible.length > 0
+  const ready = invoice?.type === 'Repair' && invoice.repairWorkflowEnabled && !invoice.archived && !invoice.deliveredAtUtc && eligible.length > 0
   const ids = eligible.map(item => item.id).filter(id => selection === null || selection.includes(id))
   const finalPickup = ids.length > 0 && ids.length === remaining.length
   const balance=invoice?.outstandingAmount ?? 0

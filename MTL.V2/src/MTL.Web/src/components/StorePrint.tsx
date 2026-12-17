@@ -103,10 +103,10 @@ function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
   const doc=proof.document
   const confirm=()=>send.mutate(proof.previewKey)
   const destination=proof.printer || 'Chưa chọn máy in'
-  if (kind==='a4' && doc.saleA4?.version===1 && proof.printer) {
-    const data=doc.saleA4
+  const data=doc.saleA4
+  if (kind==='a4' && data && ((data.version===1 && !data.handover) || (data.version===2 && data.handover))) {
     return createPortal(<SaleA4Print data={data} logo={data.logoPng ? 'data:image/png;base64,'+data.logoPng : null}
-      onClose={onClose} destination={destination} onConfirm={confirm}/>,document.body)
+      onClose={onClose} destination={destination} onConfirm={confirm} disabled={!proof.printer}/>,document.body)
   }
   return <PrintPreview format={kind} reference={doc.reference} destination={destination}
     disabled={!proof.printer || (kind==='label' ? !doc.labels.length : !doc.lines.length)}

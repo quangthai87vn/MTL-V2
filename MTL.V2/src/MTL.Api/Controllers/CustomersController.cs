@@ -20,7 +20,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     public async Task<ActionResult<CustomerDetailsItem>> GetById(Guid id, CancellationToken cancellationToken)
     {
         var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-        return customer is null ? NotFound() : Ok(ToDetails(customer));
+        return customer is null ? NotFound() : Ok(await ToDetails(customer, cancellationToken));
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
@@ -44,8 +44,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         {
             var matches = await db.Customers.AsNoTracking()
                 .Where(x => x.Phone == normalizedPhone)
-                .OrderByDescending(x => x.TotalSpent)
-                .ThenByDescending(x => x.UpdatedAtUtc)
+                .OrderByDescending(x => x.UpdatedAtUtc)
                 .Take(2)
                 .ToListAsync(cancellationToken);
             if (matches.Count > 1)
@@ -138,54 +137,139 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         pageSize = Math.Clamp(pageSize, 1, 100);
         var query = FilterCustomers(search, purchaseStatus, contactStatus, minRevenue, maxRevenue, lastPurchaseFrom, lastPurchaseTo, updatedByUserId);
         var canReadTradeIns = CanReadTradeIns;
-        var invoices = ActiveInvoices;
         var trades = ActiveTrades;
         var total = await query.CountAsync(cancellationToken);
         var orderedQuery = sort?.Trim().ToLowerInvariant() switch
         {
-            "revenue-desc" => query.OrderByDescending(customer => customer.TotalSpent).ThenByDescending(customer => customer.CreatedAtUtc),
-            "last-purchase-desc" => query.OrderByDescending(customer => customer.LastPurchaseAtUtc).ThenByDescending(customer => customer.CreatedAtUtc),
-            "updated-desc" => query.OrderByDescending(customer => customer.UpdatedAtUtc).ThenByDescending(customer => customer.CreatedAtUtc),
-            "name-asc" => query.OrderBy(customer => customer.FullName).ThenByDescending(customer => customer.CreatedAtUtc),
-            _ => query.OrderByDescending(customer => customer.CreatedAtUtc).ThenByDescending(customer => customer.Id)
+            "revenue-desc" => query.OrderByDescending(x => x.SaleTotal + x.RepairTotal).ThenByDescending(x => x.Customer.CreatedAtUtc),
+            "last-purchase-desc" => query.OrderByDescending(x => x.LastPurchaseAtUtc.HasValue).ThenByDescending(x => x.LastPurchaseAtUtc),
+            "updated-desc" => query.OrderByDescending(x => x.Customer.UpdatedAtUtc).ThenByDescending(x => x.Customer.CreatedAtUtc),
+            "name-asc" => query.OrderBy(x => x.Customer.FullName).ThenByDescending(x => x.Customer.CreatedAtUtc),
+            _ => query.OrderByDescending(x => x.Customer.CreatedAtUtc)
         };
-        var items = await orderedQuery
+        var items = await orderedQuery.ThenByDescending(x => x.Customer.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new CustomerListItem(
-                x.Id,
-                x.Code,
-                x.FullName,
-                x.Phone,
-                x.Email,
-                x.Address,
-                x.CitizenId,
-                x.TotalSpent,
+                x.Customer.Id,
+                x.Customer.Code,
+                x.Customer.FullName,
+                x.Customer.Phone,
+                x.Customer.Email,
+                x.Customer.Address,
+                x.Customer.CitizenId,
+                x.SaleTotal + x.RepairTotal,
                 x.LastPurchaseAtUtc,
-                db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Id),
-                invoices.Count(i => i.CustomerId == x.Id && i.Type == SalesInvoiceType.Sale),
-                invoices.Count(i => i.CustomerId == x.Id && i.Type == SalesInvoiceType.Repair),
-                canReadTradeIns ? trades.Count(t => t.CustomerId == x.Id) : null,
-                x.UpdatedAtUtc,
+                db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Customer.Id),
+                x.SaleCount,
+                x.RepairCount,
+                canReadTradeIns ? trades.Count(t => t.CustomerId == x.Customer.Id) : null,
+                x.Customer.UpdatedAtUtc,
                 db.Users
-                    .Where(user => user.Id == x.UpdatedByUserId)
+                    .Where(user => user.Id == x.Customer.UpdatedByUserId)
                     .Select(user => user.FullName)
-                    .FirstOrDefault()))
+                    .FirstOrDefault())
+            {
+                Sales = new CustomerValues(x.SaleTotal, x.OpenSaleCount, x.OpenSaleTotal),
+                Repairs = new CustomerValues(x.RepairTotal, x.OpenRepairCount, x.OpenRepairTotal),
+                TradeIns = canReadTradeIns ? new CustomerValues(
+                    trades.Where(t => t.CustomerId == x.Customer.Id && t.Status == TradeInReceiptStatus.Completed)
+                        .Sum(t => t.TotalAmount),
+                    trades.Count(t => t.CustomerId == x.Customer.Id && t.Status == TradeInReceiptStatus.InProgress),
+                    trades.Where(t => t.CustomerId == x.Customer.Id && t.Status == TradeInReceiptStatus.InProgress)
+                        .Sum(t => t.TotalAmount)) : null
+            })
             .ToListAsync(cancellationToken);
         return Ok(new PagedResult<CustomerListItem>(items, total, page, pageSize));
     }
 
     private bool CanReadTradeIns => User?.HasClaim("permission", Permissions.TradeInsRead) == true;
 
-    private IQueryable<SalesInvoice> ActiveInvoices => db.SalesInvoices.AsNoTracking().Where(i =>
-        i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Refunded &&
-        i.SalesOrderStatus != SalesOrderStatus.Cancelled && i.SalesOrderStatus != SalesOrderStatus.Returned &&
-        i.RepairStatus != RepairStatus.Cancelled);
+    // One value per document, never per device, service or payment. Match the sales
+    // workflow for pre-status sales, final delivery and net fees on stopped repairs.
+    private IQueryable<InvoiceValue> InvoiceValues => db.SalesInvoices.AsNoTracking().Select(i => new InvoiceValue
+    {
+        Invoice = i,
+        Active = i.Status != InvoiceStatus.Draft && i.Status != InvoiceStatus.Cancelled && i.Status != InvoiceStatus.Refunded &&
+            i.SalesOrderStatus != SalesOrderStatus.Draft && i.SalesOrderStatus != SalesOrderStatus.Cancelled &&
+            i.SalesOrderStatus != SalesOrderStatus.Returned && i.RepairStatus != RepairStatus.Cancelled,
+        Delivered = i.Type == SalesInvoiceType.Sale
+            ? i.SalesOrderStatus == null || i.SalesOrderStatus == SalesOrderStatus.Delivered
+            : i.RepairStatus == RepairStatus.Delivered || i.RepairStatus == RepairStatus.Returned,
+        Amount = i.RepairStatus == RepairStatus.Cancelled ? 0m :
+            i.RepairStatus == RepairStatus.Stopped || i.RepairStatus == RepairStatus.Returned
+                ? Math.Max(0m, i.TotalAmount - (db.CreditNotes
+                    .Where(c => c.SalesInvoiceId == i.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                    .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m))
+                : i.TotalAmount
+    });
+
+    private sealed class InvoiceValue
+    {
+        public required SalesInvoice Invoice { get; init; }
+        public bool Active { get; init; }
+        public bool Delivered { get; init; }
+        public decimal Amount { get; init; }
+    }
+
+    private sealed class CustomerSummary
+    {
+        public required Customer Customer { get; init; }
+        public DateTimeOffset? LastPurchaseAtUtc { get; init; }
+        public int SaleCount { get; init; }
+        public decimal SaleTotal { get; init; }
+        public int OpenSaleCount { get; init; }
+        public decimal OpenSaleTotal { get; init; }
+        public int RepairCount { get; init; }
+        public decimal RepairTotal { get; init; }
+        public int OpenRepairCount { get; init; }
+        public decimal OpenRepairTotal { get; init; }
+    }
+
+    // Group before pagination. The list, history, sorting, filters and contacts
+    // all use this same read projection, including customers with no invoices.
+    private IQueryable<CustomerSummary> Summarize(IQueryable<Customer> customers)
+    {
+        var totals = InvoiceValues.Where(x => x.Active && x.Invoice.CustomerId.HasValue)
+            .GroupBy(x => x.Invoice.CustomerId)
+            .Select(g => new
+            {
+                Id = g.Key,
+                Last = g.Max(x => x.Delivered ? x.Invoice.DeliveredAtUtc ?? x.Invoice.InvoiceDateUtc : (DateTimeOffset?)null),
+                Sales = g.Count(x => x.Invoice.Type == SalesInvoiceType.Sale),
+                Sold = g.Sum(x => x.Invoice.Type == SalesInvoiceType.Sale && x.Delivered ? x.Amount : 0m),
+                OpenSales = g.Count(x => x.Invoice.Type == SalesInvoiceType.Sale && !x.Delivered),
+                OpenSaleValue = g.Sum(x => x.Invoice.Type == SalesInvoiceType.Sale && !x.Delivered ? x.Amount : 0m),
+                Repairs = g.Count(x => x.Invoice.Type == SalesInvoiceType.Repair),
+                Repaired = g.Sum(x => x.Invoice.Type == SalesInvoiceType.Repair && x.Delivered ? x.Amount : 0m),
+                OpenRepairs = g.Count(x => x.Invoice.Type == SalesInvoiceType.Repair && !x.Delivered),
+                OpenRepairValue = g.Sum(x => x.Invoice.Type == SalesInvoiceType.Repair && !x.Delivered ? x.Amount : 0m)
+            });
+        return from customer in customers
+               join t in totals on (Guid?)customer.Id equals t.Id into values
+               from t in values.DefaultIfEmpty()
+               select new CustomerSummary
+               {
+                   Customer = customer,
+                   LastPurchaseAtUtc = t!.Last,
+                   SaleCount = (int?)t!.Sales ?? 0,
+                   SaleTotal = (decimal?)t!.Sold ?? 0m,
+                   OpenSaleCount = (int?)t!.OpenSales ?? 0,
+                   OpenSaleTotal = (decimal?)t!.OpenSaleValue ?? 0m,
+                   RepairCount = (int?)t!.Repairs ?? 0,
+                   RepairTotal = (decimal?)t!.Repaired ?? 0m,
+                   OpenRepairCount = (int?)t!.OpenRepairs ?? 0,
+                   OpenRepairTotal = (decimal?)t!.OpenRepairValue ?? 0m
+               };
+    }
+
+    private Task<CustomerSummary> Summary(Guid customerId, CancellationToken ct) =>
+        Summarize(db.Customers.AsNoTracking().Where(x => x.Id == customerId)).SingleAsync(ct);
 
     private IQueryable<TradeInReceipt> ActiveTrades => db.TradeInReceipts.AsNoTracking()
         .Where(t => t.Status != TradeInReceiptStatus.Cancelled);
 
-    private IQueryable<Customer> FilterCustomers(string? search, string? purchaseStatus, string? contactStatus,
+    private IQueryable<CustomerSummary> FilterCustomers(string? search, string? purchaseStatus, string? contactStatus,
         decimal? minRevenue, decimal? maxRevenue, DateOnly? lastPurchaseFrom, DateOnly? lastPurchaseTo, Guid? updatedByUserId)
     {
         var query = db.Customers.AsNoTracking();
@@ -200,7 +284,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 (x.Address != null && EF.Functions.ILike(x.Address, $"%{term}%")));
         }
 
-        var invoices = ActiveInvoices;
+        var invoices = InvoiceValues.Where(x => x.Active).Select(x => x.Invoice);
         var sales = invoices.Where(i => i.Type == SalesInvoiceType.Sale);
         var trades = ActiveTrades;
         query = purchaseStatus?.Trim().ToLowerInvariant() switch
@@ -222,21 +306,22 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             "without-address" => query.Where(customer => customer.Address == null || customer.Address == ""),
             _ => query
         };
-        if (minRevenue is >= 0) query = query.Where(customer => customer.TotalSpent >= minRevenue.Value);
-        if (maxRevenue is >= 0) query = query.Where(customer => customer.TotalSpent <= maxRevenue.Value);
+        if (updatedByUserId.HasValue) query = query.Where(customer => customer.UpdatedByUserId == updatedByUserId.Value);
+        var results = Summarize(query);
+        if (minRevenue is >= 0) results = results.Where(x => x.SaleTotal + x.RepairTotal >= minRevenue.Value);
+        if (maxRevenue is >= 0) results = results.Where(x => x.SaleTotal + x.RepairTotal <= maxRevenue.Value);
         if (lastPurchaseFrom.HasValue)
         {
             var fromUtc = StartOfLocalDayUtc(lastPurchaseFrom.Value);
-            query = query.Where(customer => customer.LastPurchaseAtUtc >= fromUtc);
+            results = results.Where(x => x.LastPurchaseAtUtc >= fromUtc);
         }
         if (lastPurchaseTo.HasValue)
         {
             var toExclusiveUtc = StartOfLocalDayUtc(lastPurchaseTo.Value.AddDays(1));
-            query = query.Where(customer => customer.LastPurchaseAtUtc < toExclusiveUtc);
+            results = results.Where(x => x.LastPurchaseAtUtc < toExclusiveUtc);
         }
-        if (updatedByUserId.HasValue) query = query.Where(customer => customer.UpdatedByUserId == updatedByUserId.Value);
 
-        return query;
+        return results;
     }
 
     [Authorize(Policy = Permissions.CustomersRead)]
@@ -252,7 +337,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     {
         var customers = FilterCustomers(search, purchaseStatus, contactStatus, minRevenue, maxRevenue,
             lastPurchaseFrom, lastPurchaseTo, updatedByUserId);
-        return Ok(await customers.OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id)
+        return Ok(await customers.Select(x => x.Customer).OrderByDescending(c => c.UpdatedAtUtc).ThenBy(c => c.Id)
             .Select(c => new CustomerContact(c.FullName, c.Phone, c.Email)).ToListAsync(cancellationToken));
     }
 
@@ -298,7 +383,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
         db.Customers.Add(customer);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(ToDetails(customer));
+        return Ok(await ToDetails(customer, cancellationToken));
     }
 
     [Authorize(Policy = Permissions.CustomersManage)]
@@ -326,28 +411,26 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
     private async Task<CustomerLookupResult> BuildHistory(Customer customer, CancellationToken cancellationToken, int offset = 0, SalesInvoiceType? type = null)
     {
-        var source = type.HasValue ? ActiveInvoices.Where(x => x.Type == type.Value) : db.SalesInvoices;
-        var invoices = await source.AsNoTracking()
-            .Where(x => x.CustomerId == customer.Id)
-            .OrderByDescending(x => x.InvoiceDateUtc)
-            .ThenByDescending(x => x.Id)
+        var totals = await Summary(customer.Id, cancellationToken);
+        var source = InvoiceValues.Where(x => x.Invoice.CustomerId == customer.Id);
+        if (type.HasValue) source = source.Where(x => x.Active && x.Invoice.Type == type.Value);
+        var invoices = await source.OrderByDescending(x => x.Invoice.InvoiceDateUtc)
+            .ThenByDescending(x => x.Invoice.Id)
             .Skip(offset)
             .Take(30)
             .Select(x => new CustomerInvoiceHistoryItem(
-                x.Id,
-                x.Number,
-                x.Type,
-                x.InvoiceDateUtc,
-                x.Status,
-                (x.RepairStatus == RepairStatus.Cancelled ? 0m :
-                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
-                ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
-                    .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m) : x.TotalAmount),
-                x.PaidAmount,
-                (x.RepairStatus == RepairStatus.Cancelled ? 0m :
-                x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
-                ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
-                    .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m) : x.TotalAmount) - x.PaidAmount))
+                x.Invoice.Id,
+                x.Invoice.Number,
+                x.Invoice.Type,
+                x.Invoice.InvoiceDateUtc,
+                x.Invoice.Status,
+                x.Amount,
+                x.Invoice.PaidAmount,
+                x.Amount - x.Invoice.PaidAmount)
+            {
+                Included = x.Active && x.Delivered,
+                Open = x.Active && !x.Delivered
+            })
             .ToListAsync(cancellationToken);
 
         return new CustomerLookupResult(
@@ -359,9 +442,13 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             customer.Address,
             customer.CitizenId,
             customer.Notes,
-            customer.TotalSpent,
-            customer.LastPurchaseAtUtc,
-            invoices);
+            totals.SaleTotal + totals.RepairTotal,
+            totals.LastPurchaseAtUtc,
+            invoices)
+        {
+            Sales = new CustomerValues(totals.SaleTotal, totals.OpenSaleCount, totals.OpenSaleTotal),
+            Repairs = new CustomerValues(totals.RepairTotal, totals.OpenRepairCount, totals.OpenRepairTotal)
+        };
     }
 
     [Authorize(Policy = Permissions.CustomersManage)]
@@ -388,22 +475,17 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         customer.Birthday = request.Birthday;
         customer.Notes = Clean(request.Notes);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(ToDetails(customer));
+        return Ok(await ToDetails(customer, cancellationToken));
     }
 
-    private static CustomerDetailsItem ToDetails(Customer customer) => new(
-        customer.Id,
-        customer.Code,
-        customer.FullName,
-        customer.Phone,
-        customer.Email,
-        customer.Address,
-        customer.CitizenId,
-        customer.TaxCode,
-        customer.Birthday,
-        customer.Notes,
-        customer.TotalSpent,
-        customer.LastPurchaseAtUtc);
+    private async Task<CustomerDetailsItem> ToDetails(Customer customer, CancellationToken cancellationToken)
+    {
+        var totals = await Summary(customer.Id, cancellationToken);
+        return new CustomerDetailsItem(
+            customer.Id, customer.Code, customer.FullName, customer.Phone, customer.Email, customer.Address,
+            customer.CitizenId, customer.TaxCode, customer.Birthday, customer.Notes,
+            totals.SaleTotal + totals.RepairTotal, totals.LastPurchaseAtUtc);
+    }
 
     private static string? NormalizePhone(string? value)
     {
@@ -447,6 +529,8 @@ public sealed record CustomerTradeIn(string Number, DateTimeOffset ReceivedAtUtc
     decimal TotalAmount, IReadOnlyList<CustomerTradeInLine> Lines);
 public sealed record CustomerTradeInLine(string ProductName, decimal Quantity, string UnitName, decimal LineTotal);
 
+public sealed record CustomerValues(decimal Completed, int OpenCount, decimal OpenAmount);
+
 public sealed record CustomerListItem(
     Guid Id,
     string Code,
@@ -462,7 +546,12 @@ public sealed record CustomerListItem(
     int RepairCount,
     int? TradeInCount,
     DateTimeOffset UpdatedAtUtc,
-    string? UpdatedByName);
+    string? UpdatedByName)
+{
+    public CustomerValues? Sales { get; init; }
+    public CustomerValues? Repairs { get; init; }
+    public CustomerValues? TradeIns { get; init; }
+}
 
 public sealed record CustomerDetailsItem(
     Guid Id,
@@ -489,7 +578,11 @@ public sealed record CustomerLookupResult(
     string? Notes,
     decimal TotalSpent,
     DateTimeOffset? LastPurchaseAtUtc,
-    IReadOnlyList<CustomerInvoiceHistoryItem> Invoices);
+    IReadOnlyList<CustomerInvoiceHistoryItem> Invoices)
+{
+    public CustomerValues? Sales { get; init; }
+    public CustomerValues? Repairs { get; init; }
+}
 
 public sealed record CustomerRepairService(string Name, string? Notes);
 
@@ -507,7 +600,11 @@ public sealed record CustomerInvoiceHistoryItem(
     InvoiceStatus Status,
     decimal TotalAmount,
     decimal PaidAmount,
-    decimal OutstandingAmount);
+    decimal OutstandingAmount)
+{
+    public bool Included { get; init; }
+    public bool Open { get; init; }
+}
 
 public sealed record CustomerFilterOptions(IReadOnlyList<CustomerFilterEmployee> Updaters, string? GoogleContactsClientId);
 

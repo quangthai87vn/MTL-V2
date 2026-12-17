@@ -4,7 +4,7 @@ import { printContact } from './printContact'
 import { PrintPreview, PrintedCopy } from './PrintPreview'
 
 export type SaleA4 = {
-  version: number; number: string; bars?: string; date: string; status: string; paid: boolean
+  version: number; handover?: boolean; number: string; bars?: string; date: string; status: string; paid: boolean
   company: string; address?: string; phone?: string; website?: string | null; email?: string | null; logoPng?: string | null
   customer: string; customerPhone?: string; customerAddress?: string; issuer: string; printNotes?: string
   items: { name: string; configuration?: string; warranty?: string; unit: string; quantity: string; price: string; total: string }[]
@@ -140,12 +140,14 @@ function layout(source: HTMLElement, output: HTMLElement, density: Density) {
   })
 }
 
-export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
-  data: SaleA4; logo?: string | null; onClose: () => void; onConfirm?: () => void; destination?: string
+export function SaleA4Print({data: d, logo, onClose, onConfirm, destination, disabled}: {
+  data: SaleA4; logo?: string | null; onClose: () => void; onConfirm?: () => void; destination?: string; disabled?: boolean
 }) {
   const [proof, setProof] = useState<{ data: SaleA4; node: HTMLElement; pages: number; logo?: string | null }>()
   const ready = proof && proof.data === d && logo === proof.logo ? proof : undefined
   const contact = printContact(d.website, d.email)
+  const title = d.handover ? 'PHIẾU BÀN GIAO' : 'HÓA ĐƠN BÁN HÀNG'
+  const signatures = d.handover ? ['NGƯỜI NHẬN MÁY', 'NGƯỜI BÀN GIAO'] : ['KHÁCH HÀNG', 'NGƯỜI LẬP PHIẾU']
   const source = useRef<HTMLDivElement>(null)
   const output = useRef<HTMLDivElement>(null)
   const close = useEffectEvent(onClose)
@@ -175,7 +177,7 @@ export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
   return <>
     {ready ? <PrintPreview format="a4" reference={d.number + ' · ' + ready.pages + ' trang'}
       destination={destination || 'Trình duyệt / AirPrint'} onClose={onClose}
-      warning={d.status === 'CẦN ĐỐI SOÁT'}
+      warning={d.status === 'CẦN ĐỐI SOÁT'} disabled={disabled}
       onPrint={onConfirm ?? (()=>{ window.print(); onClose() })}>
       <PrintedCopy node={ready.node} a4/>
     </PrintPreview> : <div className="modal-backdrop save-print-backdrop no-print"><section className="modal-card save-print-dialog">
@@ -183,11 +185,11 @@ export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
     </section></div>}
     <div className="sale-a4">
     <div className="sa-source" ref={source} aria-hidden="true">
-      <div className="sa-sheet">
+      <div className={d.handover ? 'sa-sheet sa-handover' : 'sa-sheet'}>
         <div className="sa-content"/>
         <div className="sa-end sa-rule">
           <div><strong>Cảm ơn Quý khách đã lựa chọn {d.company}!</strong><b>{d.website}</b></div>
-          <div>Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.<span className="sa-page"/></div>
+          <div>Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã {d.handover ? 'phiếu' : 'hóa đơn'}.<span className="sa-page"/></div>
         </div>
       </div>
       <div className="sa-start">
@@ -196,8 +198,8 @@ export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
           <div><b>{d.company}</b>{d.address && <div>{d.address}</div>}{d.phone && <div>{d.phone}</div>}{contact && <strong className="sa-contact">{contact}</strong>}</div>
           <div className="sa-code"><Barcode bars={d.bars}/><b>{d.number}</b></div>
         </div>
-        <div className="sa-title sa-rule"><b>HÓA ĐƠN BÁN HÀNG</b><strong>
-          {d.paid && <svg width="5mm" height="5mm" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="10" cy="10" r="8.5"/><path d="m6 10 3 3 5-6"/></svg>}
+        <div className="sa-title sa-rule"><b>{title}</b><strong>
+          {!d.handover && d.paid && <svg width="5mm" height="5mm" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="10" cy="10" r="8.5"/><path d="m6 10 3 3 5-6"/></svg>}
           {d.status}</strong></div>
         <div className="sa-date">Ngày lập&#x3000;{d.date}</div>
         <div className="sa-buyer">
@@ -208,8 +210,8 @@ export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
         {d.customerAddress && <div className="sa-note">Địa chỉ&#x3000;{d.customerAddress}</div>}
         {d.printNotes && <div className="sa-note">Ghi chú&#x3000;{d.printNotes}</div>}
       </div>
-      <div className="sa-continued"><b>HÓA ĐƠN BÁN HÀNG</b><b>{d.number}</b></div>
-      <div className="sa-columns sa-grid"><span>STT</span><span>HÀNG HÓA / DỊCH VỤ</span><span>ĐVT</span><span>SL</span><span>ĐƠN GIÁ</span><span>THÀNH TIỀN</span></div>
+      <div className="sa-continued"><b>{title}</b><b>{d.number}</b></div>
+      <div className="sa-columns sa-grid"><span>STT</span><span>{d.handover ? 'MÁY / DỊCH VỤ' : 'HÀNG HÓA / DỊCH VỤ'}</span><span>ĐVT</span><span>SL</span><span>ĐƠN GIÁ</span><span>THÀNH TIỀN</span></div>
       {d.items.map((item, i) => <div key={i} className="sa-line sa-grid">
         <span>{i + 1}</span><div><b>{item.name}</b>
           {item.configuration && <div className="sa-spec">{item.configuration}</div>}
@@ -226,8 +228,8 @@ export function SaleA4Print({data: d, logo, onClose, onConfirm, destination}: {
         <div>{d.amounts.map(a => <div className={'sa-amount sa-' + a.style} key={a.label}>
           <span>{a.label}</span><span>{a.value}</span></div>)}</div>
       </div>
-      <div className="sa-signatures">{[d.customer,d.issuer].map((name,i) =>
-        <div key={i}><b>{i ? 'NGƯỜI LẬP PHIẾU' : 'KHÁCH HÀNG'}</b><i>Ký và ghi rõ họ tên</i><div>{name}</div></div>)}</div>
+      <div className="sa-signatures">{signatures.map((label,i) =>
+        <div key={label}><b>{label}</b><i>Ký và ghi rõ họ tên</i><div>{!d.handover && (i ? d.issuer : d.customer)}</div></div>)}</div>
     </div>
     <div ref={output} className="sa-pages"/>
   </div></>

@@ -14,10 +14,6 @@ public static class SalePrintModel
     public static SaleA4 Create(SalesInvoiceDetails invoice, bool includeLogo)
     {
         if (invoice.Type != SalesInvoiceType.Sale) throw new ArgumentException("Expected Sale.", nameof(invoice));
-        var company = invoice.Company;
-        var site = company.Website?.Trim().TrimEnd('/');
-        if (Uri.TryCreate(site, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
-            site = url.Host + url.AbsolutePath.TrimEnd('/');
         // LineTotal already includes its own line discount. SalesController.ToDetailsAsync
         // supplies discounts from either the applied rows or the legacy promotion/voucher
         // fields. Never sum both sources or treat the old DiscountAmount as a payment.
@@ -51,31 +47,103 @@ public static class SalePrintModel
             || (!legacySchedule && due != invoice.OutstandingAmount);
         var status = !closed && mismatch ? "CẦN ĐỐI SOÁT"
             : PaymentLabel(invoice with { PaidAmount = paid, OutstandingAmount = due });
+        return Build(invoice, includeLogo, status, invoice.Lines.Select(Item).ToArray(), amounts.ToArray(), handover: false);
+    }
+
+    public static SaleA4 CreateHandover(SalesInvoiceDetails invoice, bool includeLogo)
+    {
+        if (!PrintForms.IsHandover(invoice)) throw new ArgumentException("Expected a completed repair.", nameof(invoice));
+        var machines = PrintForms.Machines(invoice);
+        var items = new List<SaleItem>();
+        decimal subtotal = 0;
+        for (int i = 0; i < machines.Count; i++)
+        {
+            var machine = machines[i];
+            var name = $"Máy {i + 1} · {machine.DeviceModel}";
+            var facts = PrintForms.HandoverFacts(machine).ToArray();
+            void Service(string description, decimal price, string? warranty)
+            {
+                var amount = PrintForms.Money(price);
+                var detail = string.Join("\n", facts.Prepend(description));
+                items.Add(new(name, detail, Warranty(warranty), "Lần", "1", amount, amount));
+                subtotal += price;
+                facts = []; // Keep the model on every service, but print its serial and dates only once.
+            }
+            if (machine.Services.Count == 0) Service(PrintForms.ServiceName(machine), machine.EstimatedCost, null);
+            foreach (var service in machine.Services)
+            {
+                var description = string.IsNullOrWhiteSpace(service.Notes) ? service.Name : $"{service.Name} · {service.Notes.Trim()}";
+                Service(description, service.Amount, service.WarrantyPeriod);
+            }
+        }
+        // Each generated repair line duplicates the machine's services. Include it
+        // only on old tickets where there is no device data, plus any actual parts.
+        foreach (var line in invoice.Lines.Where(x => machines.Count == 0 || x.Sku != "DICH-VU-SUA-CHUA"))
+        {
+            items.Add(Item(line));
+            subtotal += line.LineTotal;
+        }
+        var returned = machines.Count(m => m.Status is RepairStatus.Delivered or RepairStatus.Returned);
+        var allReturned = machines.Count == 0 ? invoice.RepairStatus is RepairStatus.Delivered or RepairStatus.Returned
+            : returned == machines.Count;
+        var status = allReturned ? "ĐÃ TRẢ MÁY" : returned > 0 ? "ĐÃ TRẢ MỘT PHẦN" : "CHỜ NHẬN MÁY";
+
+        // The sales detail query already reports net receipts, remaining balance
+        // and refunds. Never infer a receipt from completion or delivery.
+        var discount = invoice.Discounts.Sum(d => d.Amount);
+        var amounts = new List<SaleAmount>();
+        if (discount != 0 || invoice.TaxAmount != 0)
+            amounts.Add(new("Tạm tính", PrintForms.Money(subtotal)));
+        if (discount > 0) amounts.Add(new("Giảm giá", "−" + PrintForms.Money(discount)));
+        if (invoice.TaxAmount != 0) amounts.Add(new("Thuế", PrintForms.Money(invoice.TaxAmount)));
+        amounts.Add(new("TỔNG CỘNG", PrintForms.Money(invoice.TotalAmount), "total"));
+        if (invoice.RefundedAmount > 0) amounts.Add(new("Đã hoàn", PrintForms.Money(invoice.RefundedAmount)));
+        amounts.Add(new(invoice.RefundedAmount > 0 ? "Thực thu" : "Đã thu", PrintForms.Money(invoice.PaidAmount)));
+        if (invoice.PaidAmount > invoice.TotalAmount)
+            amounts.Add(new("Thu dư", PrintForms.Money(invoice.PaidAmount - invoice.TotalAmount)));
+        amounts.Add(new("Còn phải thu", PrintForms.Money(invoice.OutstandingAmount), "due"));
+        if (subtotal - discount + invoice.TaxAmount != invoice.TotalAmount || invoice.Discounts.Any(d => d.Amount < 0) ||
+            invoice.PaidAmount < 0 || invoice.OutstandingAmount != Math.Max(0m, invoice.TotalAmount - invoice.PaidAmount))
+            status = "CẦN ĐỐI SOÁT";
+        return Build(invoice, includeLogo, status, items.ToArray(), amounts.ToArray(), handover: true);
+    }
+
+    private static SaleA4 Build(SalesInvoiceDetails invoice, bool includeLogo, string status, SaleItem[] items,
+        SaleAmount[] amounts, bool handover)
+    {
+        var company = invoice.Company;
+        var site = company.Website?.Trim().TrimEnd('/');
+        if (Uri.TryCreate(site, UriKind.Absolute, out var url) && url.Scheme is "http" or "https")
+            site = url.Host + url.AbsolutePath.TrimEnd('/');
         var offers = invoice.Discounts.Select(d =>
         {
             var prefix = d.Source == SalesDiscountSource.Voucher && !string.IsNullOrWhiteSpace(d.Code)
                 ? $"Voucher {d.Code} · " : "";
             return $"{prefix}{d.Name} · {PrintForms.Money(d.Amount)}";
         }).ToArray();
-        return new(1, invoice.Number, Barcode.InvoicePattern(invoice.Number),
+        return new(handover ? 2 : 1, invoice.Number, Barcode.InvoicePattern(invoice.Number),
             invoice.InvoiceDateUtc.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy   ·   HH:mm", Vi),
             status, status == "ĐÃ THANH TOÁN", company.Name.Trim(), company.Address?.Trim(),
             company.Phone?.Trim(), site, includeLogo ? Logo(company.LogoDataUrl) : null,
             invoice.CustomerName, invoice.CustomerPhone, invoice.CustomerAddress, invoice.Issuer.Name,
-            invoice.PrintNotes, invoice.Lines.Select(Item).ToArray(), offers, Words(invoice.TotalAmount), amounts.ToArray(),
-            Email: company.Email?.Trim());
+            invoice.PrintNotes, items, offers, Words(invoice.TotalAmount), amounts,
+            Email: company.Email?.Trim()) { Handover = handover };
     }
 
     private static SaleItem Item(SalesInvoiceLineItem line)
     {
         var parts = line.ProductName.Split(" | ", 2, StringSplitOptions.TrimEntries);
         var split = parts.Length == 2 && parts.All(x => x.Length > 0);
-        var warranty = line.WarrantyPeriod?.Trim();
-        if (!string.IsNullOrEmpty(warranty) && warranty != "Không BH" &&
-            !warranty.StartsWith("Bảo hành", StringComparison.OrdinalIgnoreCase)) warranty = "Bảo hành " + warranty;
         return new(split ? parts[0] : line.ProductName, split ? parts[1].Replace(" | ", "  ·  ") : null,
-            warranty, line.UnitName, line.Quantity.ToString("0.###", Vi),
+            Warranty(line.WarrantyPeriod), line.UnitName, line.Quantity.ToString("0.###", Vi),
             PrintForms.Money(line.UnitPrice), PrintForms.Money(line.LineTotal));
+    }
+
+    private static string? Warranty(string? period)
+    {
+        var warranty = period?.Trim();
+        return !string.IsNullOrEmpty(warranty) && warranty != "Không BH" &&
+            !warranty.StartsWith("Bảo hành", StringComparison.OrdinalIgnoreCase) ? "Bảo hành " + warranty : warranty;
     }
 
     private static string PaymentLabel(SalesInvoiceDetails i)

@@ -5,7 +5,7 @@ import { invoiceListParams, searchTerm } from '../mobile/search'
 import { invoiceAction, salePermissions } from '../mobile/invoiceAction'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
-import { processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
+import { awaitsPickup, canStartPickup, listStatus, processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
@@ -38,13 +38,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useState, useEffect } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
-import { RepairPickupDialog, awaitsPickup } from '../components/RepairPickupDialog'
+import { RepairPickupDialog } from '../components/RepairPickupDialog'
 import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
 import type { PrintMode } from '../components/StorePrint'
 import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { SalesInvoiceDialog } from '../components/SalesInvoiceDialog'
 import { SalesManagementDialog } from '../components/SalesManagementDialog'
-import { StatusBadge } from '../components/StatusBadge'
+import '../components/invoiceColors.css'
 import { api } from '../lib/api'
 import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, SalesOrderStatus, SalesPaymentSource, SalesSummary, ServiceType } from '../types'
 
@@ -128,9 +128,10 @@ export function SalesPage() {
   const [panel,setPanel] = useState<{row:SalesInvoice, mode:string} | null>(null)
   const [copy,setCopy] = useState('')
   const [pickupRow,setPickupRow] = useState<SalesInvoice | null>(null)
-  const canDeliver = hasPermission('sales.manage') || hasPermission('repair.orders.deliver')
+  const canDeliver = hasPermission('sales.manage') || hasPermission('repair.orders.deliver') ||
+    !!user?.roles.some(role => role === 'Administrator' || role === 'Manager')
   function canPickup(row:SalesInvoice) {
-    return row.type==='Repair' && recordView!=='archived' && (row.repairReadyCount > 0 || awaitsPickup(row.repairStatus)) && canDeliver
+    return canStartPickup(row, canDeliver, recordView === 'archived')
   }
   function startPickup(row:SalesInvoice) {
     if (panel?.mode==='menu') setPanel(null)
@@ -147,8 +148,8 @@ export function SalesPage() {
   const customer = panel?.mode === 'customer' ? panel.row.customerId : undefined
   const history = useQuery({queryKey:['sales-invoices','customer',customer,historyPage,historyFilter],enabled:!!customer,
     queryFn:()=>api.get<PagedResult<SalesInvoice>>(`/api/sales?customerId=${customer}&recordView=all&quick=${historyFilter}&outstandingOnly=${historyFilter==="debt"}&pageSize=10&page=${historyPage}`)})
-  const profile=useQuery({queryKey:['customer-history',customer],enabled:!!customer && hasPermission('sales.manage'),
-    queryFn:()=>api.get<CustomerLookup>('/api/customers/lookup?customerId='+customer+'&phone='+encodeURIComponent(panel?.row.customerPhone??''))})
+  const profile=useQuery({queryKey:['customer-history',customer],enabled:!!customer && hasPermission('customers.read') && hasPermission('sales.manage'),
+    queryFn:()=>api.get<CustomerLookup>('/api/customers/'+customer+'/history')})
   const balance=useQuery({queryKey:['sales-invoices','balance',customer],enabled:!!customer,
     queryFn:()=>api.get<{count:number,debt:number}>('/api/sales/customer/'+customer+'/balance')})
   const counts = useQuery({queryKey:['sales-summary','counts'],queryFn:()=>api.get<Record<string,number>>('/api/sales/quick-counts')})
@@ -371,8 +372,9 @@ export function SalesPage() {
   const isAdministrator = user?.roles.includes('Administrator') ?? false
   const canManageInvoices = isAdministrator || hasPermission('sales.manage')
   function canEditInvoice(row: SalesInvoice) {
+    if(row.archived || recordView === 'archived')return false
     if(isAdministrator)return true
-    return canManageInvoices && recordView !== 'archived' && (row.type === 'Repair'
+    return canManageInvoices && (row.type === 'Repair'
       ? !['Stopped', 'Cancelled'].includes(row.repairStatus ?? '')
       : !['Cancelled', 'Returned'].includes(row.salesOrderStatus ?? ''))
   }
@@ -536,6 +538,7 @@ export function SalesPage() {
 
       {phone ? <InvoiceCards rows={invoices?.items} total={total} loading={loadingList}
         refreshing={invoicesQuery.isFetching} refresh={() => void invoicesQuery.refetch()}
+        canPickup={canPickup} pickup={startPickup}
         open={row => setPreview({id: row.id, row})} filtered={hasFilters} reset={clearFilters}
         sort={sort === 'date' && asc ? 'oldest' : sort}
         changeSort={value => {setSort(value === 'oldest' ? 'date' : value); setAsc(value === 'oldest'); setPage(1)}}/>
@@ -553,9 +556,10 @@ export function SalesPage() {
               const actual=invoice.paymentSources.filter(x=>!x.isScheduled)
               const sourceNames = actual.length ? paymentMethodLabel(actual) : undefined
               const repair = invoice.type === 'Repair'
-              const archived = recordView === 'archived'
+              const archived = recordView === 'archived' || !!invoice.archived
               const locked = archived || (repair && ['Delivered', 'Returned', 'Stopped'].includes(invoice.repairStatus ?? ''))
               const closed = repair ? invoice.repairStatus === 'Cancelled' : ['Cancelled', 'Returned'].includes(invoice.salesOrderStatus ?? '')
+              const state = listStatus(invoice)
               const pickup = canPickup(invoice)
               const pending = repair && !locked && !closed
               const dueDate = invoice.expectedReturnAtUtc
@@ -571,10 +575,10 @@ export function SalesPage() {
               const purpose = repair ? (invoice.notes===models ? '' : invoice.notes) : invoice.notes || 'Bán sản phẩm'
               const manage = canEditInvoice(invoice)
               const payment = show('method') && <button className="ic-link" title={isAdministrator && manage ? "Chi tiết và điều chỉnh nguồn tiền" : "Chi tiết nguồn tiền"} onClick={()=>inspect(invoice,'method')}><span className={'payment-method-badge '+(label==='Chưa thanh toán'?'unpaid':label==='Đã cọc'?'deposit':paymentMethodTone(actual))}>{sourceNames || label}</span>{sourceNames && sourceNames !== label && <small>{label}</small>}{invoice.paymentDueDateUtc&&<small>Hạn {vnDate(new Date(invoice.paymentDueDateUtc))}</small>}</button>
-              return <tr key={invoice.id} onClick={event=>{
+              return <tr key={invoice.id} data-order-tone={state.tone} onClick={event=>{
                 if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,label,[role="button"]')) return
                 if (window.getSelection()?.isCollapsed !== false) openInvoice(invoice)
-              }} className={`sales-invoice-row ${invoiceRowStatusClass(invoice)} ${overdue?"is-late":""}`}>
+              }} className={`sales-invoice-row ${overdue?"is-late":""}`}>
               <td className="sales-actions-column">
                 <button className="icon-button" title={manage?'Chỉnh sửa':'Xem'} onClick={()=>openInvoice(invoice)}>{manage?<Pencil size={16}/>:<Eye size={16}/>}</button>
                 <button className="icon-button" title="In phiếu" onClick={()=>setPrinting({id:invoice.id})}><Printer size={16}/></button>
@@ -596,7 +600,7 @@ export function SalesPage() {
                   <summary><span>{purpose.slice(0,82)}…</span><span>Thu gọn</span></summary>{purpose}
                 </details>
                 : <div className="ic-purpose" title={purpose}>{purpose}</div>)}</td>}
-              {show('status')&&<td className="ic-status"><div className="row-state"><button className={'ic-link ic-state '+invoice.repairStatus} title={pickup&&!working?'Trả máy và xác nhận thanh toán':'Xem tiến độ'} onClick={()=>pickup&&!working?startPickup(invoice):inspect(invoice,'status')}><StatusBadge tone={repair?processingTone(invoice.repairStatus):salesOrderTone(invoice.salesOrderStatus)}>{repair?processingLabel(invoice.repairStatus):salesOrderLabel(invoice.salesOrderStatus)}</StatusBadge></button>
+              {show('status')&&<td className="ic-status"><div className="row-state"><button type="button" className="ic-link ic-state" title="Xem tiến độ" onClick={()=>inspect(invoice,'status')}><span className="status-badge order-label">{state.label}</span></button>
               {pickup && <button className="row-next take" onClick={()=>startPickup(invoice)}>Trả máy</button>}
                 {manage&&working?<button className="row-next" onClick={()=>inspect(invoice,'status')}>{invoice.repairDeviceCount>1?'Tiến độ':invoice.repairStatus==='Received'?'Bắt đầu sửa':['Quoted','AwaitingCustomerApproval'].includes(invoice.repairStatus??'')?'Duyệt sửa':'Sửa xong'}</button>:
                 manage&&!archived&&!closed&&invoice.outstandingAmount>0&&(invoice.salesOrderStatus==='Delivered'||invoice.repairStatus==='Delivered')?<button className="row-next" onClick={()=>inspect(invoice,'collect')}>Thu tiền</button>:null}</div>
@@ -644,7 +648,7 @@ export function SalesPage() {
       const edit = canEditInvoice(row) && (row.type !== 'Repair' || row.repairWorkflowEnabled)
       const next = invoiceAction(details, {
         sale:salePermissions(user?.roles ?? [], hasPermission),
-        edit, pickup: canPickup(row), archived: recordView === 'archived', waiting: awaitsPickup(row.repairStatus),
+        edit, pickup: canPickup(row), archived: recordView === 'archived' || !!row.archived, waiting: awaitsPickup(row.repairStatus),
       })
       function more(mode: string) {
         setPreview(null)
@@ -739,7 +743,7 @@ export function SalesPage() {
         </div>
         {customer?<><div className="client-totals">
           <span>Hóa đơn<b>{balance.data?.count??'—'}</b></span>
-          <span>Tổng mua<b>{currency.format(panel.row.customerTotalSpent??0)}</b></span>
+          {profile.data?.id === customer && <span>Mua và sửa đã giao<b>{currency.format(profile.data.totalSpent)}</b></span>}
           <span>Còn nợ<b className="late">{balance.data?currency.format(balance.data.debt):'—'}</b></span>
         </div>
         {profile.data?.id===customer && <div className="client-tools">
@@ -794,35 +798,6 @@ function relativeTime(stamp:string,now:number){
   if(minutes<0 || minutes>=1440)return formatDateTime(stamp)
   return minutes===0?'Vừa xong':minutes<60?minutes+' phút trước':Math.floor(minutes/60)+' giờ trước'
 }
-function invoiceRowStatusClass(invoice: SalesInvoice) {
-  if (invoice.type === 'Sale' && invoice.salesOrderStatus === 'Returned') return 'sale-returned'
-  if(invoice.repairStatus==='Stopped')return 'repair-is-ready'
-  if(invoice.repairStatus==='Received')return 'received-row'
-  if (invoice.type === 'Sale') {
-    if (invoice.salesOrderStatus === 'Delivered') return 'sale-is-delivered'
-    if (invoice.salesOrderStatus === 'Cancelled') return 'repair-is-cancelled'
-    return 'repair-is-pending'
-  }
-  if (invoice.repairStatus === 'Delivered' || invoice.repairStatus === 'Returned') return 'repair-is-returned'
-  if (invoice.repairStatus === 'RepairCompleted' || invoice.repairStatus === 'AwaitingPickup' || invoice.repairStatus === 'ReadyForReturn') return 'repair-is-ready'
-  if (invoice.repairStatus === 'Cancelled') return 'repair-is-cancelled'
-  return 'repair-is-pending'
-}
-
-function salesOrderTone(status?: SalesOrderStatus): 'success' | 'danger' | 'warning' | 'neutral' {
-  if (status === 'Delivered') return 'success'
-  if (status === 'Cancelled' || status === 'Returned') return 'danger'
-  if (status === 'Confirmed' || status === 'AwaitingDelivery') return 'warning'
-  return 'neutral'
-}
-
-function processingTone(status?: RepairStatus): 'success' | 'danger' | 'warning' | 'neutral' {
-  if (status === 'Delivered' || status === 'Returned' || status === 'AwaitingPickup' || status === 'ReadyForReturn' || status === 'RepairCompleted') return 'success'
-  if (status === 'Cancelled') return 'danger'
-  if (status) return 'warning'
-  return 'neutral'
-}
-
 function paymentMethodLabel(sources: SalesPaymentSource[]) {
   const banks = sources.filter(source => source.method === 'BankTransfer')
     .map(source => source.bankName || source.paymentAccountName || 'Chuyển khoản')

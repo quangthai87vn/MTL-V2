@@ -1,0 +1,17 @@
+@media screen {
+  [data-order-tone=blue]   { --order-edge:#3775d7; --order-text:light-dark(#174da8,#a9ccff) }
+  [data-order-tone=teal]   { --order-edge:#058597; --order-text:light-dark(#006173,#7de1f1) }
+  [data-order-tone=purple] { --order-edge:#8652cb; --order-text:light-dark(#692d9c,#d5b4ff) }
+  [data-order-tone=amber]  { --order-edge:#d58a10; --order-text:light-dark(#8a4b00,#ffcd75) }
+  [data-order-tone=green]  { --order-edge:#16966c; --order-text:light-dark(#066442,#88ebbc) }
+  [data-order-tone=red]    { --order-edge:#d44254; --order-text:light-dark(#a71c34,#ffa5b3) }
+  [data-order-tone=slate]  { --order-edge:#8490a2; --order-text:var(--muted) }
+  .invoice-index tr.sales-invoice-row[data-order-tone]:not(.is-late) {
+    --edge:var(--order-edge);
+    --row:color-mix(in srgb,var(--order-edge) 4%,var(--surface));
+  }
+  .bill-state.order-label, .invoice-index .row-state .ic-state .order-label {
+    background:color-mix(in srgb,var(--order-edge) 13%,var(--surface));
+    color:var(--order-text);
+  }
+}

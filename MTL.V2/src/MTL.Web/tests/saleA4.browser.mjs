@@ -180,9 +180,73 @@ async function verifyStation(browser,width) {
   await page.close()
  }
 }
+async function verifyHandover(browser,width) {
+ const page=await browser.newPage({viewport:{width,height:844}})
+ const errors=[],jobs=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ const model={
+  version:2,handover:true,number:'SC-MAU-002',company:'Cửa hàng thử',customer:'Khách mẫu',
+  customerPhone:'0900 000 001',issuer:'Kỹ thuật MTL',date:'17/12/2026   ·   14:39',
+  status:'CHỜ NHẬN MÁY',paid:false,words:'Chín trăm năm mươi nghìn đồng.',offers:[],
+  items:[
+   {name:'Máy 1 · Lenovo G40-70',configuration:'KHÁC · Fix lỗi Windows\nSửa xong: 17/12/2026 15:20',
+    quantity:'1',unit:'Lần',price:'100.000 đ',total:'100.000 đ',warranty:'Không BH'},
+   {name:'Máy 2 · Asus A540L',configuration:'SSD\nSửa xong: 17/12/2026 15:45',
+    quantity:'1',unit:'Lần',price:'850.000 đ',total:'850.000 đ',warranty:'Bảo hành 12 tháng'}
+  ],
+  amounts:[{label:'TỔNG CỘNG',value:'950.000 đ',style:'total'},
+   {label:'Đã thu',value:'0 đ',style:'normal'},{label:'Còn phải thu',value:'950.000 đ',style:'due'}]
+ }
+ const invoice={saleA4:model,company:{name:model.company},invoiceDateUtc:'2026-12-17T07:39:00Z',
+   number:model.number,type:'Repair',repairStatus:'AwaitingPickup',expectedReturnAtUtc:'2026-12-22T07:39:00Z',
+   issuer:{name:model.issuer},customerName:model.customer,customerPhone:model.customerPhone,notes:'Nội dung riêng',
+   discounts:[],lines:[],totalAmount:950000,paidAmount:0,outstandingAmount:950000,
+   repairs:model.items.map((i,n)=>({id:String(n),status:'AwaitingPickup',deviceModel:i.name.split(' · ')[1],
+     estimatedCost:[100000,850000][n],services:[]}))}
+ await page.route('**/api/sales/**',r=>r.fulfill({json:invoice}))
+ await page.route('**/api/auth/csrf',r=>r.fulfill({json:{token:'test'}}))
+ await page.route('**/api/print/preview',r=>r.fulfill({json:{previewKey:'test',printer:'A4',
+   document:{reference:model.number,copies:1,lines:[],labels:[],saleA4:model}}}))
+ await page.route('**/api/print/jobs',r=>{jobs.push(r.request().postDataJSON());return r.abort()})
+ const proof=page.locator('dialog.mtl-pv[open] .mtl-pv-paper')
+ for(const mode of ['bill','a4','store-a4']){
+  await page.goto(base+'test.html?'+mode)
+  await proof.waitFor({timeout:12000})
+  const text=await proof.textContent()
+  for(const part of ['PHIẾU BÀN GIAO','CHỜ NHẬN MÁY','Lenovo G40-70','Fix lỗi Windows','Asus A540L','SSD',
+   '12 tháng','950.000 đ','Đã thu','Còn phải thu'])assert(text.includes(part),part)
+  assert.doesNotMatch(text,/Dự kiến trả|22\/12\/2026|HÓA ĐƠN BÁN HÀNG|ĐÃ THANH TOÁN|Nội dung riêng/)
+  if(mode!=='bill'){
+   assert.equal(await proof.locator('.sa-sheet:not(.sa-compact)').count(),1)
+   assert.deepEqual(await proof.locator('.sa-signatures b').allTextContents(),['NGƯỜI NHẬN MÁY','NGƯỜI BÀN GIAO'])
+  }
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(()=>window.closedPreviews===1,undefined,{timeout:4000})
+  assert.equal(await page.evaluate(()=>window.calls||0),0)
+ }
+ model.items=Array.from({length:24},(_,i)=>model.items[i%2])
+ await page.goto(base+'test.html?a4')
+ await proof.waitFor({timeout:12000})
+ assert((await proof.locator('.sa-sheet').count())>1)
+ assert.equal(await proof.locator('.sa-line').count(),24)
+ assert.equal(await proof.locator('.sa-signatures').count(),1)
+ assert.equal(await proof.locator('.sa-payment').count(),1)
+ for(const title of await proof.locator('.sa-continued b:first-child').allTextContents())
+   assert.equal(title,'PHIẾU BÀN GIAO')
+ delete invoice.saleA4
+ invoice.repairs[0].status='Repairing'
+ await page.goto(base+'test.html?bill')
+ await proof.waitFor({timeout:12000})
+ assert.match(await proof.textContent(),/Dự kiến trả/)
+ assert.doesNotMatch(await proof.textContent(),/PHIẾU BÀN GIAO/)
+ assert.deepEqual(jobs,[])
+ assert.deepEqual(errors,[])
+ await page.close()
+}
 async function verify(engine,width,samples) {
  const browser=await engine.launch(engine===chromium ? {channel:'msedge'} : {})
  try {
+ await verifyHandover(browser,width)
  await verifyStation(browser,width)
  await verifyMobileActions(browser)
  const extra = root ? ['five','pc','pcDebt','long10','long12','extra'].filter(k=>fs.existsSync(resolve(root,k+'.json'))) : []
