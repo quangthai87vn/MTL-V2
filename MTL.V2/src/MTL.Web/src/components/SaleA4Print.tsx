@@ -21,14 +21,59 @@ function Barcode({ bars }: { bars?: string }) {
 }
 
 // Measure with the exact printed widths and fonts. Only the copies are mutated, never React's source.
+type Density = 'normal' | 'compact' | 'dense'
+
 function paginate(source: HTMLElement, output: HTMLElement) {
+  // Keep the original single-page design when it fits. Measure with the final
+  // fonts and all totals/signatures, keeping the roomiest plan on equal counts.
+  let best: Node[] | undefined
+  for (const density of ['normal', 'compact', 'dense'] as const) {
+    layout(source, output, density)
+    const sheets = Array.from(output.children)
+    const fits = sheets.every(sheet => {
+      const end = sheet.querySelector('.sa-end')!.getBoundingClientRect()
+      return sheet.querySelector('.sa-content')!.getBoundingClientRect().bottom <= end.top - 6
+        && end.bottom <= sheet.getBoundingClientRect().bottom
+        && sheet.scrollWidth <= sheet.clientWidth + 1
+    })
+    if (!fits) continue
+    if (sheets.length === 1) return true
+    if (!best || sheets.length < best.length) best = sheets
+  }
+  if (!best) return false
+  output.replaceChildren(...best)
+  return true
+}
+
+function layout(source: HTMLElement, output: HTMLElement, density: Density) {
+  const compact = density !== 'normal'
+  function addWarranty(grid: HTMLElement, header: boolean) {
+    const cell = document.createElement('span')
+    cell.className = 'sa-bh'
+    const old = grid.querySelector('.sa-warranty')
+    const value = old?.textContent?.trim() ?? ''
+    const duration = value.match(/^Bảo hành +([0-9]+(?: +(?:ngày|tuần|tháng|năm))?)$/u)
+    cell.textContent = header ? 'BH' : (duration?.[1] ?? value) || '—'
+    old?.remove()
+    grid.insertBefore(cell, grid.children.item(2))
+  }
   const copy = (selector: string) => source.querySelector<HTMLElement>(selector)!.cloneNode(true) as HTMLElement
   output.replaceChildren()
   function page(continued: boolean, table = true) {
     const sheet = copy('.sa-sheet')
     const content = sheet.querySelector<HTMLElement>('.sa-content')!
     content.append(copy(continued ? '.sa-continued' : '.sa-start'))
-    if (table) content.append(copy('.sa-columns'))
+    if (compact) {
+      sheet.classList.add('sa-compact')
+      if (density === 'dense') sheet.classList.add('sa-dense')
+      const date = content.querySelector('.sa-date')
+      if (date) content.querySelector('.sa-title > b')!.after(date)
+    }
+    if (table) {
+      const columns = copy('.sa-columns')
+      if (compact) addWarranty(columns, true)
+      content.append(columns)
+    }
     output.append(sheet)
     return content
   }
@@ -37,6 +82,7 @@ function paginate(source: HTMLElement, output: HTMLElement) {
   const items = [...source.querySelectorAll<HTMLElement>('.sa-line')]
   for (const item of items) {
     const row = item.cloneNode(true) as HTMLElement
+    if (compact) addWarranty(row, false)
     content.append(row)
     if (exceeds()) {
       row.remove()
@@ -67,10 +113,24 @@ function paginate(source: HTMLElement, output: HTMLElement) {
     content = page(true, false)
     content.append(signatures)
   }
+  // Avoid stranding one item with the totals if the preceding page can spare a row.
+  const previous = content.parentElement!.previousElementSibling?.querySelector('.sa-content')
+  const lastItem = content.querySelector('.sa-line')
+  if (previous && lastItem && content.querySelectorAll('.sa-line').length === 1
+      && previous.querySelectorAll('.sa-line').length >= 3) {
+    const neighbour = previous.querySelector('.sa-line:last-child')
+    if (neighbour) {
+      lastItem.before(neighbour)
+      if (exceeds()) previous.append(neighbour)
+    }
+  }
   // Keep the writing area near the bottom even on very short invoices.
   const sheet = content.parentElement!.getBoundingClientRect()
   const sign = signatures.getBoundingClientRect()
-  const shift = sheet.top + sheet.width * 190 / 210 - sign.top
+  const targetTop = compact && content.querySelectorAll('.sa-line').length > 4
+    ? content.parentElement!.querySelector('.sa-end')!.getBoundingClientRect().top - sign.height - sheet.width * 5 / 210
+    : sheet.top + sheet.width * 190 / 210
+  const shift = targetTop - sign.top
   if (shift > 0 && sign.bottom + shift < content.parentElement!.querySelector('.sa-end')!.getBoundingClientRect().top - 8)
     signatures.style.marginTop = (parseFloat(getComputedStyle(signatures).marginTop) + shift) + 'px'
   output.querySelectorAll('.sa-page').forEach((label, index, labels) => {
@@ -93,7 +153,11 @@ export function SaleA4Print({data: d, logo, onClose}: {data: SaleA4; logo?: stri
       }
       await document.fonts.ready
       if (cancelled) return
-      paginate(src, target)
+      if (!paginate(src, target)) {
+        window.alert('Có nội dung vượt vùng in A4. Vui lòng kiểm tra các dòng hàng và ghi chú trước khi in.')
+        close()
+        return
+      }
       await Promise.allSettled([...target.querySelectorAll('img')].map(i => i.decode()))
       await new Promise(requestAnimationFrame)
       if (!cancelled) {

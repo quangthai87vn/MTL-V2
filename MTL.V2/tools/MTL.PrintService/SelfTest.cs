@@ -58,6 +58,37 @@ internal static class SelfTest
             image.SaveTo(output);
             if (pages.MoveNext()) throw new InvalidDataException();
         }
+        var part = item with { Warranty = "Bảo hành 36 tháng", Price = "100.000 đ", Total = "100.000 đ" };
+        var pc = data with
+        {
+            Company = "MỸ THO LAPTOP", Address = "46/7 Lê Thị Hồng Gấm, P. Thới Sơn, Đồng Tháp",
+            Phone = "Kinh doanh 0907 077 226 · Kỹ thuật 0918 738 281", Website = "mytholaptop.vn",
+            Customer = "Nguyễn Thị Bích Phượng Ánh", CustomerPhone = "0900 000 123",
+            CustomerAddress = "Phường Thới Sơn, tỉnh Đồng Tháp", PrintNotes = "Giữ hóa đơn để đối chiếu khi bảo hành.",
+            Items = Enumerable.Range(1, 10).Select(i => part with { Name = $"Linh kiện máy tính số {i}" }).ToArray(),
+            Words = "Tám trăm nghìn đồng.",
+            Amounts = [new("Tiền hàng", "1.000.000 đ"), new("Giảm giá", "−200.000 đ"),
+                new("TỔNG CỘNG", "800.000 đ", "total"), new("Đã thu", "300.000 đ"), new("Còn phải thu", "500.000 đ", "due")]
+        };
+        var gift = data with { Items = [item, new("Chuột tặng kèm", null, null, "Cái", "1", "0 đ", "0 đ")] };
+        var detailed = pc with { Items = pc.Items.Select(x => x with {
+            Configuration = "Cấu hình mở rộng · RAM 16 GB · SSD 512 GB · Bàn phím tiếng Việt và phụ kiện kèm theo"
+        }).ToArray() };
+        foreach (var (key, sale) in new[] { ("pc10", pc), ("gift2", gift), ("long10", detailed) })
+        {
+            using var run = Raster.Pages(doc with { SaleA4 = sale }, "a4", 2300, 3300, 90, 104).GetEnumerator();
+            if (!run.MoveNext()) throw new InvalidDataException($"Missing A4 page for {key}.");
+            using var png = run.Current.Encode(SKEncodedImageFormat.Png, 100);
+            using var file = File.Create(Path.Combine(folder, $"sale-a4-{key}.png"));
+            png.SaveTo(file);
+            if (run.MoveNext()) throw new InvalidDataException($"Expected one A4 page for {key}.");
+        }
+        foreach (var (count, expected) in new[] { (5, 1), (12, 2), (21, 2) })
+        {
+            var test = detailed with { Items = Enumerable.Repeat(detailed.Items[0], count).ToArray() };
+            if (Raster.Pages(doc with { SaleA4 = test }, "a4", 2300, 3300, 90, 104).Count() != expected)
+                throw new InvalidDataException($"Unexpected A4 page count for {count} detailed items.");
+        }
         var longForm = data with { Items = Enumerable.Repeat(item, 20).ToArray(), LogoPng = "invalid!" };
         if (Raster.Pages(doc with { SaleA4 = longForm }, "a4", 2300, 3300, 90, 104).Count() < 2 ||
             Raster.Pages(doc with { SaleA4 = longForm with { Version = 2 } }, "a4", 2300, 3300).Count() != 1 ||

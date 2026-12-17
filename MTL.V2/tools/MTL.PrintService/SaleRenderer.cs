@@ -8,7 +8,11 @@ namespace MTL.PrintService;
 internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
 {
     private const float Dots = 300 / 25.4f;
-    private const float End = 259;
+    private enum Layout { Regular, Compact, Dense }
+    private Layout layout;
+    private bool Small => layout != Layout.Regular;
+    private bool Dense => layout == Layout.Dense;
+    private float End => Small ? 267 : 259;
     private const uint Ink = 0xff161f2d, Soft = 0xff49576a, Red = 0xffbb1629, Grey = 0xffb9c5d5;
     private readonly SKTypeface regular = SKTypeface.FromFamilyName("Arial");
     private readonly SKTypeface bold = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);
@@ -91,6 +95,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             Text("HÓA ĐƠN BÁN HÀNG", 14, 18, 90, 12, 1);
             return Text(sale.Number, 104, 18, 92, 12, 1, Ink, SKTextAlign.Right) + 2;
         }
+        if (Small) return SmallStart();
         if (logo != null && canvas != null)
         {
             float k = 27 * Dots / Math.Max(logo.Width, logo.Height);
@@ -133,8 +138,88 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         return y + 3;
     }
 
+    private float SmallStart()
+    {
+        if (logo != null && canvas != null)
+        {
+            float k = 23 * Dots / Math.Max(logo.Width, logo.Height);
+            float w = logo.Width * k, h = logo.Height * k;
+            canvas.DrawBitmap(logo, SKRect.Create(25.5f * Dots - w / 2, 21.5f * Dots - h / 2, w, h));
+        }
+        float x = logo == null ? 14 : 40;
+        float width = 134 - x;
+        var y = Text(sale.Company, x, 15, width, 14, 1, leading: 5.7f);
+        y = Text(sale.Address, x, y, width, 9, leading: 4.3f);
+        y = Text(sale.Phone, x, y, width, 9, leading: 4.3f);
+        y = Text(sale.Website, x, y, width, 9, 1, Red, leading: 4);
+        Code();
+        var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 10, 1, Ink, SKTextAlign.Center);
+        // Text returns the next baseline, not the ink's bottom edge.
+        y = Math.Max(35, Math.Max(y, codeBottom - 1.5f));
+        Accent(y);
+        y += Dense ? 5.8f : 7;
+        var title = Text("HÓA ĐƠN BÁN HÀNG", 14, y, 65, 15, 1, leading: 6);
+        var date = Text("Ngày lập  " + sale.Date, 80, y, 61, 9, 0, Soft, leading: 4.3f);
+        var status = Text(sale.Status, 142, y, 54, 9.5f, 1, Red, SKTextAlign.Right);
+        y = Math.Max(title, Math.Max(date, status));
+        float step = Dense ? 3.95f : 4.6f;
+        var customer = Text("Khách hàng: " + sale.Customer, 14, y, 74, 9.5f, 1, leading: step);
+        var phone = Text("ĐT: " + (sale.CustomerPhone ?? "—"), 90, y, 37, 9.5f, leading: step);
+        var issuer = Text("Người lập: " + sale.Issuer, 129, y, 67, 9.5f, 1, Ink, SKTextAlign.Right, step);
+        y = Math.Max(customer, Math.Max(phone, issuer));
+        if (!string.IsNullOrWhiteSpace(sale.CustomerAddress))
+            y = Text("Địa chỉ: " + sale.CustomerAddress, 14, y, 182, 9, leading: step);
+        if (!string.IsNullOrWhiteSpace(sale.PrintNotes))
+            y = Text("Ghi chú: " + sale.PrintNotes, 14, y, 182, 9, leading: step);
+        return y;
+    }
+
+    private static string? WarrantyCell(string? value)
+    {
+        const string prefix = "Bảo hành ";
+        if (string.IsNullOrWhiteSpace(value)) return "—";
+        if (!value.StartsWith(prefix, StringComparison.Ordinal)) return value;
+        var duration = value[prefix.Length..].Trim();
+        return System.Text.RegularExpressions.Regex.IsMatch(duration, @"^[0-9]+(?: +(ngày|tuần|tháng|năm))?$")
+            ? duration : value;
+    }
+
+    // Common column boundaries for both the repeated headings and item cells.
+    private static readonly float[] Edges = [14, 23.1f, 99.54f, 117.74f, 128.66f, 137.76f, 165.97f, 196];
+
+    private float SmallRow(int index, float top)
+    {
+        var item = index < 0 ? null : sale.Items[index];
+        var header = item == null;
+        var y = top + (header ? 4.65f : Dense ? 3.85f : 4.6f);
+        float step = Dense ? 3.85f : 4.2f;
+        float pt = header || Dense ? 9 : 9.5f;
+        if (header) Rule(top, 0xfff0f3f6, 6.8f);
+        float Cell(int col, string? value, bool boldCell = false)
+        {
+            var align = col >= 5 ? SKTextAlign.Right : SKTextAlign.Center;
+            return Text(value, Edges[col] + .45f, y, Edges[col + 1] - Edges[col] - .9f, pt,
+                header || boldCell ? 1 : 0, Ink, align, step);
+        }
+        var bottom = Cell(0, header ? "STT" : (index + 1).ToString());
+        float x = Edges[1] + .8f, width = Edges[2] - x - .8f;
+        var desc = Text(item?.Name ?? "HÀNG HÓA / DỊCH VỤ", x, y, width, header ? 9 : Dense ? 9.5f : 10,
+            1, leading: step);
+        desc = Text(item?.Configuration, x, desc, width, Dense ? 8.5f : 9, 0, Soft, leading: Dense ? 3.6f : 4);
+        bottom = Math.Max(bottom, desc);
+        bottom = Math.Max(bottom, Cell(2, header ? "BH" : WarrantyCell(item?.Warranty)));
+        bottom = Math.Max(bottom, Cell(3, header ? "ĐVT" : item?.Unit));
+        bottom = Math.Max(bottom, Cell(4, header ? "SL" : item?.Quantity));
+        bottom = Math.Max(bottom, Cell(5, header ? "ĐƠN GIÁ" : item?.Price));
+        bottom = Math.Max(bottom, Cell(6, header ? "THÀNH TIỀN" : item?.Total, true));
+        bottom -= header ? step - 2.15f : Dense ? 1.75f : .75f;
+        Rule(bottom);
+        return bottom;
+    }
+
     private float Columns(float y)
     {
+        if (Small) return SmallRow(-1, y);
         Rule(y, 0xfff0f3f6, 10.5f);
         Rule(y, Ink, .3f);
         Rule(y + 10.5f);
@@ -149,6 +234,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
 
     private float Row(int index, float y)
     {
+        if (Small) return SmallRow(index, y);
         var item = sale.Items[index];
         bool compact = sale.Items.Length > 1;
         y += compact ? 6.3f : 8;
@@ -176,8 +262,35 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         return bottom;
     }
 
+    private float SmallSummary(float y)
+    {
+        Rule(y, Ink, .35f);
+        float left = y + 5, right = left;
+        float step = Dense ? 4.45f : 5;
+        if (sale.Offers.Length > 0)
+        {
+            left = Text("ƯU ĐÃI ÁP DỤNG", 14, left, 94, 9, 1, Red, leading: step);
+            foreach (var offer in sale.Offers) left = Text(offer, 14, left, 94, 9, leading: step);
+            left += 1;
+        }
+        left = Text("SỐ TIỀN BẰNG CHỮ", 14, left, 94, 9, 1, Soft, leading: step);
+        left = Text(sale.Words, 14, left, 94, 9.5f, leading: step);
+        foreach (var amount in sale.Amounts)
+        {
+            bool total = amount.Style == "total", normal = amount.Style == "normal";
+            if (total) right += 1.3f;
+            var label = Text(amount.Label, 113, right, 33, 9.5f, normal ? 0 : 1,
+                normal ? Soft : Ink, leading: step);
+            var money = Text(amount.Value, 147, right, 48.55f, total ? 13 : 9.5f,
+                normal ? 0 : 1, total ? Red : Ink, SKTextAlign.Right, total ? 5.8f : step);
+            right = Math.Max(label, money);
+        }
+        return Math.Max(left, right);
+    }
+
     private float Summary(float y)
     {
+        if (Small) return SmallSummary(y);
         Rule(y, Ink, .35f);
         float right = y + 10;
         foreach (var amount in sale.Amounts)
@@ -207,6 +320,14 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         Rule(y);
         float One(float x, string label, string name)
         {
+            if (Small)
+            {
+                Text(label, x, y + 4.8f, 84, 9.5f, 1, Ink, SKTextAlign.Center);
+                Text("Ký và ghi rõ họ tên", x, y + 8.8f, 84, 9, 2, Soft, SKTextAlign.Center);
+                float line = y + (Dense ? 26 : 29);
+                Rule(line, Grey, .24f, x + 9.5f, 65);
+                return Text(name, x, line + 4, 84, 9.5f, 1, Ink, SKTextAlign.Center, 4);
+            }
             Text(label, x, y + 12, 84, 10.8f, 1, Ink, SKTextAlign.Center);
             Text("Ký và ghi rõ họ tên", x, y + 18, 84, 9.6f, 2, Soft, SKTextAlign.Center);
             Rule(y + 50, Grey, .24f, x + 9.5f, 65);
@@ -217,6 +338,21 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
 
     private void Footer(int index, int count)
     {
+        if (Small)
+        {
+            Accent(270);
+            // The full company and site were already printed in the first-page header.
+            var thanks = $"Cảm ơn Quý khách đã lựa chọn {sale.Company}!";
+            if (thanks.Contains('\n') || thanks.Contains('\r') || Font(9.5f, 1).MeasureText(thanks) > 126 * Dots)
+                thanks = "Cảm ơn Quý khách đã mua hàng!";
+            Text(thanks, 14, 275, 126, 9.5f, 1, Red);
+            if (sale.Website is { } site && !site.Contains('\n') && !site.Contains('\r') &&
+                Font(9, 1).MeasureText(site) <= 54 * Dots)
+                Text(site, 142, 275, 54, 9, 1, Ink, SKTextAlign.Right);
+            Text("Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.", 14, 280, 143, 9, 0, Soft);
+            Text($"Trang {index} / {count}", 157, 280, 39, 9, 0, Soft, SKTextAlign.Right);
+            return;
+        }
         Accent(262);
         var end = Math.Max(Text($"Cảm ơn Quý khách đã lựa chọn {sale.Company}!", 14, 270.5f, 127, 11, 1, Red),
             Text(sale.Website, 142, 270.5f, 54, 10.5f, 1, Ink, SKTextAlign.Right));
@@ -225,6 +361,40 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
     }
 
     private sealed record Sheet(int From, int To, bool Summary, bool Sign);
+
+    private List<Sheet> BestPlan()
+    {
+        List<Sheet>? best = null;
+        Layout selected = Layout.Regular;
+        foreach (var option in new[] { Layout.Regular, Layout.Compact, Layout.Dense })
+        {
+            layout = option;
+            List<Sheet> candidate;
+            try { candidate = Plan(); }
+            catch (InvalidDataException) when (!Dense || best != null) { continue; }
+            if (best != null && candidate.Count >= best.Count) continue;
+            selected = option;
+            best = candidate;
+            if (best.Count == 1) break;
+        }
+        layout = selected;
+        if (best == null) throw new InvalidDataException("Không thể chia trang A4.");
+        // When a single item was moved with the total, try moving its neighbour too.
+        if (best.Count < 2) return best;
+        var last = best[^1];
+        var prev = best[^2];
+        if (last.Summary && last.Sign && last.To - last.From == 1 && prev.To - prev.From >= 3)
+        {
+            int from = last.From - 1;
+            var y = Row(last.From, Row(from, Columns(Start(false))));
+            if (Sign(Summary(y)) <= End)
+            {
+                best[^2] = prev with { To = from };
+                best[^1] = last with { From = from };
+            }
+        }
+        return best;
+    }
 
     private List<Sheet> Plan()
     {
@@ -235,8 +405,10 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             if (plan.Count >= 40) throw new InvalidDataException("Phiếu quá dài.");
             bool first = plan.Count == 0;
             var y = Start(first);
+            if (y > End) throw new InvalidDataException("Thông tin đầu hóa đơn vượt khổ A4.");
             bool table = from < sale.Items.Length;
             if (table) y = Columns(y);
+            if (y > End) throw new InvalidDataException("Tiêu đề bảng vượt khổ A4.");
             int to = from;
             for (; to < sale.Items.Length; to++)
             {
@@ -276,7 +448,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             }
             catch (FormatException) { /* Keep the store name. */ }
         }
-        var plan = Plan();
+        var plan = BestPlan();
         var signatureHeight = Sign(0);
         for (int index = 0; index < plan.Count; index++)
         {
@@ -290,7 +462,11 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
             if (sheet.From < sheet.To) y = Columns(y);
             for (int row = sheet.From; row < sheet.To; row++) y = Row(row, y);
             if (sheet.Summary) y = Summary(y);
-            if (sheet.Sign) Sign(signatureHeight <= End - 190 ? Math.Max(y, 190) : y);
+            if (sheet.Sign)
+            {
+                float preferred = Small && sheet.To - sheet.From > 4 ? End - signatureHeight - 2 : 190;
+                Sign(signatureHeight <= End - preferred ? Math.Max(y, preferred) : y);
+            }
             Footer(index + 1, plan.Count);
             canvas = null;
             yield return image;
