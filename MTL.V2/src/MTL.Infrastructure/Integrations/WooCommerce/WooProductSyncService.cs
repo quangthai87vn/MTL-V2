@@ -29,12 +29,19 @@ public sealed class WooCommerceRequestException(
     public string? ErrorCode { get; } = errorCode;
 }
 
+public sealed record WooContentBeforeEdit(string? Description, string? ShortDescription);
+public sealed record WooDescriptionReport(long WooProductId, Guid ConcurrencyToken,
+    WooDescriptionCheck Description, WooDescriptionCheck ShortDescription);
+
 public interface IWooProductSyncService
 {
     Task<WooSyncResult> PullAllAsync(CancellationToken cancellationToken = default);
     Task PushFieldAsync(Product product, string field, CancellationToken cancellationToken, bool includePublicationDate = false);
     Task PushAsync(Guid productId, CancellationToken cancellationToken = default);
-    Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false);
+    Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false,
+        WooContentBeforeEdit? beforeEdit = null);
+    Task VerifyLinkedAsync(Product product, CancellationToken cancellationToken);
+    Task<WooDescriptionReport> CheckDescriptionsAsync(Product product, CancellationToken cancellationToken);
     Task DeleteAsync(Guid productId, bool force = false, CancellationToken cancellationToken = default);
     Task<bool> TestConnectionAsync(CancellationToken cancellationToken = default);
 }
@@ -79,8 +86,9 @@ public sealed class WooProductSyncService(
             const int pageSize = 100;
             for (var page = 1; ; page++)
             {
-                var response = await httpClient.GetAsync(
-                    $"wp-json/wc/v3/products?per_page={pageSize}&page={page}&orderby=id&order=asc",
+                // Store editable source, not the storefront rendering of shortcodes and paragraphs.
+                using var response = await httpClient.GetAsync(
+                    $"wp-json/wc/v3/products?context=edit&per_page={pageSize}&page={page}&orderby=id&order=asc",
                     cancellationToken);
                 await EnsureWooSuccessAsync(response, "Lấy danh sách sản phẩm", cancellationToken);
 
@@ -91,6 +99,11 @@ public sealed class WooProductSyncService(
                 {
                     try
                     {
+                        if (woo.Description is null || woo.ShortDescription is null)
+                        {
+                            errors.Add($"Woo #{woo.Id}: thiếu trường mô tả ở chế độ chỉnh sửa. Đã bỏ qua để giữ dữ liệu.");
+                            continue;
+                        }
                         var link = await db.WooProductLinks
                             .Include(x => x.Product)
                             .ThenInclude(x => x.CategoryAssignments)
@@ -142,7 +155,7 @@ public sealed class WooProductSyncService(
                         link.LastPulledAtUtc = DateTimeOffset.UtcNow;
                         processed++;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                     {
                         errors.Add($"Woo product {woo.Id}: {ex.Message}");
                     }
@@ -210,7 +223,26 @@ public sealed class WooProductSyncService(
         await PushAsync(product, cancellationToken);
     }
 
-    public async Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false)
+    public async Task<WooDescriptionReport> CheckDescriptionsAsync(Product product, CancellationToken cancellationToken)
+    {
+        if (product.CompanyId != RequireCompanyId() || product.WooLink is not { } link)
+            throw new InvalidOperationException("Không tìm thấy liên kết Woo.");
+        ConfigureClient(await GetConnectionAsync(cancellationToken));
+        var remote = await ReadBackAsync(link.WooProductId, cancellationToken, full: true);
+        return new(link.WooProductId, product.ConcurrencyToken,
+            WooProductHtml.CompareForReview(product.Description, remote.Description!),
+            WooProductHtml.CompareForReview(product.ShortDescription, remote.ShortDescription!));
+    }
+
+    public Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false,
+        WooContentBeforeEdit? beforeEdit = null) =>
+        ProcessAsync(product, cancellationToken, syncBrand, beforeEdit, verifyOnly: false);
+
+    public Task VerifyLinkedAsync(Product product, CancellationToken cancellationToken) =>
+        ProcessAsync(product, cancellationToken, syncBrand: true, beforeEdit: null, verifyOnly: true);
+
+    private async Task ProcessAsync(Product product, CancellationToken cancellationToken, bool syncBrand,
+        WooContentBeforeEdit? beforeEdit, bool verifyOnly)
     {
         var connection = await GetConnectionAsync(cancellationToken);
         ConfigureClient(connection);
@@ -259,15 +291,100 @@ public sealed class WooProductSyncService(
             }
         };
 
+        List<string> Differences(WooProductDto woo, bool sendDescription, bool sendShort)
+        {
+            var differences = new List<string>();
+            if (product.WooLink is not null)
+            {
+                if (NormalizeText(woo.Name) != NormalizeText(payload.name)) differences.Add("tên sản phẩm");
+                if (payload.slug != null && woo.Slug != payload.slug) differences.Add("đường dẫn");
+                if (payload.sku != null && woo.Sku != payload.sku) differences.Add("SKU");
+                if (woo.Status != payload.status) differences.Add("trạng thái xuất bản");
+                if (woo.CatalogVisibility != payload.catalog_visibility) differences.Add("hiển thị");
+                if (ParseMoney(woo.RegularPrice) != regular) differences.Add("giá thông thường");
+                if (discounted ? ParseMoney(woo.SalePrice) != product.SalePrice : !string.IsNullOrEmpty(woo.SalePrice))
+                    differences.Add("giá khuyến mãi");
+                if (ParseMoney(woo.Price) != product.SalePrice) differences.Add("giá bán hiện tại");
+                if (woo.ManageStock != payload.manage_stock) differences.Add("quản lý tồn kho");
+                if (payload.manage_stock && woo.StockQuantity != payload.stock_quantity) differences.Add("số lượng tồn");
+                // Omission suppresses writes, never verification. An untouched field can already
+                // be stored as raw HTML or as the prepared Flatsome representation.
+                if (!(sendDescription ? WooProductHtml.Equivalent(woo.Description, payload.description)
+                    : WooProductHtml.MatchesSaved(woo.Description, product.Description))) differences.Add("mô tả sản phẩm");
+                if (!(sendShort ? WooProductHtml.Equivalent(woo.ShortDescription, payload.short_description)
+                    : WooProductHtml.MatchesSaved(woo.ShortDescription, product.ShortDescription))) differences.Add("mô tả ngắn");
+                if (!woo.Categories.Select(x => x.Id).ToHashSet().SetEquals(payload.categories.Select(x => x.id)))
+                    differences.Add("danh mục");
+                if (brandIds != null && !woo.Brands.Select(x => x.Id).ToHashSet().SetEquals(brandIds))
+                    differences.Add("thương hiệu");
+                if (!woo.Tags.Select(x => NormalizeText(x.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                    .SetEquals(payload.tags.Select(x => NormalizeText(x.name)))) differences.Add("thẻ sản phẩm");
+                if (woo.Images.Count != payload.images.Length || payload.images.Where((image, i) =>
+                    (image.Id.HasValue ? image.Id != woo.Images[i].Id : image.Src != woo.Images[i].Src) ||
+                    (verifyOnly && (string.IsNullOrWhiteSpace(woo.Images[i].Src) ||
+                        (image.Alt != null && image.Alt != woo.Images[i].Alt)))).Any())
+                    differences.Add("ảnh sản phẩm hoặc thứ tự ảnh");
+            }
+            if (woo.StockStatus != payload.stock_status)
+                differences.Add($"trạng thái kho yêu cầu {payload.stock_status}, Woo trả về {woo.StockStatus ?? "trống"}");
+            if (product.PublishedAtUtc is { } expected && expected.ToUnixTimeSeconds() != woo.DateCreatedGmt?.ToUnixTimeSeconds())
+                differences.Add($"ngày xuất bản yêu cầu {expected.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm:ss}, Woo trả về {woo.DateCreatedGmt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "trống"} (giờ Việt Nam)");
+            return differences;
+        }
+
+        // Resolve an old failure using GETs only. Exit before recovery, create, PUT or correction.
+        if (verifyOnly)
+        {
+            if (product.CompanyId != RequireCompanyId() || product.WooLink is not { } link ||
+                product.SyncState != ProductSyncState.Failed)
+                throw new InvalidOperationException("Cần một sản phẩm lỗi đã liên kết với Woo.");
+            var snapshot = await ReadBackAsync(link.WooProductId, cancellationToken, full: true, strict: true);
+            var remaining = Differences(snapshot, sendDescription: false, sendShort: false);
+            if (remaining.Count != 0)
+                throw new WooCommerceRequestException(
+                    $"Woo #{link.WooProductId} còn khác ở {string.Join(", ", remaining)}. Chưa đổi trạng thái.",
+                    HttpStatusCode.Conflict, "woo_fields_mismatch");
+            // Keep all product fields, images and LastPushedAtUtc intact. Rotate the token
+            // so a late result cannot be mistaken for verification of a newer local edit.
+            product.WooModifiedAtUtc = snapshot.DateModifiedGmt ?? product.WooModifiedAtUtc;
+            product.SyncState = ProductSyncState.Synced;
+            product.LastSyncedAtUtc = DateTimeOffset.UtcNow;
+            product.ConcurrencyToken = Guid.NewGuid();
+            await db.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
         var recoveredWoo = product.WooLink is null
             ? await FindExistingWooProductAsync(product, cancellationToken)
             : null;
         var wooProductId = product.WooLink?.WooProductId ?? recoveredWoo?.Id;
 
+        // A title/price edit must not feed historical rendered HTML back into WordPress.
+        // Compare against the database snapshot, never a "changed" flag supplied by the browser.
+        var editing = product.WooLink is not null && beforeEdit is not null;
+        var sendDescription = !editing || (beforeEdit!.Description ?? "") != (product.Description ?? "");
+        var sendShort = !editing || (beforeEdit!.ShortDescription ?? "") != (product.ShortDescription ?? "");
+        var update = JsonSerializer.SerializeToNode(payload, JsonOptions)!.AsObject();
+        if (!sendDescription) update.Remove("description");
+        if (!sendShort) update.Remove("short_description");
+
+        if (editing && (sendDescription || sendShort) && product.WooModifiedAtUtc is { } lastKnown)
+        {
+            var current = await ReadBackAsync(wooProductId!.Value, cancellationToken, full: true);
+            if (current.DateModifiedGmt > lastKnown &&
+                ((sendDescription && !WooProductHtml.MatchesSaved(current.Description, beforeEdit!.Description)
+                    && !WooProductHtml.Equivalent(current.Description, payload.description)) ||
+                 (sendShort && !WooProductHtml.MatchesSaved(current.ShortDescription, beforeEdit!.ShortDescription)
+                    && !WooProductHtml.Equivalent(current.ShortDescription, payload.short_description))))
+                throw new WooCommerceRequestException(
+                    $"Woo #{current.Id} có mô tả mới hơn. Hãy đối chiếu trước khi gửi lại.",
+                    HttpStatusCode.Conflict, "woo_description_conflict");
+        }
+
         using var response = wooProductId.HasValue
             ? await httpClient.PutAsJsonAsync(
                 $"wp-json/wc/v3/products/{wooProductId.Value}",
-                payload,
+                update,
                 JsonOptions,
                 cancellationToken)
             : await httpClient.PostAsJsonAsync(
@@ -295,8 +412,8 @@ public sealed class WooProductSyncService(
                 {
                     var changes = new Dictionary<string, string>();
                     if (NormalizeText(current.Name) != NormalizeText(payload.name)) changes["name"] = payload.name;
-                    if (!WooProductHtml.Equivalent(current.Description, payload.description)) changes["description"] = payload.description;
-                    if (!WooProductHtml.Equivalent(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
+                    if (sendDescription && !WooProductHtml.Equivalent(current.Description, payload.description)) changes["description"] = payload.description;
+                    if (sendShort && !WooProductHtml.Equivalent(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
                     return changes;
                 }
 
@@ -347,36 +464,7 @@ public sealed class WooProductSyncService(
             }
         }
 
-        var differences = new List<string>();
-        if (product.WooLink is not null)
-        {
-            if (NormalizeText(woo.Name) != NormalizeText(payload.name)) differences.Add("tên sản phẩm");
-            if (payload.slug != null && woo.Slug != payload.slug) differences.Add("đường dẫn");
-            if (payload.sku != null && woo.Sku != payload.sku) differences.Add("SKU");
-            if (woo.Status != payload.status) differences.Add("trạng thái xuất bản");
-            if (woo.CatalogVisibility != payload.catalog_visibility) differences.Add("hiển thị");
-            if (ParseMoney(woo.RegularPrice) != regular) differences.Add("giá thông thường");
-            if (discounted ? ParseMoney(woo.SalePrice) != product.SalePrice : !string.IsNullOrEmpty(woo.SalePrice))
-                differences.Add("giá khuyến mãi");
-            if (ParseMoney(woo.Price) != product.SalePrice) differences.Add("giá bán hiện tại");
-            if (woo.ManageStock != payload.manage_stock) differences.Add("quản lý tồn kho");
-            if (payload.manage_stock && woo.StockQuantity != payload.stock_quantity) differences.Add("số lượng tồn");
-            if (!WooProductHtml.Equivalent(woo.Description, payload.description)) differences.Add("mô tả sản phẩm");
-            if (!WooProductHtml.Equivalent(woo.ShortDescription, payload.short_description)) differences.Add("mô tả ngắn");
-            if (!woo.Categories.Select(x => x.Id).ToHashSet().SetEquals(payload.categories.Select(x => x.id)))
-                differences.Add("danh mục");
-            if (brandIds != null && !woo.Brands.Select(x => x.Id).ToHashSet().SetEquals(brandIds))
-                differences.Add("thương hiệu");
-            if (!woo.Tags.Select(x => NormalizeText(x.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                .SetEquals(payload.tags.Select(x => NormalizeText(x.name)))) differences.Add("thẻ sản phẩm");
-            if (woo.Images.Count != payload.images.Length || payload.images.Where((image, i) =>
-                image.Id.HasValue ? image.Id != woo.Images[i].Id : image.Src != woo.Images[i].Src).Any())
-                differences.Add("ảnh sản phẩm hoặc thứ tự ảnh");
-        }
-        if (woo.StockStatus != payload.stock_status)
-            differences.Add($"trạng thái kho yêu cầu {payload.stock_status}, Woo trả về {woo.StockStatus ?? "trống"}");
-        if (product.PublishedAtUtc is { } expected && expected.ToUnixTimeSeconds() != woo.DateCreatedGmt?.ToUnixTimeSeconds())
-            differences.Add($"ngày xuất bản yêu cầu {expected.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy HH:mm:ss}, Woo trả về {woo.DateCreatedGmt?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss") ?? "trống"} (giờ Việt Nam)");
+        var differences = Differences(woo, sendDescription, sendShort);
         await SavePushResultAsync(product, woo, differences.Count == 0, cancellationToken);
         if (differences.Count > 0)
             throw new WooCommerceRequestException($"Woo #{woo.Id} chưa khớp: {string.Join(", ", differences)}. Đối chiếu bản trên Woo trước khi đồng bộ lại.",
@@ -458,7 +546,7 @@ public sealed class WooProductSyncService(
         return [matches[0].Id];
     }
 
-    private async Task<WooProductDto> ReadBackAsync(long id, CancellationToken cancellationToken, bool full = false)
+    private async Task<WooProductDto> ReadBackAsync(long id, CancellationToken cancellationToken, bool full = false, bool strict = false)
     {
         var fields = "id,stock_status,date_created_gmt,date_modified_gmt,price,regular_price,sale_price";
         if (full) fields += ",name,slug,sku,status,catalog_visibility,permalink,manage_stock,stock_quantity,description,short_description,categories,brands,tags,images";
@@ -467,9 +555,23 @@ public sealed class WooProductSyncService(
         request.Headers.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         using var response = await httpClient.SendAsync(request, cancellationToken);
         await EnsureWooSuccessAsync(response, "Kiểm tra sau khi cập nhật", cancellationToken);
-        var stored = await response.Content.ReadFromJsonAsync<WooProductDto>(JsonOptions, cancellationToken);
+        WooProductDto? stored;
+        if (strict)
+        {
+            using var document = await response.Content.ReadFromJsonAsync<JsonDocument>(JsonOptions, cancellationToken);
+            if (document?.RootElement.ValueKind != JsonValueKind.Object ||
+                fields.Split(',').Any(field => field is not ("stock_quantity" or "permalink") &&
+                    (!document.RootElement.TryGetProperty(field, out var value) || value.ValueKind == JsonValueKind.Null)))
+                throw new InvalidOperationException("Woo trả thiếu trường dữ liệu để xác minh.");
+            stored = document.RootElement.Deserialize<WooProductDto>(JsonOptions);
+        }
+        else stored = await response.Content.ReadFromJsonAsync<WooProductDto>(JsonOptions, cancellationToken);
         if (stored is null || stored.Id != id || string.IsNullOrWhiteSpace(stored.StockStatus))
             throw new InvalidOperationException("WooCommerce trả về sản phẩm không hợp lệ.");
+        // An omitted property is not an instruction to clear the field. In particular,
+        // do not send a targeted correction when WordPress returned a partial document.
+        if (full && (stored.Description is null || stored.ShortDescription is null))
+            throw new InvalidOperationException("Thiếu trường mô tả trong phản hồi WooCommerce.");
         return stored;
     }
 
@@ -497,8 +599,10 @@ public sealed class WooProductSyncService(
                 .Include(item => item.CategoryAssignments)
                 .Include(item => item.Images)
                 .SingleAsync(item => item.Id == product.Id, cancellationToken);
-            var changed = current.Availability != product.Availability || current.PublishedAtUtc != requestedDate ||
-                (wasLinked && current.ConcurrencyToken != product.ConcurrencyToken);
+            if (wasLinked && (current.ConcurrencyToken != product.ConcurrencyToken || current.WooLink?.WooProductId != woo.Id))
+                throw new WooCommerceRequestException("Sản phẩm đã thay đổi trong lúc đồng bộ. Hãy tải lại sản phẩm.",
+                    HttpStatusCode.Conflict, "woo_concurrent_update");
+            var changed = current.Availability != product.Availability || current.PublishedAtUtc != requestedDate;
             ApplyPushResult(current, woo, verified && !changed);
             try
             {

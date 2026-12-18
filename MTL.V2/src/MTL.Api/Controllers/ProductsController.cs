@@ -388,7 +388,7 @@ public sealed class ProductsController(
         ApplyProductImages(product, request.Images, request.PrimaryImageUrl);
         await db.SaveChangesAsync(cancellationToken);
 
-        var syncResult = await PushOrMarkFailedAsync(product, cancellationToken);
+        var syncResult = await PushOrMarkFailedAsync(product);
         return CreatedAtAction(nameof(GetById), new { id = product.Id }, ToDetails(syncResult.Product, syncResult.Warning));
     }
 
@@ -426,6 +426,7 @@ public sealed class ProductsController(
             return Conflict(new { message = "SKU đã tồn tại." });
         }
 
+        var beforeEdit = new WooContentBeforeEdit(product.Description, product.ShortDescription);
         var syncBrand = product.Brand != request.Brand || request.SyncBrand;
         product.Sku = normalizedSku;
         product.Name = request.Name.Trim();
@@ -463,7 +464,7 @@ public sealed class ProductsController(
             return ProductConflict(currentProduct);
         }
 
-        var syncResult = await PushOrMarkFailedAsync(product, cancellationToken, syncBrand);
+        var syncResult = await PushOrMarkFailedAsync(product, syncBrand, beforeEdit);
         if (syncResult.Product.ConcurrencyToken != product.ConcurrencyToken)
             return ProductConflict(syncResult.Product);
         return Ok(ToDetails(syncResult.Product, syncResult.Warning));
@@ -483,6 +484,59 @@ public sealed class ProductsController(
         catch (WooCommerceRequestException exception)
         {
             return StatusCode((int)exception.StatusCode, new { message = exception.Message, code = exception.ErrorCode });
+        }
+    }
+
+    [Authorize(Policy = Permissions.ProductsManage)]
+    [HttpGet("{id:guid}/woo-description-check")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<WooDescriptionReport>> CheckDescriptions(Guid id, CancellationToken ct)
+    {
+        var product = await db.Products.AsNoTracking().Include(p => p.WooLink)
+            .SingleOrDefaultAsync(p => p.Id == id && p.CompanyId == currentUser.CompanyId, ct);
+        if (product is null) return NotFound();
+        if (product.WooLink is null) return Conflict(new { message = "Sản phẩm chưa liên kết với Woo." });
+        try
+        {
+            return Ok(await wooSync.CheckDescriptionsAsync(product, ct));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is InvalidOperationException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway,
+                new { message = "Chưa đọc được đủ hai mô tả trên Woo. Kiểm tra kết nối và quyền đọc bản chỉnh sửa." });
+        }
+    }
+
+    // This POST only updates the local verification state. Woo is never written to.
+    [Authorize(Policy = Permissions.ProductsManage)]
+    [HttpPost("{id:guid}/verify-woocommerce")]
+    public async Task<ActionResult<ProductDetails>> VerifyWoo(Guid id, VerifyWooRequest request, CancellationToken ct)
+    {
+        var product = await db.Products.Include(p => p.WooLink).Include(p => p.CategoryAssignments).Include(p => p.Images)
+            .SingleOrDefaultAsync(p => p.Id == id && p.CompanyId == currentUser.CompanyId, ct);
+        if (product is null) return NotFound();
+        if (product.ConcurrencyToken != request.ConcurrencyToken || product.WooLink?.WooProductId != request.WooProductId ||
+            product.SyncState != ProductSyncState.Failed)
+            return ProductConflict(product);
+        try
+        {
+            await wooSync.VerifyLinkedAsync(product, ct);
+            return Ok(ToDetails(product));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Conflict(new { message = "Sản phẩm vừa thay đổi. Mở lại để kiểm tra bản mới." });
+        }
+        catch (WooCommerceRequestException ex) when (ex.ErrorCode == "woo_fields_mismatch")
+        {
+            return Conflict(new { message = ex.Message, code = ex.ErrorCode });
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is InvalidOperationException or HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway,
+                new { message = "Chưa xác minh được đầy đủ thông tin trên Woo. Giữ trạng thái cần kiểm tra." });
         }
     }
 
@@ -740,22 +794,25 @@ public sealed class ProductsController(
 
     private async Task<(Product Product, string? Warning)> PushOrMarkFailedAsync(
         Product product,
-        CancellationToken cancellationToken,
-        bool syncBrand = false)
+        bool syncBrand = false,
+        WooContentBeforeEdit? beforeEdit = null)
     {
+        // Saving to MTL has committed. Finishing or recording the outcome must survive
+        // a disconnected browser. A timeout is an unknown result, not a reason to replay a POST.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
         try
         {
-            await wooSync.PushAsync(product, cancellationToken, syncBrand);
+            await wooSync.PushAsync(product, timeout.Token, syncBrand, beforeEdit);
             db.ChangeTracker.Clear();
-            return (await LoadProductGraphAsync(product.Id, cancellationToken), null);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
+            return (await LoadProductGraphAsync(product.Id, CancellationToken.None), null);
         }
         catch (Exception exception)
         {
-            var reason = exception.Message;
+            using var recovery = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var cancellationToken = recovery.Token;
+            var reason = exception is OperationCanceledException or HttpRequestException
+                ? "Chưa nhận đủ phản hồi từ Woo. Kiểm tra bản đã lưu trước khi thử lại."
+                : exception.Message;
             db.ChangeTracker.Clear();
 
             var persistedProduct = await LoadProductGraphAsync(product.Id, cancellationToken);
@@ -878,6 +935,8 @@ public sealed class ProductsController(
         ProductTagCollection.Deserialize(x.TagsJson),
         x.PublishedAtUtc ?? x.WooLink?.WooCreatedAtUtc ?? x.CreatedAtUtc);
 }
+
+public sealed record VerifyWooRequest(Guid ConcurrencyToken, long WooProductId);
 
 public sealed record QuickProductRequest(Guid ConcurrencyToken, string Field, ProductAvailability? Availability, decimal? SalePrice, DateTimeOffset? PublishedAtUtc);
 

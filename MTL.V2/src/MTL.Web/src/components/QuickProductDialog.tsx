@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { X } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { formatDateTime } from '../lib/displayFormat'
 import type { Product } from '../types'
 import { MoneyInput } from './InvoiceMoneyInput'
+import { ProductSyncProgress } from './ProductSyncProgress'
 
 export type QuickField = 'stock' | 'price' | 'date'
 export type QuickTarget = { products: Product[]; field: QuickField }
@@ -33,12 +34,14 @@ export function QuickProductDialog({ target, close, done }: {
     : field === 'date' ? !date || date === vnTime(item.createdAtUtc) || date > now
     : !Number.isSafeInteger(price) || price <= 0 || price === item.salePrice || price > 999999999999
   const save = useMutation({
+    retry: false,
+    networkMode: 'always',
     mutationFn: async () => {
       const issues: string[] = []
       let count = 0
       const publishedAtUtc = changeDate ? new Date(date + '+07:00').toISOString() : undefined
-      for (const p of targets) {
-        setProgress(n => n + 1)
+      for (const [index, p] of targets.entries()) {
+        setProgress(index + 1)
         try {
           const result = await api.put<{warning?: string}>(`/api/products/${p.id}/quick`, {
             concurrencyToken: p.concurrencyToken, field,
@@ -49,7 +52,7 @@ export function QuickProductDialog({ target, close, done }: {
           if (result.warning) issues.push(`${p.sku || p.name}: ${result.warning}`)
           else count++
         } catch (error) {
-          issues.push(`${p.sku || p.name}: ${error instanceof Error ? error.message : 'Chưa xác nhận được thay đổi'}`)
+          issues.push(`${p.sku || p.name}: ${error instanceof ApiError ? error.message : 'Chưa xác nhận được kết quả. Kiểm tra lại trước khi gửi lần nữa.'}`)
         }
       }
       return {count, issues}
@@ -75,7 +78,10 @@ export function QuickProductDialog({ target, close, done }: {
       </fieldset>
       {!tracked && field === 'stock' && !targets.length && <span>Chọn trạng thái khác để cập nhật sản phẩm.</span>}
       {targets.length > 0 && !tracked && <span>{linked ? `Lưu tại MTL và cập nhật ${linked} sản phẩm trên WooCommerce.` : 'Chỉ lưu tại MTL vì sản phẩm chưa liên kết WooCommerce.'}</span>}
-      {!tracked && <button className="primary-button" disabled={invalid || save.isPending}>{save.isPending ? `Đang lưu ${progress}/${targets.length}…` : linked ? 'Xác nhận và đồng bộ' : 'Lưu tại MTL'}</button>}
+      {save.isPending && <ProductSyncProgress label={progress
+        ? `${targets[progress - 1]?.wooProductId ? 'Đang lưu và đồng bộ Woo' : 'Đang lưu tại MTL'} · Sản phẩm ${progress}/${targets.length}…`
+        : 'Đang chuẩn bị lưu…'} />}
+      {!tracked && <button className="primary-button" aria-busy={save.isPending} disabled={invalid || save.isPending}>{save.isPending ? 'Đang xử lý…' : linked ? 'Xác nhận và đồng bộ' : 'Lưu tại MTL'}</button>}
     </form>
   </dialog>
 }

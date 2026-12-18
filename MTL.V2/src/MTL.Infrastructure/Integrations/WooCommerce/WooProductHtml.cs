@@ -5,6 +5,10 @@ using AngleSharp.Html.Parser;
 
 namespace MTL.Infrastructure.Integrations.WooCommerce;
 
+public sealed record WooDescriptionCheck(bool Matches, string? Reason = null, string? Local = null, string? Remote = null,
+    int? FirstDifference = null, WooPreparationChange? Preparation = null);
+public sealed record WooPreparationChange(int FirstDifference, string Original, string Prepared);
+
 internal static partial class WooProductHtml
 {
     // Imported Flatsome image blocks include a stylesheet per image. Woo can
@@ -51,6 +55,65 @@ internal static partial class WooProductHtml
         return Canonical(stored) == Canonical(expected);
     }
 
+    public static bool MatchesSaved(string? stored, string? local) =>
+        Equivalent(stored, local) || Equivalent(stored, Prepare(local));
+
+    public static WooDescriptionCheck CompareForReview(string? local, string remote)
+    {
+        var original = Canonical(local);
+        var actual = Canonical(remote);
+        if (original == actual) return new(true);
+        var prepared = Prepare(local);
+        if (prepared == local) return Compare(original, actual);
+
+        var expected = Canonical(prepared);
+        var change = Compare(original, expected);
+        var result = Compare(expected, actual);
+        return change.Matches ? result : result with
+        {
+            Preparation = new(change.FirstDifference!.Value, change.Local!, change.Remote!)
+        };
+    }
+
+    // Positions are 1-based Unicode code points in normalized HTML. Return excerpts only.
+    private static WooDescriptionCheck Compare(string expected, string actual)
+    {
+        if (actual == expected) return new(true);
+        var i = 0;
+        while (i < Math.Min(actual.Length, expected.Length) && actual[i] == expected[i]) i++;
+        if (i > 0 && char.IsHighSurrogate(expected[i - 1])) i--;
+        var position = 1;
+        foreach (var _ in expected.AsSpan(0, i).EnumerateRunes()) position++;
+        string? TagAt(string value)
+        {
+            if (i >= value.Length) return null;
+            var start = value.LastIndexOf('<', i);
+            if (start < 0 || (i > 0 && value.LastIndexOf('>', i - 1) > start)) return null;
+            var tag = value.AsSpan(start);
+            if (tag.StartsWith("<img ")) return "img";
+            if (tag.StartsWith("<a ")) return "a";
+            return "html";
+        }
+        var left = TagAt(expected);
+        var right = TagAt(actual);
+        var reason = left == "img" || right == "img" ? "Khác thẻ ảnh hoặc thuộc tính ảnh" :
+            left == "a" || right == "a" ? "Khác thẻ liên kết hoặc thuộc tính" :
+            left != null || right != null ? "Khác thẻ HTML hoặc thuộc tính" :
+            "Khác nội dung chữ hoặc khoảng trắng";
+        string Window(string value)
+        {
+            var from = Math.Max(0, i - 36);
+            var to = Math.Min(value.Length, i + 60);
+            if (from > 0 && char.IsLowSurrogate(value[from])) from--;
+            if (to < value.Length && char.IsLowSurrogate(value[to])) to++;
+            return (from > 0 ? "…" : "") + value[from..to] + (to < value.Length ? "…" : "");
+        }
+        return new(false, reason, Window(expected), Window(actual), position);
+    }
+
+    private static bool PlainBlock(INode? node) => node is IElement element &&
+        element.Attributes.Length == 0 && element.LocalName is "p" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
+
     private static string Canonical(string? html)
     {
         // Parse before decoding entities so literal text like &lt;br&gt; is not
@@ -58,6 +121,13 @@ internal static partial class WooProductHtml
         using var document = new HtmlParser().ParseDocument("");
         var root = document.Body!;
         root.InnerHtml = (html ?? "").Trim().Normalize();
+        // Restrict layout-only indentation to the gap between plain top-level paragraphs
+        // and headings. Preserve spaces between inline elements and inside pre/code.
+        foreach (var node in root.ChildNodes.OfType<IText>().ToArray())
+            if (node.Data.Contains('\n') && node.Data.All(c => c is ' ' or '\t' or '\n') &&
+                PlainBlock(node.PreviousSibling) && PlainBlock(node.NextSibling))
+                root.RemoveChild(node);
+
         foreach (var element in root.QuerySelectorAll("[style]"))
         {
             var value = element.GetAttribute("style")!.Trim();
@@ -67,6 +137,9 @@ internal static partial class WooProductHtml
         foreach (var image in root.QuerySelectorAll("img[src]"))
         {
             image.RemoveAttribute("decoding");
+            // WordPress image loading hints do not change the resource or the caption.
+            if (image.GetAttribute("loading") is "lazy" or "eager") image.RemoveAttribute("loading");
+            if (image.GetAttribute("fetchpriority") is "high" or "low" or "auto") image.RemoveAttribute("fetchpriority");
             if (!IsWordPressSizeSet(image.GetAttribute("src")!, image.GetAttribute("srcset"))) continue;
             image.RemoveAttribute("srcset");
             image.RemoveAttribute("sizes");
@@ -82,7 +155,8 @@ internal static partial class WooProductHtml
                 element.SetAttribute(attr.Name, attr.Value);
             }
         }
-        return root.InnerHtml;
+        // Numeric character references are decoded by the parser, after input normalization.
+        return root.InnerHtml.Normalize();
     }
 
     [GeneratedRegex(@"-[0-9]+x[0-9]+(?=\.[a-zA-Z0-9]+$)")]

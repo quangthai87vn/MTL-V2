@@ -284,7 +284,14 @@ public sealed class ProductUpdateTests
         public Task PushAsync(Guid productId, CancellationToken cancellationToken = default) =>
             throw Failure();
 
-        public Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false) =>
+        public Task VerifyLinkedAsync(Product product, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<WooDescriptionReport> CheckDescriptionsAsync(Product product, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task PushAsync(Product product, CancellationToken cancellationToken = default, bool syncBrand = false,
+            WooContentBeforeEdit? beforeEdit = null) =>
             throw Failure();
 
         public Task DeleteAsync(Guid productId, bool force = false, CancellationToken cancellationToken = default) =>

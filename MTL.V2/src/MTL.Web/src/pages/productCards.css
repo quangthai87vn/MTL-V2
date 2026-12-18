@@ -36,3 +36,27 @@
     .product-bulk-phone .bulk-print-button { padding-inline:8px }
   }
 }
+
+@media screen {
+  .product-sync-progress {
+    display:flex; align-items:center; gap:10px; flex:none; padding:10px 12px;
+    font-size:14px; font-weight:600; line-height:1.45; overflow-wrap:anywhere;
+    color:var(--ink); background:color-mix(in srgb,var(--blue) 8%,var(--surface));
+    border:1px solid color-mix(in srgb,var(--blue) 25%,var(--surface)); border-radius:10px
+  }
+  .product-sync-progress small { display:block; color:var(--muted); font-size:12px; font-weight:500 }
+  .wordpress-editor-head .product-sync-progress { flex-basis:100% }
+  .page-content > .product-sync-progress { margin-bottom:10px }
+  .product-sync-progress > div { min-width:0 }
+  .product-sync-spinner { border-color:color-mix(in srgb,var(--blue) 22%,transparent); border-top-color:var(--blue) }
+  .primary-button .product-sync-spinner { border-color:#ffffff66; border-top-color:white }
+  .product-results button:disabled { cursor:not-allowed }
+  .product-save-notice,.catalog-toast { overflow-wrap:anywhere }
+  .product-save-notice button { flex:none; margin-left:auto }
+  @media (min-height:501px) {
+    .pwa-shell[data-layout=phone] .page-content > :is(.product-sync-progress,.product-save-notice) {
+      position:sticky; top:calc(var(--pwa-top) + 65px); z-index:10
+    }
+    :is(.product-sync-progress,.product-save-notice) + .product-bulk-phone { position:static }
+  }
+}

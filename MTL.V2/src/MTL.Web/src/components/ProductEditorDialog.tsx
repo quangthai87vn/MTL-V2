@@ -1,3 +1,4 @@
+import { WooDescriptionCheck } from './WooDescriptionCheck'
 import {
   AlignCenter,
   AlignLeft,
@@ -35,6 +36,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { api, apiFetch, ApiError } from '../lib/api'
+import { ProductSyncProgress, ProductSyncSpinner } from './ProductSyncProgress'
 import type { MediaItem, MediaPage, ProductDetails, ProductFilterOptions, ProductImage, ProductTag } from '../types'
 
 type ProductEditorDialogProps = {
@@ -117,14 +119,45 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
   const [showPopularTags, setShowPopularTags] = useState(false)
   const [dataTab, setDataTab] = useState<'general' | 'inventory'>('general')
   const [error, setError] = useState('')
+  const [syncWarning, setSyncWarning] = useState('')
   const [saving, setSaving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [verifying, setVerifying] = useState(false)
+  const [verified, setVerified] = useState(false)
+  const checkPanel = useRef<HTMLDivElement>(null)
+  const busy = saving || deleting || verifying
   const [mediaPicker, setMediaPicker] = useState<'featured' | 'gallery' | null>(null)
   const [clientRequestId] = useState(() => product.id || crypto.randomUUID())
 
+  async function verifySaved() {
+    if (busy || !persisted.wooProductId) return
+    setVerifying(true)
+    setError('')
+    try {
+      const result = await api.post<ProductDetails>('/api/products/' + persisted.id + '/verify-woocommerce', {
+        wooProductId: persisted.wooProductId,
+        concurrencyToken: persisted.concurrencyToken,
+      })
+      if (result.syncState !== 'Synced' || result.id !== persisted.id || result.wooProductId !== persisted.wooProductId) {
+        setError('Chưa xác minh được bản đã lưu. Hãy mở lại sản phẩm.')
+        return
+      }
+      setPersisted(result)
+      setSyncWarning('')
+      setVerified(true)
+      void queryClient.invalidateQueries({ queryKey: ['products'] })
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : 'Chưa nhận được kết quả xác minh. Mở lại sản phẩm để kiểm tra.')
+    } finally {
+      setVerifying(false)
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setSaving(true)
+    if (busy) return
+    setSyncWarning('')
+    setVerified(false)
     setError('')
     const form = new FormData(event.currentTarget)
     const regularPrice = nullableNumber(form.get('regularPrice'))
@@ -133,7 +166,6 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
       setDataTab('general')
       setError(regularPrice === null ? 'Nhập giá thông thường. Nếu sản phẩm miễn phí, nhập 0.' :
         'Giá khuyến mãi phải thấp hơn giá thông thường. Để trống nếu không giảm giá.')
-      setSaving(false)
       return
     }
     const brand = String(form.get('brand') ?? '').trim() || null
@@ -171,6 +203,7 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
       clientRequestId: isEditing ? null : clientRequestId,
     }
 
+    setSaving(true)
     try {
       let savedProduct: ProductDetails
       if (isEditing) {
@@ -189,22 +222,26 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
       }
       if (isEditing && (savedProduct.syncWarning || savedProduct.syncState !== 'Synced')) {
         setPersisted(savedProduct)
-        setError(`Đã lưu tại MTL. ${savedProduct.syncWarning || 'Chưa xác nhận được dữ liệu trên WooCommerce.'}`)
+        setSyncWarning(`Đã lưu tại MTL. ${savedProduct.syncWarning || 'Chưa xác nhận được dữ liệu trên WooCommerce.'}`)
         void queryClient.invalidateQueries({ queryKey: ['products'] })
         void queryClient.invalidateQueries({ queryKey: ['product-filter-options'] })
         return
       }
       onSaved(savedProduct, isEditing)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Không thể lưu sản phẩm.')
+      setError(reason instanceof ApiError ? reason.message :
+        'Chưa xác nhận được kết quả lưu. Kiểm tra sản phẩm tại MTL và Woo trước khi gửi lại.')
     } finally {
       setSaving(false)
     }
   }
 
   async function remove() {
+    if (busy) return
     if (!window.confirm(`Đưa “${product.name}” vào thùng rác trên WooCommerce và xóa khỏi MTL.V2?`)) return
     setDeleting(true)
+    setSyncWarning('')
+    setVerified(false)
     setError('')
     try {
       await api.delete(`/api/products/${product.id}`)
@@ -282,19 +319,27 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
     })
   }
 
-  return <div className="modal-backdrop product-editor-backdrop" onMouseDown={onClose}>
+  return <div className="modal-backdrop product-editor-backdrop" onMouseDown={busy ? undefined : onClose}>
     <form className="product-editor-modal wordpress-editor" role="dialog" aria-modal="true" aria-labelledby="product-editor-title" onSubmit={submit} onMouseDown={(event) => event.stopPropagation()}>
       <header className="product-editor-head wordpress-editor-head">
         <h2 id="product-editor-title">{isEditing ? 'Chỉnh sửa sản phẩm' : 'Thêm sản phẩm mới'}</h2>
         <div className="editor-head-actions">
           {product.wooPermalink && <a className="secondary-button" href={product.wooPermalink} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Xem sản phẩm</a>}
-          <button type="submit" className="primary-button" disabled={saving || deleting}><Save size={17} /> {saving ? 'Đang lưu…' : isEditing ? 'Cập nhật' : 'Đăng sản phẩm'}</button>
-          <button type="button" className="secondary-button editor-close" disabled={saving || deleting} onClick={onClose}>Đóng</button>
+          <button type="submit" className="primary-button" disabled={busy} aria-busy={saving}>{saving ? <ProductSyncSpinner /> : <Save size={17} />} {saving ? 'Đang lưu…' : isEditing ? 'Cập nhật' : 'Đăng sản phẩm'}</button>
+          <button type="button" className="secondary-button editor-close" disabled={busy} onClick={onClose}>Đóng</button>
         </div>
+        {busy && <ProductSyncProgress label={verifying ? 'Đang xác minh bản đã lưu. Chỉ đọc từ Woo…' : saving ? 'Đang lưu tại MTL và đồng bộ với WooCommerce…' : 'Đang chuyển sản phẩm vào thùng rác…'} />}
+        {verified && <div role="status" className="editor-alert woo-verified">Đã xác minh bản đã lưu tại MTL. Không ghi lên Woo. Thay đổi chưa lưu trong biểu mẫu vẫn được giữ.</div>}
+        {syncWarning && !busy && <div role="alert" className="form-warning editor-alert">{syncWarning}
+          {persisted.wooProductId && persisted.syncState === 'Failed' && <button type="button" className="woo-jump" onClick={() => {
+            checkPanel.current?.scrollIntoView({ block: 'center' })
+            checkPanel.current?.querySelector('button')?.focus({ preventScroll: true })
+          }}>Xem phần đối chiếu</button>}
+        </div>}
         {error && <div role="alert" className="form-alert editor-alert">{error}</div>}
       </header>
 
-      <div className="product-editor-grid wordpress-editor-grid">
+      <div className="product-editor-grid wordpress-editor-grid" inert={busy}>
         <main className="product-editor-main">
           <section className="editor-title-block">
             <input className="wordpress-title-input" name="name" value={title} onChange={(event) => { const nextTitle = event.target.value; setTitle(nextTitle); if (!isEditing && slug === createSeoSlug(title)) setSlug(createSeoSlug(nextTitle)) }} required autoFocus placeholder="Tên sản phẩm" aria-label="Tên sản phẩm" />
@@ -362,9 +407,14 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
                 <input type="datetime-local" value={publishedAt} onChange={(event) => setPublishedAt(event.target.value)} aria-label="Ngày giờ xuất bản" />
               </label>
             </div>
-            <div className="woo-editor-state"><span className={persisted.syncState === 'Synced' ? 'connected' : ''} /><div><strong>{persisted.wooProductId ? `Woo #${persisted.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{persisted.syncState === 'Failed' ? 'Đồng bộ lỗi · Kiểm tra lại trên Woo' : persisted.syncState === 'Synced' ? 'Lần đồng bộ trước thành công' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
+            <div className="woo-editor-state"><span className={!busy && persisted.syncState === 'Synced' ? 'connected' : ''} /><div><strong>{persisted.wooProductId ? `Woo #${persisted.wooProductId}` : 'Chưa có trên Woo'}</strong><small>{busy ? 'Đang xử lý…' : persisted.syncState === 'Failed' ? 'Đồng bộ lỗi · Kiểm tra lại trên Woo' : persisted.syncState === 'Synced' ? 'Lần đồng bộ trước thành công' : 'Sẽ đồng bộ khi lưu'}</small></div></div>
+            {isEditing && !busy && persisted.wooProductId && persisted.syncState === 'Failed' &&
+              <div ref={checkPanel}>
+                <WooDescriptionCheck key={persisted.concurrencyToken} id={persisted.id} wooId={persisted.wooProductId}
+                  token={persisted.concurrencyToken} onVerify={() => void verifySaved()} />
+              </div>}
             {isEditing && <div className="publish-actions">
-              <button type="button" className="publish-trash" onClick={() => void remove()} disabled={saving || deleting}><Trash2 size={15} /> {deleting ? 'Đang xóa…' : 'Bỏ vào thùng rác'}</button>
+              <button type="button" className="publish-trash" onClick={() => void remove()} disabled={busy}><Trash2 size={15} /> {deleting ? 'Đang xóa…' : 'Bỏ vào thùng rác'}</button>
             </div>}
           </EditorSideCard>
 

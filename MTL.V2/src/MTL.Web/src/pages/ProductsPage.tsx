@@ -30,7 +30,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 import { QuickProductDialog, type QuickField, type QuickTarget } from '../components/QuickProductDialog'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -38,17 +38,31 @@ import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { ProductEditorDialog } from '../components/ProductEditorDialog'
 import { ProductLabelPrintDialog } from '../components/ProductLabelPrintDialog'
 import { StatusBadge } from '../components/StatusBadge'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
+import { ProductSyncProgress, ProductSyncSpinner } from '../components/ProductSyncProgress'
 import type { BulkProductResult, PagedResult, Product, ProductDetails, ProductFilterOptions } from '../types'
 
 
 type ViewMode = 'grid' | 'card'
 type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 
+type CatalogTask =
+  | { kind: 'pull' }
+  | { kind: 'push'; product: Product }
+  | { kind: 'bulk'; action: string; ids: string[] }
+
+function taskLabel(task: CatalogTask) {
+  if (task.kind === 'pull') return 'Đang lấy danh mục từ WooCommerce…'
+  if (task.kind === 'push') return `Đang đồng bộ với WooCommerce · ${task.product.name}`
+  const operation = task.action === 'push' ? 'đồng bộ' : task.action === 'draft' ? 'chuyển sang bản nháp'
+    : task.action === 'publish' ? 'đăng bán' : 'chuyển vào thùng rác'
+  return `Đang ${operation} ${task.ids.length} sản phẩm trên WooCommerce…`
+}
+
 export function ProductsPage() {
   const launch = useMobileLaunch()
   const initialSku = launch && 'sku' in launch ? launch.sku : ''
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const [search, setSearch] = useState(initialSku)
   const [scanning, setScanning] = useState(false)
   const [scannedSku, setScannedSku] = useState(initialSku)
@@ -112,26 +126,71 @@ export function ProductsPage() {
     staleTime: 5 * 60 * 1000,
   })
 
-  const syncMutation = useMutation({
-    mutationFn: () => api.post('/api/integrations/woocommerce/sync/products'),
-    onSuccess: () => {
+  function clearNotices() {
+    setSaveNotice('')
+    setSaveWarning('')
+  }
+
+  // Observe writes on the existing QueryClient even after switching tabs and coming back.
+  const mutationKey = ['catalog-sync', user?.companyId, user?.id]
+  const [running] = useMutationState({
+    filters: { mutationKey, status: 'pending' },
+    select: mutation => mutation.state.variables as CatalogTask,
+  })
+  const catalog = useMutation({
+    mutationKey,
+    retry: false,
+    networkMode: 'always',
+    onMutate: clearNotices,
+    mutationFn: async (task: CatalogTask) => {
+      if (task.kind === 'pull') {
+        const result = await api.post<{ processed: number; errors: string[] }>('/api/integrations/woocommerce/sync/products')
+        const message = `Đã lấy ${result.processed} sản phẩm từ WooCommerce.`
+        // The pull can skip pending local changes. Never announce full success for HTTP 200 alone.
+        const refs = result.errors.slice(0, 5).map(e => e.match(/^Woo (?:#|product )([0-9]+)/)?.[1]).filter(Boolean)
+        const warning = result.errors.length ? `${result.errors.length} mục cần kiểm tra.${refs.length ? ' Mã Woo · ' + refs.join(', ') : ''}` : ''
+        return { message, warning }
+      }
+      if (task.kind === 'push') {
+        const result = await api.post<{ message: string }>(`/api/products/${task.product.id}/push-to-woocommerce`)
+        return { message: result.message, warning: '' }
+      }
+      const result = await api.post<BulkProductResult>('/api/products/bulk', { productIds: task.ids, action: task.action })
+      const message = `Đã xử lý ${result.processed}/${task.ids.length} sản phẩm.`
+      const failed = result.errors.slice(0, 5).map(e => selectedProductsRef.current.get(e.split(':')[0]!)?.name).filter(Boolean)
+      const warning = result.failed ? `${result.failed} sản phẩm lỗi. ${failed.join(' · ')}` : ''
+      return { message, warning }
+    },
+    onSuccess: ({message, warning}, task) => {
+      if (task.kind === 'bulk') clearSelection()
+      if (warning) setSaveWarning(message + ' ' + warning)
+      else setSaveNotice(message)
+    },
+    onError: (reason, task) => {
+      const message = reason instanceof ApiError ? reason.message :
+        'Chưa nhận được kết quả. Kiểm tra MTL và WooCommerce trước khi gửi lại.'
+      setSaveWarning(task.kind === 'push' ? `${task.product.name} · ${message}` : message)
+    },
+    onSettled: () => {
+      // Errors can also follow a partial write. Refresh the list and error counts in either case.
       void queryClient.invalidateQueries({ queryKey: ['products'] })
       void queryClient.invalidateQueries({ queryKey: ['product-filter-options'] })
     },
   })
-  const pushMutation = useMutation({
-    mutationFn: (id: string) => api.post(`/api/products/${id}/push-to-woocommerce`),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['products'] }),
-  })
-  const bulkMutation = useMutation({
-    mutationFn: ({action, ids}: {action: string; ids: string[]}) => api.post<BulkProductResult>('/api/products/bulk', { productIds: ids, action }),
-    onSuccess: () => {
-      selectedProductsRef.current.clear()
-      setSelectedIds(new Set())
-      void queryClient.invalidateQueries({ queryKey: ['products'] })
-      void queryClient.invalidateQueries({ queryKey: ['product-filter-options'] })
-    },
-  })
+  const task = catalog.isPending ? catalog.variables : running
+  const pendingIds = task && new Set(task.kind === 'pull' ? [] : task.kind === 'push' ? [task.product.id] : task.ids)
+  const busy = Boolean(task || editorProductId || quick)
+
+  function startTask(next: CatalogTask) {
+    // Also guard a second click before React has painted the disabled controls.
+    if (!busy && !queryClient.isMutating({ mutationKey })) catalog.mutate(next)
+  }
+
+  function openEditor(id: string) {
+    if (busy) return
+    clearNotices()
+    setEditorProductId(id)
+  }
 
   const total = query.data?.total ?? 0
   const loadingProducts = query.isLoading || search.trim() !== deferredSearch || Boolean(scannedSku && query.isFetching)
@@ -250,16 +309,17 @@ export function ProductsPage() {
   }
 
   function runBulk(action: string) {
+    if (busy) return
     if (action === 'stock') {
       setQuick({ products: Array.from(selectedProductsRef.current.values()), field: 'stock' })
       return
     }
     if (action === 'trash' && !window.confirm(`Đưa ${selectedIds.size} sản phẩm vào thùng rác trên WooCommerce?`)) return
-    bulkMutation.mutate({action, ids:[...selectedIds]})
+    startTask({kind: 'bulk', action, ids:[...selectedIds]})
   }
 
   const bulkBar = hasPermission('products.manage') && selectedIds.size > 0 &&
-    <BulkActionBar count={selectedIds.size} pending={bulkMutation.isPending} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />
+    <BulkActionBar count={selectedIds.size} pending={busy} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />
 
   return (
     <>
@@ -268,13 +328,13 @@ export function ProductsPage() {
           <header><h2>Thao tác khác</h2><button className="icon-button" aria-label="Đóng" onClick={() => setMore(null)}><X size={18}/></button></header>
           <strong>{more.name}</strong>
           {hasPermission('woocommerce.manage') && <button className="secondary-button" onClick={() => {
-            if (window.confirm('Đẩy toàn bộ dữ liệu sản phẩm lên WooCommerce?')) { pushMutation.mutate(more.id); setMore(null) }
+            if (!busy && window.confirm('Đẩy toàn bộ dữ liệu sản phẩm lên WooCommerce?')) { startTask({kind: 'push', product: more}); setMore(null) }
           }}>Đồng bộ lại WooCommerce</button>}
           {hasPermission('products.manage') && <>
-            <button className="secondary-button" onClick={() => { setEditorProductId('copy:' + more.id); setMore(null) }}>Nhân bản thành bản nháp</button>
+            <button className="secondary-button" onClick={() => { openEditor('copy:' + more.id); setMore(null) }}>Nhân bản thành bản nháp</button>
             {['draft','trash'].map(action => <button key={action} className={'secondary-button' + (action === 'trash' ? ' danger' : '')} onClick={() => {
               if (!window.confirm(action === 'trash' ? 'Đưa sản phẩm này vào thùng rác trên MTL và WooCommerce?' : 'Ngừng bán và chuyển sản phẩm sang bản nháp trên WooCommerce?')) return
-              bulkMutation.mutate({action, ids: [more.id]})
+              startTask({kind: 'bulk', action, ids: [more.id]})
               setMore(null)
             }}>{action === 'trash' ? 'Đưa vào thùng rác' : 'Ngừng bán · Chuyển bản nháp'}</button>)}
           </>}
@@ -300,18 +360,19 @@ export function ProductsPage() {
         description=""
         actions={
           <>
-            {hasPermission('woocommerce.manage') && <button className="secondary-button" aria-label="Lấy từ Woo" onClick={() => syncMutation.mutate()} disabled={syncMutation.isPending}><DownloadCloud size={18} /> {!phone && (syncMutation.isPending ? 'Đang đồng bộ…' : 'Lấy từ Woo')}</button>}
+            {hasPermission('woocommerce.manage') && <button className="secondary-button" aria-label="Lấy từ Woo" aria-busy={task?.kind === 'pull'} onClick={() => startTask({kind: 'pull'})} disabled={busy}>
+              {task?.kind === 'pull' ? <ProductSyncSpinner /> : <DownloadCloud size={18} />}{!phone && ' Lấy từ Woo'}
+            </button>}
             {hasPermission('products.manage') && <button type="button" aria-label="Thêm sản phẩm" title="Thêm sản phẩm"
-              className="primary-button" onClick={() => setEditorProductId('new')}><Plus size={18} />{!phone && ' Thêm sản phẩm'}</button>}
+              className="primary-button" disabled={busy} onClick={() => openEditor('new')}><Plus size={18} />{!phone && ' Thêm sản phẩm'}</button>}
           </>
         }
       />
 
-      {(syncMutation.isError || pushMutation.isError || bulkMutation.isError || query.isError || filterOptionsQuery.isError) && <div className="form-alert">{(syncMutation.error ?? pushMutation.error ?? bulkMutation.error ?? query.error ?? filterOptionsQuery.error)?.message}</div>}
+      {task && <ProductSyncProgress label={taskLabel(task)} />}
+      {(query.isError || filterOptionsQuery.isError) && <div className="form-alert">{(query.error ?? filterOptionsQuery.error)?.message}</div>}
       {saveNotice && <div role="status" className="form-success catalog-toast">{saveNotice}</div>}
       {saveWarning && <div role="alert" className="form-warning product-save-notice">{saveWarning}<button className="icon-button" aria-label="Đóng cảnh báo" onClick={() => setSaveWarning('')}><X size={16}/></button></div>}
-      {bulkMutation.data && <div className={bulkMutation.data.failed ? 'form-alert' : 'form-success'}>Đã xử lý {bulkMutation.data.processed} sản phẩm{bulkMutation.data.failed ? `, ${bulkMutation.data.failed} sản phẩm lỗi.` : ' thành công.'}</div>}
-
       {phone && bulkBar}
       <section className="panel product-browser">
         {!phone && <>
@@ -358,8 +419,8 @@ export function ProductsPage() {
 
         <div className="product-results" key={JSON.stringify([viewMode, page, pageSize, deferredSearch, stock, status, syncState, category, brand, warning, sort])}>
           {viewMode === 'grid'
-            ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={loadingProducts} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={setEditorProductId} onMore={setMore} />
-            : <ProductCards onPrint={p => setLabelProducts([p])} onQuick={openQuick} products={query.data?.items ?? []} isLoading={loadingProducts} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={setEditorProductId} onMore={setMore} onResetFilters={resetFilters} />}
+            ? <ProductTable onQuick={openQuick} products={query.data?.items ?? []} isLoading={loadingProducts} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onTogglePage={togglePageSelection} onEdit={openEditor} pendingIds={pendingIds} onMore={setMore} />
+            : <ProductCards onPrint={p => setLabelProducts([p])} onQuick={openQuick} products={query.data?.items ?? []} isLoading={loadingProducts} canPush={hasPermission('woocommerce.manage')} canEdit={hasPermission('products.manage')} selectedIds={selectedIds} onToggle={toggleSelection} onEdit={openEditor} pendingIds={pendingIds} onMore={setMore} onResetFilters={resetFilters} />}
 
           {!loadingProducts && query.data?.items.length === 0 && viewMode === 'grid' && <EmptyProducts onResetFilters={resetFilters} />}
         </div>
@@ -385,9 +446,9 @@ export function ProductsPage() {
         onSaved={(savedProduct: ProductDetails, wasEditing: boolean) => {
           setEditorProductId(null)
           setPage(1)
-          if (savedProduct.syncWarning) {
+          if (savedProduct.syncWarning || savedProduct.syncState !== 'Synced') {
             setSaveNotice('')
-            setSaveWarning(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2. ${savedProduct.syncWarning}`)
+            setSaveWarning(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2. ${savedProduct.syncWarning || 'Chưa xác nhận được đồng bộ với WooCommerce.'}`)
           } else {
             setSaveWarning('')
             setSaveNotice(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2 · WooCommerce — ${syncLabel(savedProduct.syncState)}`)
@@ -406,26 +467,27 @@ function FilterSelect({ label, value, onChange, children }: { label: string; val
   return <label className="sales-filter-field"><span>{label}</span><span className="sales-filter"><select value={value} onChange={(event) => onChange(event.target.value)}>{children}</select><ChevronDown size={15} /></span></label>
 }
 
-function ProductTable({ onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onTogglePage, onEdit, onMore }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onTogglePage: (products: Product[]) => void; onEdit: (id: string) => void; onMore: (product: Product) => void }) {
+function ProductTable({ onQuick, products, isLoading, canPush, canEdit, pendingIds, selectedIds, onToggle, onTogglePage, onEdit, onMore }: { onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; pendingIds?: Set<string>; selectedIds: Set<string>; onToggle: (id: string) => void; onTogglePage: (products: Product[]) => void; onEdit: (id: string) => void; onMore: (product: Product) => void }) {
+  const locked = Boolean(pendingIds)
   const allSelected = products.length > 0 && products.every((product) => selectedIds.has(product.id))
   const exceedsLimit = new Set([...selectedIds, ...products.map(p => p.id)]).size > 100
-  return <table className="data-table product-table wordpress-product-table"><thead><tr><th className="select-column"><input type="checkbox" checked={allSelected} disabled={!canEdit || products.length === 0 || exceedsLimit} title={exceedsLimit ? "Chọn tối đa 100 sản phẩm mỗi lượt" : undefined} onChange={() => onTogglePage(products)} aria-label="Chọn tất cả sản phẩm trang này" /></th><th>Tên sản phẩm</th><th>SKU</th><th>Tồn kho</th><th>Giá</th><th>Danh mục</th><th>Thẻ</th><th>Thương hiệu</th><th>Xuất bản</th><th>Đồng bộ</th><th>Thao tác</th></tr></thead><tbody>
+  return <table className="data-table product-table wordpress-product-table"><thead><tr><th className="select-column"><input type="checkbox" checked={allSelected} disabled={locked || !canEdit || products.length === 0 || exceedsLimit} title={exceedsLimit ? "Chọn tối đa 100 sản phẩm mỗi lượt" : undefined} onChange={() => onTogglePage(products)} aria-label="Chọn tất cả sản phẩm trang này" /></th><th>Tên sản phẩm</th><th>SKU</th><th>Tồn kho</th><th>Giá</th><th>Danh mục</th><th>Thẻ</th><th>Thương hiệu</th><th>Xuất bản</th><th>Đồng bộ</th><th>Thao tác</th></tr></thead><tbody>
     {isLoading && <tr><td colSpan={11} className="empty-cell"><RefreshCw className="spin" /> Đang tải dữ liệu…</td></tr>}
     {!isLoading && products.map((product) => {
       const outOfStock = product.availability === 'OutOfStock'
       const onBackorder = product.availability === 'OnBackorder'
       return <tr key={product.id} className={`product-row${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}`}>
-        <td className="select-column"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={!canEdit} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /></td>
-        <td><div className="product-cell"><ProductThumbnail product={product} canEdit={canEdit} onEdit={onEdit} /><span className="product-identity"><button type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit}>{product.name}</button><small>{product.slug ? `/${product.slug}` : 'Chưa có đường dẫn'}</small><ProductWarnings product={product} /></span></div></td>
+        <td className="select-column"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={locked || !canEdit} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /></td>
+        <td><div className="product-cell"><ProductThumbnail product={product} canEdit={canEdit} locked={locked} onEdit={onEdit} /><span className="product-identity"><button type="button" onClick={() => canEdit && onEdit(product.id)} disabled={locked || !canEdit}>{product.name}</button><small>{product.slug ? `/${product.slug}` : 'Chưa có đường dẫn'}</small><ProductWarnings product={product} /></span></div></td>
         <td data-label="SKU" className="product-sku">{product.sku || '—'}</td>
-        <td data-label="Tồn kho"><button className="catalog-edit" disabled={!canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
-        <td data-label="Giá"><button className="catalog-edit sale-price" disabled={!canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
+        <td data-label="Tồn kho"><button className="catalog-edit" disabled={locked || !canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
+        <td data-label="Giá"><button className="catalog-edit sale-price" disabled={locked || !canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
         <td data-label="Danh mục"><ProductTaxonomy values={product.categoryNames?.length ? product.categoryNames : product.categoryName ? [product.categoryName] : []} empty="Chưa phân loại" /></td>
         <td data-label="Thẻ"><ProductTaxonomy values={(product.tags ?? []).map((tag) => tag.name)} empty="—" compact /></td>
         <td data-label="Thương hiệu">{product.brand || '—'}</td>
-        <td data-label="Xuất bản"><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
-        <td data-label="Đồng bộ"><StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge></td>
-        <td><div className="product-row-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
+        <td data-label="Xuất bản"><StatusBadge tone={product.status === 'Active' ? 'success' : 'neutral'}>{statusLabel(product.status)}</StatusBadge><button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={locked || !canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button></td>
+        <td data-label="Đồng bộ"><SyncBadge product={product} pending={pendingIds?.has(product.id)} /></td>
+        <td><div className="product-row-actions"><MarketingLink product={product.id}/>{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={17} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" disabled={locked} onClick={() => onEdit(product.id)}><Pencil size={17} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" disabled={locked} onClick={() => onMore(product)}><Ellipsis size={17}/></button>}</div></td>
       </tr>
     })}
   </tbody></table>
@@ -437,8 +499,9 @@ function ProductTaxonomy({ values, empty, compact = false }: { values: string[];
   return <div className={`product-taxonomy${compact ? ' compact' : ''}`}>{visible.map((value) => <span key={value}>{value}</span>)}{values.length > visible.length && <small>+{values.length - visible.length}</small>}</div>
 }
 
-function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit, selectedIds, onToggle, onEdit, onMore, onResetFilters }: { onPrint: (p: Product) => void; onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onMore: (product: Product) => void; onResetFilters: () => void }) {
+function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit, pendingIds, selectedIds, onToggle, onEdit, onMore, onResetFilters }: { onPrint: (p: Product) => void; onQuick: (product: Product, field: QuickField) => void; products: Product[]; isLoading: boolean; canPush: boolean; canEdit: boolean; pendingIds?: Set<string>; selectedIds: Set<string>; onToggle: (id: string) => void; onEdit: (id: string) => void; onMore: (product: Product) => void; onResetFilters: () => void }) {
   const phone = usePhoneLayout()
+  const locked = Boolean(pendingIds)
   if (isLoading) return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{Array.from({ length: 12 }, (_, index) => <div className="product-card skeleton-card" key={index} />)}</div>
   if (products.length === 0) return <EmptyProducts onResetFilters={onResetFilters} />
 
@@ -447,47 +510,54 @@ function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit,
     const onBackorder = product.availability === 'OnBackorder'
     const summary = phone && canEdit ? compactProductSummary(product.name) : null
     const details = <>
-      <button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button>
-      <span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span>
+      <button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={locked || !canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button>
+      <SyncBadge product={product} compact pending={pendingIds?.has(product.id)} />
     </>
     return <article className={`product-card${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}${selectedIds.has(product.id) ? ' is-selected' : ''}`} key={product.id}>
-      {canEdit && <label className="card-selector"><input type="checkbox" checked={selectedIds.has(product.id)} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /><span><CheckSquare size={15} /></span></label>}
-      {canEdit ? <button type="button" className="product-card-media product-media-edit" onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">
+      {canEdit && <label className="card-selector"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={locked} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /><span><CheckSquare size={15} /></span></label>}
+      {canEdit ? <button type="button" className="product-card-media product-media-edit" disabled={locked} onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
       </button> : product.wooPermalink ? <a className="product-card-media" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở sản phẩm trên website">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
       </a> : <div className="product-card-media">
         {product.primaryImageUrl ? <img src={product.primaryImageUrl} alt={product.name} loading="lazy" /> : <div className="product-image-fallback"><PackageOpen size={34} /><span>Chưa có ảnh</span></div>}
       </div>}
-      <button className="catalog-edit catalog-stock" title="Sửa trạng thái kho" disabled={!canEdit} onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} compact /></button>
+      <button className="catalog-edit catalog-stock" title="Sửa trạng thái kho" disabled={locked || !canEdit} onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} compact /></button>
       {product.status !== 'Active' && <span className="card-status">{statusLabel(product.status)}</span>}
       <div className="product-card-body">
         <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><span>{product.sku || (phone ? 'Thiếu SKU' : '')}</span></div>
         <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)}
-          disabled={!canEdit} title={product.name} aria-label={summary ? product.name : undefined}>
+          disabled={locked || !canEdit} title={product.name} aria-label={summary ? product.name : undefined}>
           {summary ? <>{summary.model}<span className="catalog-specs">{summary.specs}</span></> : product.name}
         </button>
         <ProductWarnings product={product} />
-        <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={!canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
+        <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={locked || !canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
         {phone && <div className="phone-product-details">{details}</div>}
       </div>
       <footer className="product-card-footer">{!phone && details}<span className="card-actions">
         {canEdit && phone && <button type="button" className="catalog-print" title="In tem" onClick={() => onPrint(product)}>
           <Printer size={18} aria-hidden="true"/> In tem
         </button>}
-        {!phone && <MarketingLink product={product.id}/>}{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
+        {!phone && <MarketingLink product={product.id}/>}{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" disabled={locked} onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" disabled={locked} onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }
 
-function ProductThumbnail({ product, canEdit, onEdit }: { product: Product; canEdit: boolean; onEdit: (id: string) => void }) {
+function ProductThumbnail({ product, canEdit, locked, onEdit }: { product: Product; canEdit: boolean; locked: boolean; onEdit: (id: string) => void }) {
   const content = product.primaryImageUrl ? <img src={product.primaryImageUrl} alt="" loading="lazy" /> : <PackageOpen size={19} />
   if (canEdit) {
-    return <button type="button" className="product-thumb product-media-edit" onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">{content}</button>
+    return <button type="button" className="product-thumb product-media-edit" disabled={locked} onClick={() => onEdit(product.id)} aria-label={`Sửa ${product.name}`} title="Nhấp vào ảnh để sửa sản phẩm">{content}</button>
   }
   return product.wooPermalink
     ? <a className="product-thumb" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website">{content}</a>
     : <span className="product-thumb">{content}</span>
+}
+
+function SyncBadge({product, pending, compact}: {product: Product; pending?: boolean; compact?: boolean}) {
+  if (pending) return <span role="img" title="Đang xử lý" aria-label="Đang xử lý"><ProductSyncSpinner /></span>
+  return <span title={syncLabel(product.syncState)}>{compact && product.syncState === 'Synced'
+    ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/>
+    : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span>
 }
 
 function ProductWarnings({ product }: { product: Product }) {
