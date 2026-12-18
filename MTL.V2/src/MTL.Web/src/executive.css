@@ -1,0 +1,82 @@
+.pwa-report-screen {position:fixed;inset:var(--pwa-top) 0 var(--pwa-tabs);overflow:auto;overscroll-behavior:contain;z-index:12;background:#f4f6fa;padding:12px max(12px,env(safe-area-inset-right)) 28px max(12px,env(safe-area-inset-left))}
+.pwa-report-screen .reports-page {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:0;min-width:0}
+.er-heading select {width:auto;max-width:52%;border:1px solid #dce4ee;background:white;border-radius:10px;padding:8px;min-height:42px;color:#162d4a;font-weight:600}
+.er,.er-dialog,.er-box {font-size:14px;color:#142e4e;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
+.er,.er-body,.er-cards,.er-why {display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.er-cards {grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr))}
+.er-body {grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:start}
+.er-chart {grid-area:1/2/3/3}
+.er-box,.er-dialog {padding:18px;background:white;border:1px solid #dde5ef;border-radius:16px;box-shadow:0 2px 5px #16396305;text-align:left}
+.er h2,.er-box h2,.er-dialog h2 {font-size:17px;line-height:1.35;letter-spacing:-.3px;margin:0;color:#102944}
+.er small,.er-dialog small,.er-box small {display:block;font-size:12px;line-height:1.45;color:#526784}
+.er-between,.er-row,.er-actions,.er-refresh {display:flex;align-items:center;gap:8px}
+.er-between {justify-content:space-between;flex-wrap:wrap}
+.er-cards button {position:relative;font-weight:500}
+.er-cards button svg {position:absolute;top:16px;right:12px;color:#71829a}
+.er-cards button strong {display:block;font-size:clamp(18px,1.8vw,29px);margin:9px 0 4px;letter-spacing:-.5px}
+.er-row,.er-refresh,.er-link,.er-actions button,.er-pair button {padding:0;border:0;background:none;color:inherit;font:inherit}
+.er-link,.er-actions button,.er-actions a,.er-refresh {color:#1754a0;font-size:14px;min-height:38px;font-weight:600;justify-self:start}
+.er-refresh {font-size:12px;min-height:28px;color:#526784}
+.er-dialog,.er-box {--blue-er:#1961b9}
+:is(.er,.er-box) .red {color:#c31a36}
+:is(.er,.er-box) .green {color:#04795d}
+.er .blue {color:var(--blue-er)}
+.er .purple {color:#7141bf}
+.er-tag {background:#e3f7f0;color:#057359;font-size:12px;font-weight:650;border-radius:7px;padding:5px 8px}
+.er-row {width:100%;text-align:left;padding:12px 0;min-height:55px}
+.er-row+.er-row,.er-item,.er-why {border-top:1px solid #e7edf4}
+.er-item {padding:12px 0;line-height:1.65}
+.er-row span {flex:1}
+.er-row b {max-width:49%}
+.er-row>svg {color:#72829a}
+.er-row i {display:grid;place-items:center;background:color-mix(in srgb,currentColor 8%,white);width:34px;height:34px;flex:none;border-radius:10px}
+.er-row:hover,.er-cards button:enabled:hover {background:#f7faff}
+.er-plot {display:flex;overflow-x:auto;text-align:center;margin:16px 0}
+.er-plot>div {flex:1;min-width:54px}
+.er-pair {height:185px;display:flex;justify-content:center;background:linear-gradient(#bdcad9,#bdcad9) no-repeat;background-size:100% 1px}
+.er-pair button {position:relative;width:26px}
+.er-pair i {position:absolute;left:9%;width:82%;background:#2868b4;border-radius:4px 4px 0 0}
+.er-pair button+button i {background:#079877}
+.er-pair button:hover i {opacity:.75}
+.er-plot small {padding-top:6px}
+.er-why {padding:15px 0;grid-template-columns:repeat(2,minmax(0,1fr));color:#546780}
+.er-why b {display:block;color:#142e4e;padding-top:4px;font-size:16px}
+.er-dialog {margin:auto;width:min(600px,96vw);max-height:86dvh;overscroll-behavior:contain}
+.er-dialog::backdrop {background:#0c213864}
+.er-dialog h2 {margin:10px 0 4px}
+.er-total {border-radius:8px;background:#eaf3ff;padding:12px;margin:12px 0}
+.er-actions {flex-wrap:wrap;gap:16px}
+.er-box input {width:165px;padding:10px;font-size:16px;border-radius:8px;border:1px solid #becdde}
+@media(max-width:900px) {
+  .er-body,.er-cards,.er {gap:10px}
+  .er-body {grid-template-columns:minmax(0,1fr)}
+  .er-chart {grid-area:auto}
+  .er-cards {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .er-box,.er-dialog {padding:13px}
+  .er-cards button {font-size:13px;padding:12px 10px}
+  .er-cards button strong {font-size:clamp(15px,4.6vw,22px)}
+  .er-cards button svg {right:7px;top:12px}
+  .er-cards small {font-size:11px}
+  .pwa-report-screen .report-control-panel {padding:0;background:none;border:none;box-shadow:none}
+  .pwa-report-screen .report-control-top {display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:4px}
+  .pwa-report-screen .report-presets {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:3px;gap:0;background:#e5ebf3;border-radius:12px}
+  .pwa-report-screen .report-presets button {border:0;background:transparent;min-width:0;padding:0;min-height:40px;white-space:normal;color:#40536f;font-size:12px}
+  .pwa-report-screen .report-presets button.is-active {background:white;color:#c21936;border-radius:9px;box-shadow:0 1px 4px #10274412}
+  .pwa-report-screen .report-control-actions {min-width:0;display:flex}
+  .pwa-report-screen .report-filter-toggle {min-width:0;width:40px;padding:0;font-size:0;gap:0}
+  .pwa-report-screen .report-filter-toggle svg:last-child {display:none}
+  .pwa-report-screen .report-filter-grid {display:grid;grid-template-columns:minmax(0,1fr)}
+  .pwa-report-screen .report-filter-panel {padding:10px;background:white}
+  .pwa-report-screen :is(.panel,.rp-top,.report-table-wrap,.rp-tabs,.rp-pager,.report-filter-panel) {min-width:0;max-width:100%}
+  .pwa-report-screen .report-table-wrap {overflow-x:auto}
+}
+
+.er-heading small {display:block;color:#51647c;font-size:12px}
+.pwa-report-screen .reports-page .report-control-top {padding:0;min-height:46px}
+.pwa-report-screen .reports-page .report-control-actions .report-filter-toggle {width:40px;min-height:44px}
+.pwa-report-screen .reports-page .report-filter-panel input {max-width:100%;min-width:0}
+.er-dialog .er-link,.er-actions button,.er-actions a {min-height:44px;display:inline-flex;align-items:center}
+.er-dialog .bill-preview {max-width:min(96vw,620px);max-height:90dvh;overflow:auto}
+.er-dialog .bill-preview header {display:flex;justify-content:space-between;align-items:center}
+.er-dialog .bill-preview::backdrop {background:#10203a80}
+@media print { .er-dialog::backdrop {background:transparent} }

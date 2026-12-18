@@ -18,6 +18,8 @@ public sealed partial class ReportsController
             .SelectMany(i => i.Repairs);
         var devices = await repairs
             .Where(r => (r.ReceivedAtUtc >= start && r.ReceivedAtUtc < end) ||
+                (r.DeliveredAtUtc >= start && r.DeliveredAtUtc < end) ||
+                (r.CompletedAtUtc >= start && r.CompletedAtUtc < end) ||
                 (r.ReceivedAtUtc <= now && r.Status != RepairStatus.Delivered &&
                  r.Status != RepairStatus.Returned && r.Status != RepairStatus.Cancelled))
             .OrderBy(r => r.ReceivedAtUtc).ThenBy(r => r.Id)
@@ -39,7 +41,8 @@ public sealed partial class ReportsController
             or RepairStatus.Delivered or RepairStatus.Returned).ToHashSet();
         var stopped = received.Count(r => r.Stopped && r.Status != RepairStatus.Cancelled);
         var resolved = successful.Count + stopped;
-        var delivered = received.Where(r => r.Status is RepairStatus.Delivered or RepairStatus.Returned).ToList();
+        var delivered = devices.Where(r => r.DeliveredAtUtc >= start && r.DeliveredAtUtc < end &&
+            r.Status is RepairStatus.Delivered or RepairStatus.Returned).ToList();
         var pending = devices.Where(r => r.ReceivedAtUtc <= now &&
             r.Status is not (RepairStatus.Delivered or RepairStatus.Returned or RepairStatus.Cancelled)).ToList();
 
@@ -59,7 +62,7 @@ public sealed partial class ReportsController
             var since = r.ReadyAt ?? r.CompletedAtUtc;
             List<string> alerts = [];
             if (r.Due < now) alerts.Add("Quá hẹn trả");
-            if (!ready && now - r.ReceivedAtUtc >= TimeSpan.FromDays(3))
+            if (!ready && now - (r.RepairStartedAtUtc ?? r.ReceivedAtUtc) >= TimeSpan.FromDays(3))
             {
                 longRepairs++;
                 alerts.Add("Chưa xong từ 3 ngày");
@@ -96,9 +99,10 @@ public sealed partial class ReportsController
         [
             new("Phiếu nhận trong kỳ", received.Select(r => r.SalesInvoiceId).Distinct().Count()),
             new("Máy nhận trong kỳ", received.Count),
-            new("Sửa thành công", successful.Count),
+            new("Hoàn thành sửa trong kỳ", devices.Count(r => !r.Stopped && r.CompletedAtUtc >= start && r.CompletedAtUtc < end && r.Status != RepairStatus.Cancelled)),
+            new("Sửa thành công trong nhóm nhận", successful.Count),
             new("Ngừng sửa", stopped),
-            new("Đã trả khách", delivered.Count),
+            new("Đã trả khách", delivered.Count, "máy", "Theo ngày trả từng máy, kể cả máy nhận kỳ trước."),
             new("Đã hủy", received.Count(r => r.Status == RepairStatus.Cancelled)),
             resolved == 0 ? new Metric("Tỷ lệ thành công", "Chưa có kết quả")
                 : new Metric("Tỷ lệ thành công", Math.Round(100m * successful.Count / resolved, 2), "%",
@@ -120,6 +124,7 @@ public sealed partial class ReportsController
                     Local(r.ReceivedAtUtc), Local(r.RepairStartedAtUtc), Local(r.CompletedAtUtc), Local(r.DeliveredAtUtc) }).ToList(),
                 "Trạng thái hiện tại của máy nhận trong kỳ. Thời gian trung bình chỉ tính các cặp mốc hợp lệ."),
             new("Máy đang giữ", queueColumns, queue, "Tại thời điểm xem, gồm cả máy nhận ngoài kỳ."),
+            new("Máy trả trong kỳ", ["Hóa đơn", "Máy", "Nhận", "Trả"], delivered.Select(r => new object?[] { r.Number, r.DeviceModel, Local(r.ReceivedAtUtc), Local(r.DeliveredAtUtc) }).ToList()),
             new("Máy quá hẹn trả", queueColumns, overdue, "Máy đang giữ đã qua giờ hẹn trả."),
             new("Đề xuất gọi lại", ["Hóa đơn", "Khách hàng", "Điện thoại", "Thiết bị", "Số sê-ri", "Trạng thái", "Chờ từ", "Số giờ chờ"], callbacks,
                 "Máy chờ khách nhận từ 48 giờ. Chưa có dữ liệu lịch sử cuộc gọi."),

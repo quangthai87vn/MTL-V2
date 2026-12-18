@@ -1,3 +1,4 @@
+import { useAuth } from '../auth/AuthProvider'
 import { currency } from '../lib/displayFormat'
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -39,7 +40,8 @@ export function ReportOutput({title,load}:{title:string;load:()=>Promise<Panel>}
   </div>
 }
 
-export function ReportPanels({panel,title,closing}:{panel:Panel;title:string;closing:boolean}){
+export function ReportPanels({panel,title,closing,mobile=false}:{panel:Panel;title:string;closing:boolean;mobile?:boolean}){
+  const {hasPermission}=useAuth()
   const [index,select]=useState(0)
   const [search,query]=useState('')
   const [page,go]=useState(1)
@@ -59,18 +61,18 @@ export function ReportPanels({panel,title,closing}:{panel:Panel;title:string;clo
         {label:'Tiền đầu kỳ',value:Number(opening),unit:'₫'},{label:'Tiền kiểm đếm',value:Number(counted),unit:'₫'},
         {label:'Chênh lệch quỹ',value:diff,unit:'₫'}]})}/></div>
     <div className="rp-metrics">{panel.metrics.map((m,i)=><article key={i}><span>{m.label}</span><strong className={m.unit==='₫'?'money-value':undefined}>{m.unit==='₫' && typeof m.value==='number' ? currency.format(m.value) : <>{show(m.value)} {m.value!=null&&m.unit}</>}</strong>{m.hint&&<small>{m.hint}</small>}</article>)}</div>
-    {closing&&typeof cash==='number'&&<div className="panel rp-cash">
+    {closing&&typeof cash==='number'&&<details><summary>Đối chiếu tiền mặt thủ công</summary><div className="panel rp-cash">
       <div><b>Kiểm đếm tiền mặt</b><small>Chỉ dùng để đối chiếu và in, không ghi sổ.</small></div>
       <label>Đầu kỳ (₫)<input inputMode="numeric" value={opening} onChange={e=>setOpening(e.target.value.replace(/\D/g,''))}/></label>
       <label>Kiểm đếm cuối kỳ (₫)<input inputMode="numeric" value={counted} onChange={e=>setCounted(e.target.value.replace(/\D/g,''))}/></label>
       <span>Dự kiến <b>{show(expected)}</b></span><span>Chênh lệch <b className={diff?'late':''}>{show(diff)}</b></span>
-    </div>}
+    </div></details>}
     {sheet&&<section className="panel rp-grid">
       <nav aria-label="Bảng chi tiết">{panel.sheets.map((s,i)=><button key={i} aria-pressed={i===index} onClick={()=>{select(i);go(1);query('')}}>{s.title} <small>{s.rows.length}</small></button>)}</nav>
       <div className="rp-top"><div><h3>{sheet.title}</h3>{sheet.hint&&<small>{sheet.hint}</small>}</div>
         <input type="search" placeholder="Tìm trong bảng…" aria-label="Tìm trong bảng" value={search} onChange={e=>{query(e.target.value);go(1)}}/></div>
       <div className="report-table-wrap"><table className="data-table report-table"><thead><tr>{sheet.columns.map((c,i)=><th key={i}>{c}</th>)}</tr></thead>
-        <tbody>{rows.slice((current-1)*25,current*25).map((r,k)=><tr key={k}>{r.map((v,j)=><td className={typeof v==='number'?'money':''} key={j}>{sheet.columns[j]==='Hóa đơn'&&v?<a href={'/sales?invoice='+encodeURIComponent(v)}>{v}</a>:show(v)}</td>)}</tr>)}
+        <tbody>{rows.slice((current-1)*25,current*25).map((r,k)=><tr key={k}>{r.map((v,j)=><td className={typeof v==='number'?'money':''} key={j}>{sheet.columns[j]==='Hóa đơn'&&v&&hasPermission('sales.read')?<a href={(mobile?'#':'')+'/sales?invoice='+encodeURIComponent(v)}>{v}</a>:show(v)}</td>)}</tr>)}
         {!rows.length&&<tr><td className="empty-cell" colSpan={sheet.columns.length}>Không có dữ liệu phù hợp.</td></tr>}</tbody>
       </table></div>
       <ReportPager page={current} total={rows.length} size={25} go={go}/>

@@ -29,11 +29,12 @@ public sealed partial class SalesController(
 {
     private IQueryable<SalesInvoice> FilterQuick(IQueryable<SalesInvoice> q, string? key)
     {
-        var local = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, GetBusinessTimeZone());
+        var end = DateTimeOffset.UtcNow;
+        var local = TimeZoneInfo.ConvertTime(end, GetBusinessTimeZone());
         var start = new DateTimeOffset(local.Date, local.Offset).ToUniversalTime();
-        var end = start.AddDays(1);
         var repair = q.Where(x => x.Type == SalesInvoiceType.Repair);
         var balances = CoreBalances();
+        var receipts = ReportsController.SalesReceiptMovements(db);
         return key switch
         {
             "sale" => q.Where(x => x.Type == SalesInvoiceType.Sale),
@@ -50,17 +51,19 @@ public sealed partial class SalesController(
             "pickup" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Stopped ||
                 m.Status == RepairStatus.AwaitingPickup || m.Status == RepairStatus.ReadyForReturn)),
             "busy" => repair.Where(x => x.Repairs.Any(m => m.Status != RepairStatus.Delivered && m.Status != RepairStatus.Returned && m.Status != RepairStatus.Cancelled)),
-            "completed" => q.Where(x => (x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
-                (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned))),
-            "done" => FilterQuick(q, "completed").Where(x => x.DeliveredAtUtc >= start && x.DeliveredAtUtc < end),
+            "completed" => ReportsController.Completed(q),
+            "done" => ReportsController.Completed(q).Where(x => (x.DeliveredAtUtc ?? x.InvoiceDateUtc) >= start &&
+                (x.DeliveredAtUtc ?? x.InvoiceDateUtc) < end),
             "debt" => financialPayments.IsFinancialCoreWriter
                 ? q.Where(x => balances.Any(p => p.Id == x.Id && p.Settled < p.TotalAmount))
                 : q.Where(x => x.SalesOrderStatus != SalesOrderStatus.Cancelled && x.SalesOrderStatus != SalesOrderStatus.Returned &&
                     x.RepairStatus != RepairStatus.Cancelled && x.PaidAmount < x.TotalAmount),
             "paid" => financialPayments.IsFinancialCoreWriter
-                ? q.Where(x => ValidCoreSalesAllocations(db).Any(a => a.SalesInvoiceId == x.Id &&
-                    a.Payment.Direction == PaymentDirection.Inbound && a.Payment.PaidAtUtc >= start && a.Payment.PaidAtUtc < end))
-                : q.Where(x => db.SalesPayments.Any(p => p.SalesInvoiceId == x.Id && p.PaidAtUtc >= start && p.PaidAtUtc < end)),
+                ? q.Where(x => receipts
+                    .Any(a => a.SalesInvoiceId == x.Id &&
+                        (a.ReversalOfAllocationId == null ? a.Payment.PaidAtUtc : a.EffectiveAtUtc) >= start &&
+                        (a.ReversalOfAllocationId == null ? a.Payment.PaidAtUtc : a.EffectiveAtUtc) < end))
+                : q.Where(x => db.SalesPayments.Any(p => !p.IsScheduled && p.SalesInvoiceId == x.Id && p.PaidAtUtc >= start && p.PaidAtUtc < end)),
             "closed" => q.Where(x => x.RepairStatus == RepairStatus.Cancelled || x.SalesOrderStatus == SalesOrderStatus.Cancelled ||
                 x.SalesOrderStatus == SalesOrderStatus.Returned),
             _ => q
@@ -705,13 +708,13 @@ public sealed partial class SalesController(
         var localNow = TimeZoneInfo.ConvertTime(now, GetBusinessTimeZone());
         var localStart = new DateTimeOffset(localNow.Date, localNow.Offset);
         var utcStart = localStart.ToUniversalTime();
-        var utcEnd = localStart.AddDays(1).ToUniversalTime();
+        var utcEnd = now;
 
         var archived = ArchivedInvoiceIds();
         var active = db.SalesInvoices.AsNoTracking().Where(x => !archived.Contains(x.Id.ToString()));
         var activeIds = active.Select(x => x.Id);
         var invoiceTotalToday = await FilterQuick(active, "completed")
-            .Where(x => x.DeliveredAtUtc >= utcStart && x.DeliveredAtUtc < utcEnd)
+            .Where(x => (x.DeliveredAtUtc ?? x.InvoiceDateUtc) >= utcStart && (x.DeliveredAtUtc ?? x.InvoiceDateUtc) < utcEnd)
             .SumAsync(x => (decimal?)(x.RepairStatus == RepairStatus.Cancelled ? 0m :
                 x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
                 ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
@@ -720,10 +723,10 @@ public sealed partial class SalesController(
         decimal outstanding;
         if (financialPayments.IsFinancialCoreWriter)
         {
-            collectedToday = await ValidCoreSalesAllocations(db)
-                .Where(a => activeIds.Contains(a.SalesInvoiceId) && a.Payment.Direction == PaymentDirection.Inbound &&
-                    a.Payment.PaidAtUtc >= utcStart && a.Payment.PaidAtUtc < utcEnd)
-                .SumAsync(a => (decimal?)a.Amount, cancellationToken) ?? 0m;
+            collectedToday = await ReportsController.SalesReceiptMovements(db).Where(a => activeIds.Contains(a.SalesInvoiceId))
+                .Where(a => (a.ReversalOfAllocationId == null ? a.Payment.PaidAtUtc : a.EffectiveAtUtc) >= utcStart &&
+                    (a.ReversalOfAllocationId == null ? a.Payment.PaidAtUtc : a.EffectiveAtUtc) < utcEnd)
+                .SumAsync(a => a.ReversalOfAllocationId == null ? a.Amount : -a.Amount, cancellationToken);
             var positions = await CoreBalances().Where(p => activeIds.Contains(p.Id) && p.Settled < p.TotalAmount)
                 .ToListAsync(cancellationToken);
             outstanding = positions.Sum(position => Math.Max(0m, position.TotalAmount - position.Settled));
@@ -731,7 +734,7 @@ public sealed partial class SalesController(
         else
         {
             collectedToday = await db.SalesPayments
-                .Where(x => activeIds.Contains(x.SalesInvoiceId) && x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd)
+                .Where(x => !x.IsScheduled && activeIds.Contains(x.SalesInvoiceId) && x.PaidAtUtc >= utcStart && x.PaidAtUtc < utcEnd)
                 .SumAsync(x => (decimal?)x.Amount, cancellationToken) ?? 0m;
             outstanding = await FilterQuick(active, "debt")
                 .SumAsync(x => (decimal?)(x.TotalAmount - x.PaidAmount), cancellationToken) ?? 0m;

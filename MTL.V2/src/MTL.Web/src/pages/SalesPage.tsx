@@ -1,3 +1,4 @@
+import { useLocation, useNavigate } from 'react-router-dom'
 import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { InvoiceCards, InvoicePreview } from '../mobile/Orders'
@@ -77,11 +78,13 @@ function actionName(invoice:SalesInvoice, archived:boolean) {
 }
 
 export function SalesPage() {
+  const reportLocation = useLocation()
+  const navigate = useNavigate()
   const phone = usePhoneLayout()
   const tablet = useContext(MobileLayout)==='tablet'
   const { user, hasPermission } = useAuth()
   const storageKey = (phone ? 'pwa-invoices:' : 'invoice-list-v2:') + user?.companyId+':'+user?.id
-  const reportInvoice = new URLSearchParams(window.location.search).get('invoice')
+  const reportInvoice = new URLSearchParams(reportLocation.search).get('invoice')
   const [saved] = useState<Record<string,string>>(() => {
     if(reportInvoice) return {search:reportInvoice,recordView:'all'} as Record<string,string>
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {} } catch { return {} }
@@ -434,7 +437,8 @@ export function SalesPage() {
         ['paid','Thực thu hôm nay',currency.format(summary?.collectedToday ?? 0),Banknote],
         ['debt','Công nợ cần thu',currency.format(summary?.outstanding ?? 0),Clock3],
         ['busy','Máy đang xử lý', (summary?.activeRepairs ?? 0)+' máy',Wrench]
-      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key,true)}>
+      ] as const).map(([key,title,value,Icon])=><button key={key} aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>phone && key==='done' && hasPermission('reports.read')
+          ? navigate('/reports',{state:{returnKey:reportLocation.key,from:reportLocation.pathname}}) : choose(key,true)}>
         <Icon size={21}/><span>{title}<strong className={summary && key !== 'busy' ? 'invoice-money' : undefined}>{summary ? value : '…'}</strong></span>
         {key==='debt' && groups && <small>{groups.debt} phiếu</small>}
         {key==='busy' && machineBreakdown && <small>{machineBreakdown}</small>}</button>)}
@@ -514,7 +518,7 @@ export function SalesPage() {
         <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
       {range==='custom' && from && to && from>to && <div className="form-alert">Ngày kết thúc phải từ ngày bắt đầu.</div>}
       {!phone && columnOptions}
-      {showFilters && <FilterSheet title="Bộ lọc hóa đơn" close={() => setShowFilters(false)} reset={clearFilters}>
+      {showFilters && <FilterSheet title="Bộ lọc hóa đơn" suspended={reportLocation.pathname==='/reports'} close={() => setShowFilters(false)} reset={clearFilters}>
       {phone && <>
         {metrics}
         <div className="phone-invoice-quick">

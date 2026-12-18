@@ -14,22 +14,17 @@ public sealed partial class ReportsController
         => admin ? await BuildFinanceReconciliationAsync(start, end, true, ct) : new Panel([], []);
 
     private sealed record FinanceMovement(DateTimeOffset At, Guid? Account, bool Cash, decimal Amount,
-        string? Invoice, string? Reference, string? Note, FinancialLedgerEntryType Kind, bool Review);
-
-    private async Task<Panel> BuildFinanceReconciliationAsync(DateTimeOffset start, DateTimeOffset end,
-        bool closing, CancellationToken ct)
+        string? Invoice, string? Reference, string? Note, FinancialLedgerEntryType Kind, bool Review,
+        Guid Id, Guid? PaymentId, Guid? InvoiceId, bool Internal, FinancialLedgerEntryType? Original, string? OriginalNumber)
     {
-        var zone = GetBusinessTimeZone();
-        DateOnly Day(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
-        string Date(DateTimeOffset at) => Day(at).ToString("dd/MM/yyyy");
-        var first = Day(start);
-        var until = Day(end);
+        public bool Receipt => Original == FinancialLedgerEntryType.Receipt ||
+            (Original == null && (Kind == FinancialLedgerEntryType.Receipt || Kind == FinancialLedgerEntryType.Adjustment && Amount > 0));
+    }
+
+    private async Task<List<FinanceMovement>> ReadMoves(DateTimeOffset start, DateTimeOffset end, CancellationToken ct)
+    {
         var core = financialPayments.IsFinancialCoreWriter;
-        var accounts = await db.PaymentAccounts.AsNoTracking()
-            .Select(a => new { a.Id, a.Name, a.AccountType, a.Currency }).ToDictionaryAsync(a => a.Id, ct);
-        string Account(Guid? id, bool cash) => id is Guid key && accounts.TryGetValue(key, out var a)
-            ? a.Name : cash ? "Tiền mặt" : "Chưa rõ tài khoản";
-        var active = ActiveInvoices().AsNoTracking();
+        var active = ActiveInvoices();
         List<FinanceMovement> moves;
         if (core)
         {
@@ -41,7 +36,13 @@ public sealed partial class ReportsController
                     e.FinancialAccount.AccountType == FinancialAccountType.Cash, e.SignedAmount, null,
                     e.Payment != null ? e.Payment.Number : e.InternalTransfer != null ? e.InternalTransfer.Number : null,
                     e.Reason ?? (e.Payment != null ? e.Payment.Notes : null), e.EntryType,
-                    e.DataQualityStatus != FinancialDataQualityStatus.Verified)).ToListAsync(ct);
+                    e.DataQualityStatus != FinancialDataQualityStatus.Verified, e.Id, e.PaymentId, null,
+                    e.InternalTransferId != null || e.EntryType == FinancialLedgerEntryType.TransferIn ||
+                    e.EntryType == FinancialLedgerEntryType.TransferOut ||
+                    (e.ReversalOfLedgerEntry != null && e.ReversalOfLedgerEntry.InternalTransferId != null),
+                    e.ReversalOfLedgerEntry != null ? e.ReversalOfLedgerEntry.EntryType : null,
+                    e.ReversalOfLedgerEntry != null && e.ReversalOfLedgerEntry.Payment != null
+                        ? e.ReversalOfLedgerEntry.Payment.Number : null)).ToListAsync(ct);
         }
         else
         {
@@ -51,34 +52,55 @@ public sealed partial class ReportsController
                 .Select(p => new FinanceMovement(p.PaidAtUtc, p.PaymentAccountId, p.Method == PaymentMethod.Cash,
                     p.Amount, p.SalesInvoice.Number, p.Reference, p.Notes,
                     p.Amount < 0 ? FinancialLedgerEntryType.Refund : FinancialLedgerEntryType.Receipt,
-                    p.Method != PaymentMethod.Cash && p.PaymentAccountId == null)).ToListAsync(ct);
+                    p.Method != PaymentMethod.Cash && p.PaymentAccountId == null, p.Id, null, p.SalesInvoiceId, false, null, null)).ToListAsync(ct);
             moves.AddRange(await db.PurchasePayments.AsNoTracking()
                 .Where(p => p.PaidAtUtc >= start && p.PaidAtUtc < end &&
                     p.PurchaseInvoice.Status != PurchaseInvoiceStatus.Cancelled)
                 .Select(p => new FinanceMovement(p.PaidAtUtc, p.PaymentAccountId, p.Method == PaymentMethod.Cash,
                     -p.Amount, p.PurchaseInvoice.Number, null, p.Notes, FinancialLedgerEntryType.Disbursement,
-                    p.Method != PaymentMethod.Cash && p.PaymentAccountId == null)).ToListAsync(ct));
+                    p.Method != PaymentMethod.Cash && p.PaymentAccountId == null, p.Id, null, null, false, null, null)).ToListAsync(ct));
         }
 
+        return moves;
+    }
+
+    private async Task<Panel> BuildFinanceReconciliationAsync(DateTimeOffset start, DateTimeOffset end,
+        bool closing, CancellationToken ct)
+    {
+        var zone = GetBusinessTimeZone();
+        DateOnly Day(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
+        string Date(DateTimeOffset at) => Day(at).ToString("dd/MM/yyyy");
+        var first = Day(start);
+        var until = Day(end.AddTicks(-1)).AddDays(1);
+        var core = financialPayments.IsFinancialCoreWriter;
+        var accounts = await db.PaymentAccounts.AsNoTracking()
+            .Select(a => new { a.Id, a.Name, a.AccountType, a.Currency }).ToDictionaryAsync(a => a.Id, ct);
+        string Account(Guid? id, bool cash) => id is Guid key && accounts.TryGetValue(key, out var a)
+            ? a.Name : cash ? "Tiền mặt" : "Chưa rõ tài khoản";
+        var active = ActiveInvoices().AsNoTracking();
+        var moves = await ReadMoves(start, end, ct);
+        var external = moves.Where(m => !m.Internal).ToList();
         moves.Sort((a, b) => b.At.CompareTo(a.At));
         var source = core ? "Sổ VND đã ghi nhận, gồm chuyển nội bộ, loại số dư đầu kỳ."
             : "Thanh toán bán hàng, sửa chữa và mua hàng theo ngày thực trả, loại lịch hẹn.";
         decimal In(IEnumerable<FinanceMovement> rows) => rows.Sum(x => Math.Max(x.Amount, 0m));
         decimal Out(IEnumerable<FinanceMovement> rows) => rows.Sum(x => Math.Max(-x.Amount, 0m));
         decimal Cash(IEnumerable<FinanceMovement> rows) => rows.Where(x => x.Cash).Sum(x => x.Amount);
+        decimal Received(IEnumerable<FinanceMovement> rows) => rows.Where(x => x.Receipt).Sum(x => x.Amount);
+        decimal Spent(IEnumerable<FinanceMovement> rows) => -rows.Where(x => !x.Receipt).Sum(x => x.Amount);
         var metrics = new List<Metric>
         {
             new("Biến động tiền mặt", Cash(moves), "₫", source),
-            new("Tổng tiền vào", In(moves), "₫", source),
-            new("Tổng tiền ra", Out(moves), "₫", source),
-            new("Biến động ròng", In(moves) - Out(moves), "₫"),
+            new("Thực thu", Received(external), "₫", "Loại chuyển nội bộ, trừ đảo thu đúng kỳ."),
+            new("Thực chi", Spent(external), "₫", "Gồm hoàn tiền, loại chuyển nội bộ."),
+            new("Biến động ròng", Received(external) - Spent(external), "₫"),
             new("Tiền hoàn ra", Out(moves.Where(x => x.Kind == FinancialLedgerEntryType.Refund)), "₫")
         };
         var sheets = new List<Sheet>();
         var exceptions = new Sheet("Cần đối soát", ["Ngày", "Tài khoản", "Chứng từ", "Vấn đề", "Số tiền (₫)"], []);
-        var daily = new Sheet("Dòng tiền theo ngày", ["Ngày", "Tiền vào (₫)", "Tiền ra (₫)", "Ròng (₫)", "Biến động tiền mặt (₫)"], [], source);
-        foreach (var g in moves.GroupBy(x => Day(x.At)))
-            daily.Rows.Add([g.Key.ToString("dd/MM/yyyy"), In(g), Out(g), In(g) - Out(g), Cash(g)]);
+        var daily = new Sheet("Dòng tiền theo ngày", ["Ngày", "Tiền vào (₫)", "Tiền ra (₫)", "Ròng (₫)", "Biến động tiền mặt (₫)"], [], "Dòng tiền đối ngoại, trừ các khoản đảo theo ngày hiệu lực.");
+        foreach (var g in external.GroupBy(x => Day(x.At)))
+            daily.Rows.Add([g.Key.ToString("dd/MM/yyyy"), Received(g), Spent(g), Received(g) - Spent(g), Cash(g)]);
         var totals = new Sheet("Đối chiếu tài khoản", ["Tài khoản", "Hình thức", "Số giao dịch", "Vào (₫)", "Ra (₫)", "Ròng (₫)"], [], source);
         foreach (var g in moves.GroupBy(x => (x.Account, x.Cash)))
             totals.Rows.Add([Account(g.Key.Account, g.Key.Cash), g.Key.Cash ? "Tiền mặt" : "Không tiền mặt",
@@ -104,7 +126,7 @@ public sealed partial class ReportsController
                 _ => "Điều chỉnh"
             };
             object?[] row = [TimeZoneInfo.ConvertTime(x.At, zone).ToString("dd/MM/yyyy HH:mm"), name,
-                x.Invoice, x.Reference, label, x.Amount, x.Note];
+                x.Invoice, x.Reference, x.OriginalNumber == null ? label : label + " · " + x.OriginalNumber, x.Amount, x.Note];
             journal.Rows.Add(row);
             if (x.Kind == FinancialLedgerEntryType.Disbursement && x.Amount < 0) expenses.Rows.Add(row);
             if (x.Kind == FinancialLedgerEntryType.Refund) refunds.Rows.Add(row);
@@ -166,10 +188,6 @@ public sealed partial class ReportsController
             var completed = await CompletedInvoices(start, end).CountAsync(ct);
             metrics.Add(new("Hóa đơn hoàn tất", completed));
         }
-        else
-        {
-            await AppendFinanceAgingAsync(end, core, metrics, sheets, exceptions, ct);
-        }
         metrics.Add(new("Mục cần đối soát", exceptions.Rows.Count));
         return new Panel(metrics, sheets);
     }
@@ -185,31 +203,8 @@ public sealed partial class ReportsController
             "Tuổi nợ tính từ ngày hóa đơn đến cuối kỳ, theo trạng thái chứng từ hiện tại.");
         sheets.Add(aging);
 
-        var salesDebt = await CompletedInvoices(DateTimeOffset.MinValue, end)
-            .Where(i => i.InvoiceDateUtc < end)
-            .OrderBy(i => i.InvoiceDateUtc)
-            .Select(i => new
-            {
-                i.Number, i.InvoiceDateUtc, i.TotalAmount, Party = i.CustomerName,
-                Paid = core ? db.PaymentSalesAllocations
-                    .Where(a => a.SalesInvoiceId == i.Id && a.Status == FinancialRecordStatus.Posted && a.EffectiveAtUtc < end)
-                    .Sum(a => a.ReversalOfAllocationId == null ? a.Amount : -a.Amount)
-                    : i.Payments.Where(p => !p.IsScheduled && p.PaidAtUtc < end).Sum(p => p.Amount),
-                Returned = core ? db.PaymentRefunds.Where(r => r.Source == RefundSource.DocumentOverpayment &&
-                    r.CreditNote != null && r.CreditNote.SalesInvoiceId == i.Id && r.EffectiveAtUtc < end &&
-                    r.RefundPayment.Status != PaymentStatus.Reversed && r.RefundPayment.Status != PaymentStatus.Failed)
-                    .Sum(r => r.Amount) : 0m,
-                Reduction = core ? db.CreditNotes
-                    .Where(a => a.SalesInvoiceId == i.Id && a.Status == FinancialAdjustmentStatus.Posted && a.EffectiveAtUtc < end)
-                    .Sum(a => a.ReversalOfCreditNoteId == null ? a.Amount : -a.Amount)
-                    + db.WriteOffs
-                    .Where(a => a.SalesInvoiceId == i.Id && a.Status == FinancialAdjustmentStatus.Posted && a.EffectiveAtUtc < end)
-                    .Sum(a => a.ReversalOfWriteOffId == null ? a.Amount : -a.Amount)
-                    + db.DocumentOffsets
-                    .Where(a => a.SalesInvoiceId == i.Id && a.Status == FinancialAdjustmentStatus.Posted && a.EffectiveAtUtc < end)
-                    .Sum(a => a.ReversalOfDocumentOffsetId == null ? a.Amount : -a.Amount) : 0m
-            }).ToListAsync(ct);
-
+        var salesDebt = (await ReadDebt(CompletedInvoices(DateTimeOffset.MinValue, end), end, ct))
+            .Select(i => new { i.Number, i.InvoiceDateUtc, i.TotalAmount, Party = i.Name, i.Paid, i.Returned, i.Reduction }).ToList();
         var purchaseDebt = await db.PurchaseInvoices.AsNoTracking().Where(i => i.Status == PurchaseInvoiceStatus.Processed)
             .Where(i => i.InvoiceDateUtc < end)
             .OrderBy(i => i.InvoiceDateUtc)

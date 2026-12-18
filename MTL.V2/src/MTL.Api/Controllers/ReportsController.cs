@@ -14,6 +14,7 @@ namespace MTL.Api.Controllers;
 [ApiController]
 [Route("api/reports")]
 [Authorize(Policy = Permissions.ReportsRead)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed partial class ReportsController(
     AppDbContext db,
     IFinancialDocumentPaymentGateway financialPayments) : ControllerBase
@@ -31,6 +32,7 @@ public sealed partial class ReportsController(
             .OrderBy(user => user.FullName)
             .Select(user => new RevenueReportCreatorOption(user.Id, user.FullName))
             .ToListAsync(cancellationToken);
+        var admin = User?.IsInRole(SystemRoles.Administrator) == true;
         var accounts = await db.PaymentAccounts.AsNoTracking()
             .Where(account => account.AccountType != FinancialAccountType.Cash)
             .OrderByDescending(account => account.IsActive)
@@ -41,8 +43,8 @@ public sealed partial class ReportsController(
                 account.Id,
                 account.Name,
                 account.BankName,
-                account.AccountNumber,
-                account.AccountHolder,
+                admin ? account.AccountNumber : "",
+                admin ? account.AccountHolder : "",
                 account.IsActive))
             .ToListAsync(cancellationToken);
 
@@ -72,7 +74,7 @@ public sealed partial class ReportsController(
 
         if (!TryParseDate(from, defaultFrom, out var fromDate) || !TryParseDate(to, today, out var toDate))
             return BadRequest(new { message = "Ngày báo cáo phải theo định dạng yyyy-MM-dd." });
-        if (toDate < fromDate)
+        if (fromDate.Year < 1900 || toDate.Year > 9998 || toDate < fromDate || toDate.DayNumber - fromDate.DayNumber > 3660)
             return BadRequest(new { message = "Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu." });
 
         var grouping = ParseGrouping(groupBy);
@@ -96,6 +98,14 @@ public sealed partial class ReportsController(
         var previousFromUtc = ToUtcStart(previousFromDate, timeZone);
         var previousToUtcExclusive = ToUtcStart(previousToDate.AddDays(1), timeZone);
 
+        var scheduleEnd = toUtcExclusive;
+        if (toDate >= today)
+        {
+            var remaining = toUtcExclusive - localNow.ToUniversalTime();
+            toUtcExclusive -= remaining;
+            if (toDate == today) previousToUtcExclusive -= remaining;
+        }
+
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var activeIds = ActiveInvoices().Select(x => x.Id);
         var filtered = ApplyInvoiceFilters(ActiveInvoices(), type, source.Value, paymentAccountId, createdByUserId, db, useFinancialCore);
@@ -106,7 +116,7 @@ public sealed partial class ReportsController(
             Date = x.DeliveredAtUtc ?? x.InvoiceDateUtc,
             Total = x.RepairStatus == RepairStatus.Cancelled ? 0m :
                 x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
-                    ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted)
+                    ? x.TotalAmount - (db.CreditNotes.Where(c => c.SalesInvoiceId == x.Id && c.Status == FinancialAdjustmentStatus.Posted && c.EffectiveAtUtc < toUtcExclusive)
                         .Sum(c => (decimal?)(c.ReversalOfCreditNoteId == null ? c.Amount : -c.Amount)) ?? 0m)
                     : x.TotalAmount,
             Settled = !useFinancialCore || x.RepairStatus == RepairStatus.Stopped || x.RepairStatus == RepairStatus.Returned
@@ -183,10 +193,7 @@ public sealed partial class ReportsController(
         if (useFinancialCore)
         {
             var paymentBase = ApplyCorePaymentFilters(
-                CoreSalesAllocationMovements(db).Where(a => activeIds.Contains(a.SalesInvoiceId) &&
-                    (a.ReversalOfAllocationId.HasValue
-                        ? a.Payment.Direction == PaymentDirection.Outbound
-                        : a.Payment.Direction == PaymentDirection.Inbound)),
+                SalesReceiptMovements(db).Where(a => activeIds.Contains(a.SalesInvoiceId)),
                 type,
                 source.Value,
                 paymentAccountId,
@@ -227,7 +234,7 @@ public sealed partial class ReportsController(
             scheduledPayments = source == RevenuePaymentSource.Cash
                 ? []
                 : await scheduledBase
-                    .Where(schedule => schedule.ExpectedAtUtc >= fromUtc && schedule.ExpectedAtUtc < toUtcExclusive)
+                    .Where(schedule => schedule.ExpectedAtUtc >= fromUtc && schedule.ExpectedAtUtc < scheduleEnd)
                     .Select(schedule => new ReportPaymentRow(
                         schedule.SalesInvoiceId,
                         schedule.SalesInvoice.Number,
@@ -359,6 +366,8 @@ public sealed partial class ReportsController(
         };
 
         var banking = BuildBanking(currentPayments, scheduledPayments);
+        if (User?.IsInRole(SystemRoles.Administrator) != true)
+            banking = banking.Select(x => x with { AccountNumber=null, AccountHolder=null }).ToList();
         var invoices = currentInvoices.Select(invoice => new RevenueReportInvoiceItem(
             invoice.Id,
             invoice.Number,
@@ -465,10 +474,12 @@ public sealed partial class ReportsController(
                 reversal.ReversalOfAllocationId == allocation.Id &&
                 reversal.Status == FinancialRecordStatus.Posted));
 
-    private static IQueryable<PaymentSalesAllocation> CoreSalesAllocationMovements(AppDbContext db) =>
-        db.PaymentSalesAllocations.AsNoTracking().Where(allocation =>
-            allocation.Status == FinancialRecordStatus.Posted &&
-            allocation.Payment.Status != PaymentStatus.Failed);
+    internal static IQueryable<PaymentSalesAllocation> SalesReceiptMovements(AppDbContext db) =>
+        db.PaymentSalesAllocations.AsNoTracking().Where(a =>
+            (a.ReversalOfAllocationId.HasValue ? a.Payment.Direction == PaymentDirection.Outbound :
+                a.Payment.Direction == PaymentDirection.Inbound) &&
+            a.Status == FinancialRecordStatus.Posted && a.Payment.Status != PaymentStatus.Failed);
+
 
     private static IQueryable<PaymentSalesAllocation> ApplyCorePaymentFilters(
         IQueryable<PaymentSalesAllocation> query,
@@ -548,8 +559,8 @@ public sealed partial class ReportsController(
     }
 
     private static decimal? PercentChange(decimal current, decimal previous) => previous == 0
-        ? current == 0 ? 0 : null
-        : (current - previous) / previous * 100;
+        ? null
+        : (current - previous) / Math.Abs(previous) * 100;
 
     private static string PaymentLabel(decimal cash, decimal bank) => cash > 0 && bank > 0
         ? "Tiền mặt + chuyển khoản"
@@ -582,13 +593,13 @@ public sealed partial class ReportsController(
         return DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date);
     }
 
-    private static DateTimeOffset ToUtcStart(DateOnly date, TimeZoneInfo timeZone)
+    internal static DateTimeOffset ToUtcStart(DateOnly date, TimeZoneInfo timeZone)
     {
         var local = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         return new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(local, timeZone), TimeSpan.Zero);
     }
 
-    private static TimeZoneInfo GetBusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
+    internal static TimeZoneInfo GetBusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
 
     private static List<ReportPeriod> BuildPeriods(DateOnly from, DateOnly to, RevenueReportGrouping grouping)
     {

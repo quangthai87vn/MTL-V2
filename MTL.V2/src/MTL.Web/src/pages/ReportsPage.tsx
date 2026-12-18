@@ -1,3 +1,5 @@
+import { ExecutiveReport } from '../components/ExecutiveReport'
+import '../executive.css'
 import { currency, formatDateTime } from '../lib/displayFormat'
 import { ReportOutput, ReportPanels, ReportPager, type Panel } from '../components/ReportPanels'
 import { useAuth } from '../auth/AuthProvider'
@@ -24,34 +26,43 @@ import { api } from '../lib/api'
 import type { RevenueReport, RevenueReportFilterOptions } from '../types'
 
 type GroupBy = 'day' | 'month' | 'year'
-const sections = {overview:'Tổng quan',sales:'Bán hàng',repairs:'Sửa chữa',finance:'Tài chính',inventory:'Kho hàng',staff:'Nhân viên',customers:'Khách hàng',closing:'Đối soát'}
+const sections = {overview:'Tổng quan',sales:'Bán hàng',repairs:'Sửa chữa',trade:'Thu hàng',finance:'Dòng tiền',debt:'Công nợ',inventory:'Kho hàng',staff:'Nhân viên',customers:'Khách hàng',closing:'Đối soát'}
 type Section = keyof typeof sections
 type Preset = 'yesterday' | 'last-month' | 'quarter' | 'today' | 'seven-days' | 'month' | 'year' | 'custom'
 
 const number = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
 const percent = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
 
-export function ReportsPage() {
-  const {user}=useAuth()
+export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
+  const {user,hasPermission}=useAuth()
   const admin=!!user?.roles.includes('Administrator')
-  const scope=[user?.companyId,user?.id,admin]
+  const scope=[user?.companyId,user?.id,admin,user?.permissions]
   const [section,select]=useState<Section>('overview')
-  const overview=section==='overview'
+  const [analysis,setAnalysis]=useState(false)
+  const overview=section==='overview' && analysis
+  const executive=section==='overview' && !analysis
+  const groups=(Object.keys(sections) as Section[]).filter(k=>admin||!['finance','closing','trade','debt'].includes(k))
+  function switchGroup(next:Section){
+    select(next)
+    setAnalysis(false)
+    setShowFilters(false)
+    if(next==='closing')applyPreset('today')
+  }
   const [compare,setCompare]=useState('previous')
   const [position,setPosition]=useState({filter:'',page:1})
-  const initialRange = getPresetRange('month')
+  const initialRange = getPresetRange('today')
   const [fromDate, setFromDate] = useState(initialRange.from)
   const [toDate, setToDate] = useState(initialRange.to)
   const [groupBy, setGroupBy] = useState<GroupBy>('day')
-  const [preset, setPreset] = useState<Preset>('month')
+  const [preset, setPreset] = useState<Preset>('today')
   const [type, setType] = useState('')
   const [paymentSource, setPaymentSource] = useState('')
   const [paymentAccountId, setPaymentAccountId] = useState('')
   const [createdByUserId, setCreatedByUserId] = useState('')
-  const [showFilters, setShowFilters] = useState(()=>window.innerWidth>=768)
+  const [showFilters, setShowFilters] = useState(false)
 
   const filterOptionsQuery = useQuery({
-    queryKey: ['revenue-report-filter-options',...scope], enabled:overview,
+    queryKey: ['revenue-report-filter-options',...scope],gcTime:0, enabled:overview,
     queryFn: () => api.get<RevenueReportFilterOptions>('/api/reports/filter-options'),
   })
   const queryString = useMemo(() => {
@@ -62,18 +73,23 @@ export function ReportsPage() {
     if (createdByUserId) params.set('createdByUserId', createdByUserId)
     return params.toString()
   }, [fromDate, toDate, groupBy, type, paymentSource, paymentAccountId, createdByUserId])
-  const valid=!!fromDate&&!!toDate&&fromDate<=toDate
+  const valid=!!fromDate&&!!toDate&&fromDate<=toDate&&(!executive||toDate<=getPresetRange("today").to)
   const filter=queryString+'&compare='+compare
   const page=position.filter===filter?position.page:1
   const size=25
+  const account=filterOptionsQuery.data?.paymentAccounts.find(a=>a.id===paymentAccountId)
+  const criteria=[type==='Sale'?'Bán hàng':type?'Sửa chữa':'',paymentSource==='bank'?'Chuyển khoản':paymentSource==='cash'?'Tiền mặt':paymentSource?'Hỗn hợp':'',
+    account?.name,filterOptionsQuery.data?.creators.find(c=>c.id===createdByUserId)?.name,
+    paymentSource||paymentAccountId?'Bàn giao theo phiếu có nguồn · Thu theo lần nhận':''].filter(Boolean).join(' · ')
   const title=sections[section]+' · '+fromDate.split('-').reverse().join('/')+' – '+toDate.split('-').reverse().join('/')
+    +(overview&&criteria?' · '+criteria:'')
   const panelQuery=useQuery({queryKey:['report-panel',section,...scope,fromDate,toDate],
     queryFn:({signal})=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate, signal),
-    enabled:!overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true})
+    enabled:section!=='overview'&&valid,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true})
   const reportQuery = useQuery({
     queryKey: ['revenue-report', ...scope, filter,page],
     queryFn: ({ signal }) => api.get<RevenueReport>(`/api/reports/revenue?${filter}&page=${page}&pageSize=${size}`, signal),
-    enabled: overview&&valid,refetchOnMount:'always',refetchOnWindowFocus:true,
+    enabled: overview&&valid,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true,
   })
 
   const report = reportQuery.data
@@ -120,23 +136,27 @@ export function ReportsPage() {
     if(new Set(invoices.map(x=>x.id)).size!==invoices.length)throw new Error('Danh sách vừa thay đổi, hãy tải lại trước khi xuất.')
     const m=report.summary
     return {metrics:[{label:'Doanh thu',value:m.invoiceRevenue,unit:'₫'},{label:'Thực thu',value:m.collectedAmount,unit:'₫'},
-      {label:'Công nợ hiện tại',value:m.outstandingAmount,unit:'₫'},{label:'Số hóa đơn',value:m.invoiceCount,unit:'phiếu'}],
+      {label:'Dư tạm tính mọi kỳ',value:m.outstandingAmount,unit:'₫'},{label:'Số hóa đơn',value:m.invoiceCount,unit:'phiếu'}],
       sheets:[
         {title:'Theo thời gian',columns:['Kỳ','Doanh thu','Thực thu','Tiền mặt','Chuyển khoản','Dự kiến'],rows:report.timeline.map(x=>[x.label,x.invoiceRevenue,x.collectedAmount,x.cashAmount,x.bankAmount,x.scheduledAmount])},
         {title:'Ngân hàng',columns:['Tài khoản','Ngân hàng','Thực thu','Dự kiến'],rows:report.banking.map(x=>[x.name,x.bankName,x.actualAmount,x.scheduledAmount])},
-        {title:'Hóa đơn',columns:['Ngày lập','Hóa đơn','Khách hàng','Nguồn tiền','Tổng tiền','Đã thu','Còn lại','Người lập'],rows:invoices.map(x=>[formatDateTime(x.invoiceDateUtc),x.number,x.customerName,x.paymentSource,x.totalAmount,x.collectedAmount,x.outstandingAmount,x.createdByName])}
+        {title:'Hóa đơn',columns:['Ngày lập','Hóa đơn','Khách hàng','Nguồn tiền','Tổng tiền','Đã thu lũy kế','Còn lại','Người lập'],rows:invoices.map(x=>[formatDateTime(x.invoiceDateUtc),x.number,x.customerName,x.paymentSource,x.totalAmount,x.collectedAmount,x.outstandingAmount,x.createdByName])}
       ]}
   }
-  const error = overview ? reportQuery.error ?? filterOptionsQuery.error : panelQuery.error
+  const error = executive ? null : overview ? reportQuery.error ?? filterOptionsQuery.error : panelQuery.error
 
   return (
     <div className="reports-page">
-      <div className="rp-top"><PageHeader eyebrow="MỸ THO LAPTOP" description="Chọn kỳ báo cáo để xem và đối chiếu số liệu." title="Báo cáo" />
+      <div className="rp-top er-heading">
+        {mobile ? <><div><strong>{sections[section].toUpperCase()}</strong><small>{fromDate.split('-').reverse().join('/')}{fromDate!==toDate&&' – '+toDate.split('-').reverse().join('/')}</small></div>
+          <select aria-label="Nhóm báo cáo" value={section} onChange={e=>switchGroup(e.target.value as Section)}>
+            {groups.map(k=><option key={k} value={k}>{sections[k]}</option>)}
+          </select></> : <PageHeader eyebrow="MỸ THO LAPTOP" description="Theo giờ Việt Nam" title="Báo cáo điều hành" />}
         {overview&&report&&<ReportOutput title={title} load={exportOverview}/>}</div>
-      <nav className="rp-tabs" aria-label="Nhóm báo cáo">{(Object.keys(sections) as Section[]).map(key=>
-        (!admin&&(key==='finance'||key==='closing'))?null:
-        <button key={key} aria-pressed={section===key} onClick={()=>{select(key);setShowFilters(true);if(key==='closing')applyPreset('today')}}>{sections[key]}</button>)}</nav>
-      {!valid&&<div className="form-alert" role="alert">Kiểm tra lại ngày bắt đầu và kết thúc.</div>}
+      {!mobile&&<nav className="rp-tabs" aria-label="Nhóm báo cáo">{groups.map(key=>
+        <button key={key} aria-pressed={section===key} onClick={()=>switchGroup(key)}>{sections[key]}</button>)}</nav>}
+      {section==='overview'&&!mobile&&<button className="er-link" onClick={()=>{setAnalysis(!analysis);setShowFilters(!analysis)}}>{analysis?'← Trở về điều hành':'Phân tích theo kỳ và lọc nâng cao →'}</button>}
+      {!valid&&<div className="form-alert" role="alert">Kiểm tra lại khoảng ngày. Tổng quan điều hành chỉ xem đến hôm nay.</div>}
       {error && <div className="form-alert" role="alert">{error.message}</div>}
 
       <section className="panel report-control-panel">
@@ -146,10 +166,10 @@ export function ReportsPage() {
             <button type="button" className={preset === 'yesterday' ? 'is-active' : ''} onClick={() => applyPreset('yesterday')}>Hôm qua</button>
             <button type="button" className={preset === 'seven-days' ? 'is-active' : ''} onClick={() => applyPreset('seven-days')}>7 ngày</button>
             <button type="button" className={preset === 'month' ? 'is-active' : ''} onClick={() => applyPreset('month')}>Tháng này</button>
-            <button type="button" className={preset === 'last-month' ? 'is-active' : ''} onClick={() => applyPreset('last-month')}>Tháng trước</button>
+            {!mobile&&<><button type="button" className={preset === 'last-month' ? 'is-active' : ''} onClick={() => applyPreset('last-month')}>Tháng trước</button>
             <button type="button" className={preset === 'quarter' ? 'is-active' : ''} onClick={() => applyPreset('quarter')}>Quý này</button>
             <button type="button" className={preset === 'year' ? 'is-active' : ''} onClick={() => applyPreset('year')}>Năm nay</button>
-            <button type="button" className={preset === 'custom' ? 'is-active' : ''} onClick={() => {setPreset('custom');setShowFilters(true)}}>Tùy chọn</button>
+            <button type="button" className={preset === 'custom' ? 'is-active' : ''} onClick={() => {setPreset('custom');setShowFilters(true)}}>Tùy chọn</button></>}
           </div>
           <div className="report-control-actions">
             {overview&&<><select aria-label="Kỳ so sánh" value={compare} onChange={e=>setCompare(e.target.value)}><option value="previous">So với kỳ trước</option><option value="year">Cùng kỳ năm trước</option></select><div className="report-grouping" aria-label="Cấp thời gian">
@@ -159,8 +179,8 @@ export function ReportsPage() {
                 </button>
               ))}
             </div></>}
-            <button type="button" className={`secondary-button report-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="report-filter-panel">
-              <Settings2 size={16} /> Bộ lọc {overview && activeFilterCount > 0 && <b>{activeFilterCount}</b>} <ChevronDown size={15} />
+            <button type="button" className={`secondary-button report-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="report-filter-panel" aria-label="Bộ lọc">
+              <Settings2 size={16} /> {!mobile&&'Bộ lọc'} {overview && activeFilterCount > 0 && <b>{activeFilterCount}</b>} <ChevronDown size={15} />
             </button>
           </div>
         </div>
@@ -182,13 +202,15 @@ export function ReportsPage() {
         </div>}
       </section>
 
-      {valid&&(overview?reportQuery.isLoading:panelQuery.isLoading)&&<p role="status">Đang tổng hợp dữ liệu…</p>}
-      {!overview&&valid&&panelQuery.data&&<ReportPanels key={title} panel={panelQuery.data} title={title} closing={section==='closing'}/>}
+      {overview&&criteria&&<p>{criteria}</p>}
+      {valid&&(executive||section==='closing')&&<ExecutiveReport key={title} from={fromDate} to={toDate} closing={section==='closing'} title={title} mobile={mobile}/>}
+      {valid&&!executive&&(overview?reportQuery.isLoading:panelQuery.isLoading)&&<p role="status">Đang tổng hợp dữ liệu…</p>}
+      {section!=='overview'&&valid&&panelQuery.data&&<ReportPanels key={title} panel={panelQuery.data} title={title} mobile={mobile} closing={section==='closing'}/>}
       {overview&&valid&&report&&<>
       <section className="report-metrics" aria-label="Tổng quan doanh thu">
-        <ReportMetric icon={<CircleDollarSign size={21} />} tone="red" label="Doanh thu hóa đơn" value={currency.format(report?.summary.invoiceRevenue ?? 0)} detail="Hóa đơn đã xử lý" delta={report?.summary.revenueChangePercent} />
-        <ReportMetric icon={<Banknote size={21} />} tone="green" label="Tiền thực thu" value={currency.format(report?.summary.collectedAmount ?? 0)} detail="Không gồm khoản góp dự kiến" delta={report?.summary.collectedChangePercent} />
-        <ReportMetric icon={<Clock3 size={21} />} tone="amber" label="Còn phải thu" value={currency.format(report?.summary.outstandingAmount ?? 0)} detail={`Dự kiến về ${currency.format(report?.summary.scheduledAmount ?? 0)}`} />
+        <ReportMetric icon={<CircleDollarSign size={21} />} tone="red" label="Giá trị bàn giao" value={currency.format(report?.summary.invoiceRevenue ?? 0)} detail={report.summary.revenueChangePercent==null?'Chưa có kỳ đối chiếu':'Theo phiếu hoàn tất'} delta={report?.summary.revenueChangePercent} />
+        <ReportMetric icon={<Banknote size={21} />} tone="green" label="Tiền thực thu" value={currency.format(report?.summary.collectedAmount ?? 0)} detail={report.summary.collectedChangePercent==null?'Chưa có kỳ đối chiếu':'Theo lần nhận của phiếu'} delta={report?.summary.collectedChangePercent} />
+        <ReportMetric icon={<Clock3 size={21} />} tone="amber" label="Dư tạm tính mọi kỳ" value={currency.format(report?.summary.outstandingAmount ?? 0)} detail={`Dự kiến về ${currency.format(report?.summary.scheduledAmount ?? 0)}`} />
         <ReportMetric icon={<FileText size={21} />} tone="blue" label="Số hóa đơn" value={number.format(report?.summary.invoiceCount ?? 0)} detail="Phiếu trong kỳ đã chọn" />
         <ReportMetric icon={<ReceiptText size={21} />} tone="ink" label="Trung bình / hóa đơn" value={currency.format(report?.summary.averageInvoiceValue ?? 0)} detail="Giá trị trung bình trong kỳ" />
       </section>
@@ -196,7 +218,7 @@ export function ReportsPage() {
       <section className="panel report-chart-panel report-main-chart">
         <header className="report-panel-head">
           <div><span className="section-kicker">DOANH THU THEO THỜI GIAN</span><h2>{reportRangeTitle(fromDate, toDate, groupBy)}</h2><p>Bấm vào một mốc để xem chi tiết ở cấp thời gian nhỏ hơn.</p></div>
-          <div className="report-legend"><span><i className="is-revenue" />Doanh thu hóa đơn</span><span><i className="is-collected" />Tiền thực thu</span></div>
+          <div className="report-legend"><span><i className="is-revenue" />Giá trị bàn giao</span><span><i className="is-collected" />Tiền thực thu</span></div>
         </header>
         {reportQuery.isLoading && !report ? <ReportLoading /> : <RevenueTimelineChart data={report?.timeline ?? []} onSelect={drillIntoPeriod} />}
       </section>
@@ -231,7 +253,7 @@ export function ReportsPage() {
           <table className="data-table report-table">
             <thead><tr><th>Ngày lập</th><th>Hóa đơn</th><th>Khách hàng</th><th>Nghiệp vụ</th><th>Nguồn tiền</th><th className="money-head">Tổng tiền</th><th className="money-head">Thực thu</th><th className="money-head">Còn lại</th><th>Người lập</th></tr></thead>
             <tbody>
-              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td><a href={'/sales?invoice='+encodeURIComponent(invoice.number)}>{invoice.number}</a></td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
+              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td>{hasPermission('sales.read')?<a href={'/sales?invoice='+encodeURIComponent(invoice.number)}>{invoice.number}</a>:invoice.number}</td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
               {!reportQuery.isLoading && report?.invoices.length === 0 && <tr><td colSpan={9} className="empty-cell"><BarChart3 size={22} /> Chưa có hóa đơn phù hợp trong khoảng thời gian này.</td></tr>}
             </tbody>
           </table>
@@ -244,7 +266,7 @@ export function ReportsPage() {
 }
 
 function ReportMetric({ icon, tone, label, value, detail, delta }: { icon: React.ReactNode; tone: string; label: string; value: string; detail: string; delta?: number }) {
-  return <article><span className={`report-metric-icon ${tone}`}>{icon}</span><div><small>{label}</small><strong className={value.includes('₫')?'money-value':undefined}>{value}</strong><p>{detail}</p></div>{delta !== undefined && <span className={`report-delta ${delta >= 0 ? 'is-up' : 'is-down'}`}>{delta >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}{delta >= 0 ? '+' : ''}{percent.format(delta)}%</span>}</article>
+  return <article><span className={`report-metric-icon ${tone}`}>{icon}</span><div><small>{label}</small><strong className={value.includes('₫')?'money-value':undefined}>{value}</strong><p>{detail}</p></div>{delta != null && <span className={`report-delta ${delta >= 0 ? 'is-up' : 'is-down'}`}>{delta >= 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}{delta >= 0 ? '+' : ''}{percent.format(delta)}%</span>}</article>
 }
 
 function RevenueTimelineChart({ data, onSelect }: { data: RevenueReport['timeline']; onSelect: (item: RevenueReport['timeline'][number]) => void }) {
@@ -258,21 +280,22 @@ function RevenueTimelineChart({ data, onSelect }: { data: RevenueReport['timelin
   const plotWidth = width - left - right
   const plotHeight = height - top - bottom
   const maximum = Math.max(1, ...data.flatMap((item) => [item.invoiceRevenue, item.collectedAmount]))
+  const minimum=Math.min(0,...data.flatMap(i=>[i.invoiceRevenue,i.collectedAmount]))
   const band = plotWidth / data.length
   const barWidth = Math.max(5, Math.min(30, band * .56))
-  const y = (value: number) => top + plotHeight - (value / maximum) * plotHeight
+  const y = (value: number) => top + (maximum-value)/(maximum-minimum)*plotHeight
   const labelStep = Math.max(1, Math.ceil(data.length / 12))
   const line = data.map((item, index) => `${index === 0 ? 'M' : 'L'} ${left + band * (index + .5)} ${y(item.collectedAmount)}`).join(' ')
 
   return <div className="report-svg-wrap"><svg className="report-timeline-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Biểu đồ doanh thu hóa đơn và tiền thực thu theo thời gian">
-    {[0, .25, .5, .75, 1].map((ratio) => { const value = maximum * ratio; const lineY = y(value); return <g key={ratio}><line x1={left} y1={lineY} x2={width - right} y2={lineY} className="report-grid-line" /><text x={left - 12} y={lineY + 4} textAnchor="end" className="report-axis-label">{formatCompactMoney(value)}</text></g> })}
+    {[0, .25, .5, .75, 1].map((ratio) => { const value = minimum + (maximum-minimum)*ratio; const lineY = y(value); return <g key={ratio}><line x1={left} y1={lineY} x2={width - right} y2={lineY} className="report-grid-line" /><text x={left - 12} y={lineY + 4} textAnchor="end" className="report-axis-label">{formatCompactMoney(value)}</text></g> })}
     {data.map((item, index) => {
       const center = left + band * (index + .5)
-      const barHeight = Math.max(0, top + plotHeight - y(item.invoiceRevenue))
+      const barHeight = Math.abs(y(0)-y(item.invoiceRevenue))
       return <g key={`${item.from}-${item.to}`} className="report-chart-period" role="button" tabIndex={0} aria-label={`${item.label}: doanh thu ${currency.format(item.invoiceRevenue)}, thực thu ${currency.format(item.collectedAmount)}`} onClick={() => onSelect(item)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(item) } }}>
         <title>{item.label} · Doanh thu {currency.format(item.invoiceRevenue)} · Thực thu {currency.format(item.collectedAmount)} · {number.format(item.invoiceCount)} hóa đơn</title>
         <rect x={left + band * index} y={top} width={band} height={plotHeight} className="report-chart-hit" />
-        <rect x={center - barWidth / 2} y={y(item.invoiceRevenue)} width={barWidth} height={barHeight} rx={4} className="report-revenue-bar" />
+        <rect x={center - barWidth / 2} y={Math.min(y(0),y(item.invoiceRevenue))} width={barWidth} height={barHeight} rx={4} className="report-revenue-bar" />
         {(index % labelStep === 0 || index === data.length - 1) && <text x={center} y={height - 18} textAnchor="middle" className="report-axis-label">{item.label}</text>}
       </g>
     })}
@@ -291,23 +314,29 @@ function PaymentCompositionChart({ data }: { data: RevenueReport['timeline'] }) 
   const bottom = 44
   const plotWidth = width - left - right
   const plotHeight = height - top - bottom
-  const totals = data.map((item) => item.cashAmount + item.bankAmount + item.scheduledAmount)
-  const maximum = Math.max(1, ...totals)
+  const stacks = data.map(i => [i.cashAmount,i.bankAmount,i.scheduledAmount])
+  const maximum=Math.max(1,...stacks.map(row=>row.reduce((sum,v)=>sum+Math.max(0,v),0)))
+  const minimum=Math.min(0,...stacks.map(row=>row.reduce((sum,v)=>sum+Math.min(0,v),0)))
   const band = plotWidth / data.length
   const barWidth = Math.max(5, Math.min(28, band * .62))
   const labelStep = Math.max(1, Math.ceil(data.length / 8))
-  const segmentHeight = (value: number) => value / maximum * plotHeight
+  const segmentHeight = (value: number) => value / (maximum-minimum) * plotHeight
 
   return <div className="report-svg-wrap report-source-chart-wrap"><svg className="report-source-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Biểu đồ cơ cấu tiền mặt, chuyển khoản và khoản góp dự kiến theo thời gian">
     <defs><pattern id="report-scheduled-pattern" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><rect width="7" height="7" className="report-scheduled-pattern-base" /><line x1="0" y1="0" x2="0" y2="7" className="report-scheduled-pattern-line" /></pattern></defs>
-    {[0, .5, 1].map((ratio) => { const y = top + plotHeight - plotHeight * ratio; return <g key={ratio}><line x1={left} y1={y} x2={width - right} y2={y} className="report-grid-line" /><text x={left - 10} y={y + 4} textAnchor="end" className="report-axis-label">{formatCompactMoney(maximum * ratio)}</text></g> })}
+    {[0, .5, 1].map((ratio) => { const y = top + plotHeight - plotHeight * ratio; return <g key={ratio}><line x1={left} y1={y} x2={width - right} y2={y} className="report-grid-line" /><text x={left - 10} y={y + 4} textAnchor="end" className="report-axis-label">{formatCompactMoney(minimum+(maximum-minimum)*ratio)}</text></g> })}
     {data.map((item, index) => {
       const center = left + band * (index + .5)
-      const cashHeight = segmentHeight(item.cashAmount)
-      const bankHeight = segmentHeight(item.bankAmount)
-      const scheduledHeight = segmentHeight(item.scheduledAmount)
-      const baseY = top + plotHeight
-      return <g key={item.from}><title>{item.label} · Tiền mặt {currency.format(item.cashAmount)} · Chuyển khoản {currency.format(item.bankAmount)} · Dự kiến {currency.format(item.scheduledAmount)}</title><rect x={center - barWidth / 2} y={baseY - cashHeight} width={barWidth} height={cashHeight} className="report-cash-bar" /><rect x={center - barWidth / 2} y={baseY - cashHeight - bankHeight} width={barWidth} height={bankHeight} className="report-bank-bar" /><rect x={center - barWidth / 2} y={baseY - cashHeight - bankHeight - scheduledHeight} width={barWidth} height={scheduledHeight} fill="url(#report-scheduled-pattern)" />{(index % labelStep === 0 || index === data.length - 1) && <text x={center} y={height - 15} textAnchor="middle" className="report-axis-label">{item.label}</text>}</g>
+      let positive=top+segmentHeight(maximum),negative=positive
+      const segments=[item.cashAmount,item.bankAmount,item.scheduledAmount].map((amount,k)=>{
+        const height=segmentHeight(Math.abs(amount))
+        if(amount>0)positive-=height
+        const y=amount>0?positive:negative
+        if(amount<0)negative+=height
+        return <rect key={k} x={center-barWidth/2} y={y} width={barWidth} height={height}
+          className={['report-cash-bar','report-bank-bar'][k]} fill={k===2?'url(#report-scheduled-pattern)':undefined}/>
+      })
+      return <g key={item.from}><title>{item.label} · Tiền mặt {currency.format(item.cashAmount)} · Chuyển khoản {currency.format(item.bankAmount)} · Dự kiến {currency.format(item.scheduledAmount)}</title>{segments}{(index % labelStep === 0 || index === data.length - 1) && <text x={center} y={height - 15} textAnchor="middle" className="report-axis-label">{item.label}</text>}</g>
     })}
   </svg></div>
 }
@@ -315,7 +344,7 @@ function PaymentCompositionChart({ data }: { data: RevenueReport['timeline'] }) 
 function BankingRanking({ data, selectedId, onSelect }: { data: RevenueReport['banking']; selectedId: string; onSelect: (id?: string) => void }) {
   if (data.length === 0) return <div className="report-empty report-banking-empty"><WalletCards size={24} /><strong>Chưa có giao dịch banking</strong><span>Thử mở rộng khoảng thời gian hoặc bỏ bớt bộ lọc.</span></div>
   const maximum = Math.max(1, ...data.map((item) => item.actualAmount))
-  return <div className="report-banking-list">{data.slice(0, 8).map((item, index) => <button type="button" key={item.paymentAccountId ?? `${item.bankName}-${item.accountNumber}`} className={selectedId && selectedId === item.paymentAccountId ? 'is-selected' : ''} onClick={() => onSelect(item.paymentAccountId)} disabled={!item.paymentAccountId}><span className="report-bank-rank">{String(index + 1).padStart(2, '0')}</span><span className="report-bank-copy"><span><strong>{item.bankName}</strong><small>{item.accountNumber ? maskAccount(item.accountNumber) : item.name}{item.accountHolder ? ` · ${item.accountHolder}` : ''}</small></span><span><b>{currency.format(item.actualAmount)}</b><small>{percent.format(item.share)}%</small></span><i><em style={{ width: `${item.actualAmount / maximum * 100}%` }} /></i>{item.scheduledAmount > 0 && <small className="report-bank-scheduled">Dự kiến: {currency.format(item.scheduledAmount)}</small>}</span></button>)}</div>
+  return <div className="report-banking-list">{data.slice(0, 8).map((item, index) => <button type="button" key={item.paymentAccountId ?? `${item.bankName}-${item.accountNumber}`} className={selectedId && selectedId === item.paymentAccountId ? 'is-selected' : ''} onClick={() => onSelect(item.paymentAccountId)} disabled={!item.paymentAccountId}><span className="report-bank-rank">{String(index + 1).padStart(2, '0')}</span><span className="report-bank-copy"><span><strong>{item.bankName}</strong><small>{item.accountNumber ? maskAccount(item.accountNumber) : item.name}{item.accountHolder ? ` · ${item.accountHolder}` : ''}</small></span><span><b>{currency.format(item.actualAmount)}</b><small>{percent.format(item.share)}%</small></span><i><em style={{ width: `${Math.max(0,item.actualAmount) / maximum * 100}%` }} /></i>{item.scheduledAmount > 0 && <small className="report-bank-scheduled">Dự kiến: {currency.format(item.scheduledAmount)}</small>}</span></button>)}</div>
 }
 
 function ReportLoading() {
@@ -368,5 +397,5 @@ function maskAccount(value: string) {
 }
 
 function paymentAccountOptionLabel(account: RevenueReportFilterOptions['paymentAccounts'][number]) {
-  return [account.bankName, maskAccount(account.accountNumber), account.accountHolder].filter(Boolean).join(' · ')
+  return [account.bankName, account.accountNumber ? maskAccount(account.accountNumber) : account.name, account.accountHolder].filter(Boolean).join(' · ')
 }

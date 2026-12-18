@@ -17,14 +17,14 @@ public sealed class DashboardController(AppDbContext db) : ControllerBase
     public async Task<IActionResult> GetSummary(CancellationToken cancellationToken)
     {
         var now = DateTimeOffset.UtcNow;
-        var monthStart = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var zone = ReportsController.GetBusinessTimeZone();
+        var local = TimeZoneInfo.ConvertTime(now, zone);
+        var monthStart = ReportsController.ToUtcStart(new DateOnly(local.Year, local.Month, 1), zone);
 
         var productCount = await db.Products.CountAsync(cancellationToken);
         var lowStockCount = await db.Products.CountAsync(x => x.TrackInventory && x.StockQuantity <= 2, cancellationToken);
         var customerCount = await db.Customers.CountAsync(cancellationToken);
-        var monthlyRevenue = await db.RevenueEvents
-            .Where(x => x.Status == FinancialRecordStatus.Posted && x.RevenueDateUtc >= monthStart)
-            .SumAsync(x => (decimal?)(x.EventType == RevenueEventType.Reversal ? -x.Amount : x.Amount), cancellationToken) ?? 0;
+        var monthlyRevenue = await ReportsController.EventRevenue(db, monthStart, now, cancellationToken);
 
         return Ok(new
         {

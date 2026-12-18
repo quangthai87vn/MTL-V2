@@ -1,7 +1,7 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { HashRouter, NavLink, Navigate, useLocation, useNavigationType } from 'react-router-dom'
-import { ArrowRight, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Share, SquarePlus, Users, X } from 'lucide-react'
+import { HashRouter, NavLink, Navigate, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
+import { ArrowRight, ChartColumn, ChevronLeft, CircleAlert, Download, Eye, EyeOff, KeyRound, LockKeyhole, LogOut, Mail, Package, PackageOpen, ReceiptText, Share, SquarePlus, Users, X } from 'lucide-react'
 import { SessionProvider } from '../auth/AuthProvider'
 import { PageActivity } from '../components/PageActivity'
 import { Logo } from './Logo'
@@ -157,6 +157,7 @@ function Logout() {
   </>
 }
 
+const Reports = lazy(() => import('../pages/ReportsPage').then(m => ({ default: m.ReportsPage })))
 const Products = lazy(() => import('../pages/ProductsPage').then(m => ({ default: m.ProductsPage })))
 const Customers = lazy(() => import('../pages/CustomersPage').then(m => ({ default: m.CustomersPage })))
 const Sales = lazy(() => import('../pages/SalesPage').then(m => ({ default: m.SalesPage })))
@@ -185,10 +186,16 @@ class PageBoundary extends Component<{children: ReactNode}, {failed: boolean}> {
 
 function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const navigate = useNavigate()
+  const { key, pathname, state } = useLocation()
+  const reporting = pathname === '/reports'
   return <div className="pwa-ui pwa-account">
     <header className="pwa-header">
       <Logo companyId={user.companyId} title={title}/>
-      <HeaderActions permissions={user.permissions}/>
+      {reporting ? <button className="header-tool" aria-label="Quay lại" onClick={() => state?.returnKey ? navigate(-1) : navigate('/',{replace:true})}><ChevronLeft/></button> :
+        <>{user.permissions.includes('reports.read') && <button type="button" className="header-tool" aria-label="Báo cáo"
+          onClick={()=>navigate('/reports',{state:{returnKey:key,from:pathname}})}><ChartColumn size={22}/></button>}
+        <HeaderActions permissions={user.permissions}/></>}
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
       </button>
@@ -208,16 +215,29 @@ function Workspace({ user }: {user: UserSession}) {
   // Only a fresh shortcut can open a form. Back/forward and reload return to the list.
   const launch = useNavigationType() === 'PUSH' ? state?.launch : undefined
   const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
-  const section = tabs.find(tab => tab.path === pathname)
-  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
-  if (!section && tabs[0]) return <Navigate to={tabs[0].path} replace/>
+  const reporting = pathname === '/reports' && user.permissions.includes('reports.read')
+  const section = tabs.find(tab => tab.path === (reporting ? state?.from : pathname))
+  useLayoutEffect(() => {
+    if (!reporting) { window.scrollTo(0,0); return }
+    const y = window.scrollY
+    const restoration = history.scrollRestoration
+    history.scrollRestoration = 'manual'
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = overflow
+      history.scrollRestoration = restoration
+      requestAnimationFrame(()=>window.scrollTo(0,y))
+    }
+  }, [reporting,pathname])
+  if (!section && !reporting && tabs[0]) return <Navigate to={tabs[0].path} replace/>
   const Page = section?.Page
   return <MobileLayout value={layout}><div className="pwa-shell" data-layout={layout}>
-    <AccountHeader user={user} title={section?.label}/>
-    <MobileLaunch key={key} value={launch}>
-    {!Page ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
+    <AccountHeader user={user} title={reporting ? 'Báo cáo' : section?.label}/>
+    <MobileLaunch key={reporting ? state?.returnKey : key} value={launch}>
+    {!Page && reporting ? null : !Page ? <div className="pwa-ui"><section className="notice"><CircleAlert/><h2>Chưa có quyền truy cập</h2>
       <p>Liên hệ quản trị viên để cấp quyền cho tài khoản này.</p><Logout/></section></div>
-      : <><PageActivity/><main key={pathname} id="workspace-content" className="page-content pwa-workspace">
+      : <><PageActivity/><main inert={reporting} key={section.path} id="workspace-content" className="page-content pwa-workspace">
         <PageBoundary>
           <Suspense fallback={<div className="pwa-ui"><div className="notice" role="status"><i className="spinner"/>Đang mở {section.label}…</div></div>}>
             <Page/>
@@ -225,6 +245,7 @@ function Workspace({ user }: {user: UserSession}) {
         </PageBoundary>
       </main></>}
     </MobileLaunch>
+    {reporting && <main className="pwa-report-screen" id="reports-content"><PageBoundary><Suspense fallback={<p role="status">Đang mở báo cáo…</p>}><Reports mobile/></Suspense></PageBoundary></main>}
     {tabs.length > 0 && <nav className="pwa-tabs" aria-label="Điều hướng chính">
       {tabs.map(({path, icon: Icon, label}) => <NavLink key={path} to={path} end>
         <Icon size={22} aria-hidden="true"/>{label}

@@ -16,8 +16,11 @@ public sealed partial class ReportsController
             log.EntityType == nameof(SalesInvoice) && log.Action == "Archive" && log.EntityId == x.Id.ToString()));
 
     private IQueryable<SalesInvoice> CompletedInvoices(DateTimeOffset start, DateTimeOffset end) =>
-        ActiveInvoices().Where(x => (x.DeliveredAtUtc ?? x.InvoiceDateUtc) >= start &&
-            (x.DeliveredAtUtc ?? x.InvoiceDateUtc) < end &&
+        Completed(ActiveInvoices()).Where(x => (x.DeliveredAtUtc ?? x.InvoiceDateUtc) >= start &&
+            (x.DeliveredAtUtc ?? x.InvoiceDateUtc) < end);
+
+    internal static IQueryable<SalesInvoice> Completed(IQueryable<SalesInvoice> invoices) =>
+        invoices.Where(x => x.Status != InvoiceStatus.Cancelled &&
             ((x.Type == SalesInvoiceType.Sale && x.SalesOrderStatus == SalesOrderStatus.Delivered) ||
             (x.Type == SalesInvoiceType.Repair && (x.RepairStatus == RepairStatus.Delivered || x.RepairStatus == RepairStatus.Returned))));
 
@@ -25,14 +28,19 @@ public sealed partial class ReportsController
     public async Task<ActionResult<Panel>> GetPanel(string section, DateOnly from, DateOnly to, CancellationToken ct)
     {
         var admin = User.IsInRole(SystemRoles.Administrator);
-        if (!admin && section is "finance" or "closing") return Forbid();
+        if (!admin && section is "finance" or "closing" or "debt" or "trade") return Forbid();
         if (from.Year < 1900 || to.Year > 9998 || from > to || to.DayNumber - from.DayNumber > 3660)
             return BadRequest(new { message = "Chọn khoảng báo cáo hợp lệ, tối đa 10 năm." });
         var zone = GetBusinessTimeZone();
         var start = ToUtcStart(from, zone);
         var end = ToUtcStart(to.AddDays(1), zone);
+        var now = DateTimeOffset.UtcNow;
+        if (start >= now) return BadRequest(new { message = "Chưa đến kỳ báo cáo." });
+        if (end > now) end = now;
         return section switch
         {
+            "debt" => await DebtPanel(end, now, ct),
+            "trade" => await TradePanel(start, end, ct),
             "sales" => await BuildSalesAsync(start, end, admin, ct),
             "repairs" => await BuildRepairsAsync(start, end, admin, ct),
             "finance" => await BuildFinanceAsync(start, end, admin, ct),

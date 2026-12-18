@@ -65,17 +65,17 @@ export function PageHeader({
 }
 
 // The same filter fields render inline on desktop and in a native modal on phones.
-export function FilterSheet({ title, close, reset, children }: {
-  title: string; close: () => void; reset: () => void; children: ReactNode
+export function FilterSheet({ title, close, reset, children, suspended = false }: {
+  title: string; close: () => void; reset: () => void; children: ReactNode; suspended?: boolean
 }) {
   const phone = usePhoneLayout()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
+    if (!dialog || suspended) return
     dialog.showModal()
     return () => dialog.close()
-  }, [phone])
+  }, [phone, suspended])
   if (!phone) return children
   // Keep the sheet outside scrollable panels when the result list shrinks.
   return createPortal(<dialog ref={ref} className="phone-filter-sheet" aria-label={title} onCancel={close}>
