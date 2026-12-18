@@ -1,0 +1,35 @@
+@media screen {
+  .invoice-receipts { font-variant-numeric: tabular-nums }
+  .invoice-receipts .receipt-reference { color: var(--muted); overflow-wrap: anywhere; font-size: 14px }
+  .invoice-receipts .receipt-total {
+    display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap;
+    gap: 4px 10px; margin-top: 12px; padding: 12px; border-radius: 12px;
+    background: var(--accent-soft); font-weight: 600
+  }
+  .invoice-receipts .receipt-total b { color: var(--money); font-size: 18px }
+  .invoice-receipts .receipt-group {
+    padding: 10px 12px 2px; margin: 10px 0 0; border: 1px solid var(--line); border-radius: 12px
+  }
+  .invoice-receipts .receipt-group h3 {
+    color: var(--muted); font-size: 13px; margin: 0; font-weight: 600
+  }
+  .invoice-receipts .receipt-group ul { list-style: none; margin: 0; padding: 0 }
+  .invoice-receipts .receipt-group li {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+    padding: 10px 0; margin: 0; font-weight: 600
+  }
+  .invoice-receipts .receipt-group li + li { border-top: 1px solid var(--line) }
+  .invoice-receipts .receipt-group svg { color: var(--muted) }
+  .invoice-receipts .receipt-group time {
+    display: block; margin-top: 2px; color: var(--muted); font-size: 13px; font-weight: 400
+  }
+  .invoice-receipts .receipt-group b {
+    margin-left: auto; text-align: right; white-space: nowrap; overflow-wrap: normal
+  }
+  .invoice-receipts .bill-body dl { margin-top: 6px }
+  .invoice-receipts .bill-body dd { max-width: 58% }
+  .invoice-receipts [role=alert] button { min-height: 44px; margin-top: 10px }
+  @media (max-width: 370px) {
+    .invoice-receipts .receipt-group svg { display: none }
+  }
+}

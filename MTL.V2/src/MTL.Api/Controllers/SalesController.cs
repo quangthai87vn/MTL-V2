@@ -348,51 +348,12 @@ public sealed partial class SalesController(
         if (salesOrderStatus.HasValue) query = query.Where(x => x.SalesOrderStatus == salesOrderStatus.Value);
         if (serviceTypeId.HasValue) query = query.Where(x => x.ServiceTypes.Any(link => link.ServiceTypeId == serviceTypeId.Value));
         if (createdByUserId.HasValue) query = query.Where(x => x.CreatedByUserId == createdByUserId.Value);
-        if (paymentAccountId.HasValue)
-            query = useFinancialCore
-                ? query.Where(x => x.InstallmentPaymentAccountId == paymentAccountId.Value ||
-                    ValidCoreSalesAllocations(db).Any(allocation =>
-                        allocation.SalesInvoiceId == x.Id &&
-                        allocation.Payment.FinancialAccountId == paymentAccountId.Value))
-                : query.Where(x => x.InstallmentPaymentAccountId == paymentAccountId.Value ||
-                    x.Payments.Any(payment => payment.PaymentAccountId == paymentAccountId.Value));
         if (string.Equals(saleMode, "installment", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => x.IsInstallment);
         else if (string.Equals(saleMode, "direct", StringComparison.OrdinalIgnoreCase))
             query = query.Where(x => !x.IsInstallment);
 
-        var hasCashPayment = (System.Linq.Expressions.Expression<Func<SalesInvoice, bool>>)(invoice =>
-            invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash));
-        var hasBankPayment = (System.Linq.Expressions.Expression<Func<SalesInvoice, bool>>)(invoice =>
-            invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer));
-        if (string.Equals(paymentMethod, "cash", StringComparison.OrdinalIgnoreCase))
-            query = useFinancialCore
-                ? query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation =>
-                    allocation.SalesInvoiceId == invoice.Id &&
-                    allocation.Payment.Method == FinancialPaymentMethod.Cash))
-                : query.Where(hasCashPayment);
-        else if (string.Equals(paymentMethod, "bank", StringComparison.OrdinalIgnoreCase))
-            query = useFinancialCore
-                ? query.Where(invoice => ValidCoreSalesAllocations(db).Any(allocation =>
-                    allocation.SalesInvoiceId == invoice.Id &&
-                    allocation.Payment.Method == FinancialPaymentMethod.BankTransfer))
-                : query.Where(hasBankPayment);
-        else if (string.Equals(paymentMethod, "mixed", StringComparison.OrdinalIgnoreCase))
-            query = useFinancialCore
-                ? query.Where(invoice =>
-                    ValidCoreSalesAllocations(db).Any(allocation =>
-                        allocation.SalesInvoiceId == invoice.Id &&
-                        allocation.Payment.Method == FinancialPaymentMethod.Cash) &&
-                    ValidCoreSalesAllocations(db).Any(allocation =>
-                        allocation.SalesInvoiceId == invoice.Id &&
-                        allocation.Payment.Method == FinancialPaymentMethod.BankTransfer))
-                : query.Where(invoice =>
-                    invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.Cash) &&
-                    invoice.Payments.Any(payment => payment.Amount > 0 && payment.Method == PaymentMethod.BankTransfer));
-        else if (string.Equals(paymentMethod, "unallocated", StringComparison.OrdinalIgnoreCase))
-            query = useFinancialCore
-                ? query.Where(invoice => !ValidCoreSalesAllocations(db).Any(allocation => allocation.SalesInvoiceId == invoice.Id))
-                : query.Where(invoice => !invoice.Payments.Any(payment => payment.Amount > 0));
+        query = await FilterReceiptSourcesAsync(query, useFinancialCore, paymentMethod, paymentAccountId, cancellationToken);
 
         if (paymentStatus.HasValue)
         {

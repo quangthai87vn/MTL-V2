@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ReceiptText, RefreshCw, Wrench, X } from 'lucide-react'
+import { ChevronRight, CircleCheck, ReceiptText, RefreshCw, Wrench, X } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
 import { currency, formatDateTime } from '../lib/displayFormat'
+import { compactProductSummary } from '../lib/productSummary'
+import { InvoiceReceipts } from './InvoiceReceipts'
+import { invoicePaymentHint } from '../lib/invoicePayment'
 import { listStatus, listSummary, processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import type { SalesInvoice, SalesInvoiceDetails } from '../types'
 import { CustomerPhone } from './CustomerPhone'
@@ -12,22 +15,10 @@ function Status({ row }: { row: SalesInvoice }) {
   return <span className="bill-state order-label" data-order-tone={tone}>{label}</span>
 }
 
-function paymentHint(row: SalesInvoice) {
-  if (row.archived || row.status === 'Cancelled' || row.repairStatus === 'Cancelled' ||
-      row.salesOrderStatus === 'Cancelled' || row.salesOrderStatus === 'Returned') return ''
-  if (row.paymentStatus === 'Refunded') return 'Đã hoàn tiền'
-  if (!row.totalAmount) return ''
-  if (row.paymentStatus === 'Paid') return 'Đã thanh toán'
-  if (row.isInstallment) return 'Trả góp'
-  if (row.paymentStatus === 'PartiallyPaid') return 'Còn thu ' + currency.format(row.outstandingAmount)
-  if (row.type === 'Sale' || row.repairReadyCount > 0 || row.deliveredAtUtc) return 'Chưa thanh toán'
-  return ''
-}
-
-function Contact({ row }: { row: SalesInvoice }) {
+function Contact({ row, icon = false }: { row: SalesInvoice; icon?: boolean }) {
   return <div className="bill-contact">
     <strong>{row.customerName || 'Khách lẻ'}</strong>
-    {row.customerPhone && <CustomerPhone number={row.customerPhone} icon={false}/>}
+    {row.customerPhone && <CustomerPhone number={row.customerPhone} icon={icon}/>}
   </div>
 }
 
@@ -55,6 +46,7 @@ type ListProps = {
 }
 
 export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, canPickup, pickup, reset, filtered, sort, changeSort }: ListProps) {
+  const [receipt, setReceipt] = useState<SalesInvoice | null>(null)
   return <div className="bill-list" aria-busy={loading}>
     <div className="bill-count">
       <strong role="status">{loading ? 'Đang tìm…' : rows && total.toLocaleString('vi-VN') + ' hóa đơn'}</strong>
@@ -69,14 +61,30 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
     </div>
     {rows?.map(row => {
       const summary = listSummary(row)
-      const hint = paymentHint(row)
+      const product = row.type === 'Sale' ? compactProductSummary(summary) : null
+      const hint = invoicePaymentHint(row)
       const ready = canPickup(row)
       return <article key={row.id} className="bill-card" data-order-tone={listStatus(row).tone}>
-        <Contact row={row}/>
+        <Contact row={row} icon/>
         <Reference row={row}/>
-        {summary && <p>{summary}</p>}
+        {product ? <div className="bill-product" title={summary}>
+          <strong>{product.model}</strong>
+          <span>{product.specs}</span>
+        </div> : summary && <p>{summary}</p>}
         <footer>
-          <div className="bill-status"><Status row={row}/>{hint && <small>{hint}</small>}</div>
+          <div className="bill-status">
+            <Status row={row}/>
+            {hint && <button type="button" className="bill-payment" aria-haspopup="dialog"
+              aria-label={['Chi tiết khoản thu', row.number, hint.paid && 'Đã thu đủ', hint.label,
+                hint.due && 'Còn thu ' + currency.format(hint.due)].filter(Boolean).join(' · ')}
+              onClick={() => setReceipt(row)}>
+              <span className="bill-source">
+                {hint.paid && <CircleCheck size={14} aria-hidden="true"/>}
+                <span>{hint.label}</span><ChevronRight size={14} aria-hidden="true"/>
+              </span>
+              {hint.due != null && hint.due > 0 && <span className="bill-due">Còn thu {currency.format(hint.due)}</span>}
+            </button>}
+          </div>
           <b>{currency.format(row.totalAmount)}</b>
           {ready && <button type="button" className="bill-pickup" aria-haspopup="dialog"
             aria-label={'Trả máy · ' + row.number} onClick={() => pickup(row)}>Trả máy</button>}
@@ -85,6 +93,7 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
           aria-haspopup="dialog" onClick={() => open(row)}/>
       </article>
     })}
+    {receipt && <InvoiceReceipts row={receipt} close={() => setReceipt(null)}/>}
     {rows?.length === 0 && <div className="bill-empty">Chưa có hóa đơn phù hợp.
       {filtered && <button type="button" className="secondary-button" onClick={reset}>Xóa bộ lọc</button>}
     </div>}

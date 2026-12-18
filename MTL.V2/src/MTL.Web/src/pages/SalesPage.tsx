@@ -5,6 +5,7 @@ import { invoiceListParams, searchTerm } from '../mobile/search'
 import { invoiceAction, salePermissions } from '../mobile/invoiceAction'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
+import { paymentMethodLabel, receivedSources, sourceFilters } from '../lib/invoicePayment'
 import { awaitsPickup, canStartPickup, listStatus, processingLabel, salesOrderLabel } from '../lib/invoiceStatus'
 import { ZaloOrder } from '../components/ZaloOrder'
 import { useResultMotion } from '../lib/useResultMotion'
@@ -282,7 +283,7 @@ export function SalesPage() {
     const wrap=document.querySelector('.invoice-index .sales-table-wrap')
     if(wrap)wrap.scrollTop=0
     if(phone) window.scrollTo(0, 0)
-  },[phone,page,pageSize,quick,sort,asc,range,deferredSearch])
+  },[phone,page,pageSize,quick,sort,asc,range,deferredSearch,paymentMethod,outstandingOnly])
   const deleteMutation = useMutation({
     mutationFn: ({id, key}: {id: string; key: string}) => api.delete(`/api/sales/${id}`, {idempotencyKey: key}),
     onSuccess: (_, {id}) => {
@@ -322,11 +323,16 @@ export function SalesPage() {
     {value:paymentStatus,label:({Paid:'Đã thanh toán',Unpaid:'Chưa thanh toán',PartiallyPaid:'Thu một phần',Refunded:'Đã hoàn tiền'} as Record<string,string>)[paymentStatus],clear:()=>setPaymentStatus('')},
     {value:debtStatus,label:({overdue:'Nợ quá hạn',upcoming:'Nợ sắp đến hạn','no-due':'Nợ chưa có hạn'} as Record<string,string>)[debtStatus],clear:()=>{setDebtStatus('');setOutstandingOnly(false)}},
     {value:saleMode,label:saleMode==='direct'?'Trực tiếp':'Trả góp',clear:()=>setSaleMode('')},
-    {value:paymentMethod,label:({cash:'Tiền mặt',bank:'Chuyển khoản',mixed:'Kết hợp',unallocated:'Chưa phân bổ'} as Record<string,string>)[paymentMethod],clear:()=>setPaymentMethod('')},
+    {value:phone ? '' : paymentMethod,label:sourceFilters.find(([key])=>key===paymentMethod)?.[1],clear:()=>setPaymentMethod('')},
     {value:createdByUserId,label:filterOptionsQuery.data?.creators.find(c=>c.id===createdByUserId)?.name || 'Người lập',clear:()=>setCreatedByUserId('')},
     {value:paymentAccountId,label:filterOptionsQuery.data?.paymentAccounts.find(a=>a.id===paymentAccountId)?.name || 'Tài khoản',clear:()=>setPaymentAccountId('')},
   ].filter(filter=>filter.value)
-  const activeFilterCount = filters.length
+  const activeFilterCount = filters.length + Number(phone && Boolean(paymentMethod))
+  const sourceOptions = sourceFilters.map(([key, label]) => <option key={key} value={key}>{label}</option>)
+  function changeSource(value: string) {
+    setPaymentMethod(value)
+    setPage(1)
+  }
   const hasFilters = Boolean(type || outstandingOnly || range || quick!=='all' || search || activeFilterCount)
 
   function clearAdvancedFilters() {
@@ -491,6 +497,18 @@ export function SalesPage() {
         <span className="sales-total" role="status">{loadingList ? 'Đang tìm hóa đơn…' : invoices && <><strong>{total.toLocaleString('vi-VN')}</strong> hóa đơn</>}</span>
       </div>
       </>}
+      {phone && <div className="bill-source-filter">
+        <label data-active={!!paymentMethod}>
+          <Banknote size={17} aria-hidden="true"/>
+          <select value={paymentMethod} aria-label="Lọc nguồn tiền" onChange={e => changeSource(e.target.value)}>
+            {sourceOptions}
+          </select>
+          <ChevronDown size={16} aria-hidden="true"/>
+        </label>
+        <button type="button" aria-pressed={outstandingOnly} onClick={() => choose('debt')}>
+          <Clock3 size={16} aria-hidden="true"/> Còn thu
+        </button>
+      </div>}
       {!waitingForSearch && lookup.error && <div role="alert" className="form-alert">{lookup.error}</div>}
       {filters.length>0 && <div className="applied-filters">{filters.map(({value,label,clear},i)=>
         <button key={value+i} onClick={()=>{clear();setPage(1)}} aria-label={'Bỏ lọc '+label}>{label} <X size={14}/></button>)}</div>}
@@ -528,7 +546,7 @@ export function SalesPage() {
           <label className="sales-filter-field"><span>Trạng thái thanh toán</span><div className="sales-filter"><select value={paymentStatus} onChange={(event) => {  setPaymentStatus(event.target.value); setOutstandingOnly(false); setDebtStatus(''); setPage(1) }}><option value="">Tất cả trạng thái thanh toán</option><option value="Unpaid">Chưa thanh toán</option><option value="PartiallyPaid">Thanh toán một phần</option><option value="Paid">Đã thanh toán đủ</option><option value="Refunded">Đã hoàn tiền</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Tình trạng công nợ</span><div className="sales-filter"><select value={debtStatus} onChange={(event) => { const value = event.target.value; setDebtStatus(value); setOutstandingOnly(Boolean(value)); setPaymentStatus(''); setPage(1) }}><option value="">Tất cả công nợ</option><option value="overdue">Đã quá hạn</option><option value="upcoming">Sắp đến hạn</option><option value="no-due">Chưa có hạn thanh toán</option></select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Hình thức bán</span><div className="sales-filter"><select value={saleMode} onChange={(event) => { setSaleMode(event.target.value); setPage(1) }}><option value="">Trực tiếp & trả góp</option><option value="direct">Bán trực tiếp</option><option value="installment">Trả góp</option></select><ChevronDown size={15} /></div></label>
-          <label className="sales-filter-field"><span>Phương thức tiền</span><div className="sales-filter"><select value={paymentMethod} onChange={(event) => { setPaymentMethod(event.target.value); setPage(1) }}><option value="">Mọi phương thức tiền</option><option value="cash">Có tiền mặt</option><option value="bank">Có chuyển khoản</option><option value="mixed">Tiền mặt + chuyển khoản</option><option value="unallocated">Chưa phân bổ</option></select><ChevronDown size={15} /></div></label>
+          <label className="sales-filter-field"><span>Nguồn tiền</span><div className="sales-filter"><select value={paymentMethod} onChange={event => changeSource(event.target.value)}>{sourceOptions}</select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field"><span>Người lập phiếu</span><div className="sales-filter"><select value={createdByUserId} onChange={(event) => { setCreatedByUserId(event.target.value); setPage(1) }}><option value="">Tất cả người lập</option>{filterOptionsQuery.data?.creators.map((creator) => <option key={creator.id} value={creator.id}>{creator.name}</option>)}</select><ChevronDown size={15} /></div></label>
           <label className="sales-filter-field sales-filter-field-wide"><span>Tài khoản nhận tiền</span><div className="sales-filter banking-filter"><select value={paymentAccountId} onChange={(event) => { setPaymentAccountId(event.target.value); setPage(1) }}><option value="">Tất cả tài khoản nhận tiền</option>{filterOptionsQuery.data?.paymentAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bankName}</option>)}</select><ChevronDown size={15} /></div></label>
         </div>
@@ -553,7 +571,7 @@ export function SalesPage() {
           <tbody ref={resultsRef}>
             {loadingList && <tr><td colSpan={13} className="empty-cell"><span className="search-spinner" aria-hidden="true" /> Đang tải hóa đơn…</td></tr>}
             {invoices?.items.map((invoice) => {
-              const actual=invoice.paymentSources.filter(x=>!x.isScheduled)
+              const actual=receivedSources(invoice.paymentSources)
               const sourceNames = actual.length ? paymentMethodLabel(actual) : undefined
               const repair = invoice.type === 'Repair'
               const archived = recordView === 'archived' || !!invoice.archived
@@ -715,7 +733,7 @@ export function SalesPage() {
         <button onClick={()=>inspect(panel.row,'details')}>Tiến độ và lịch sử thanh toán</button>
       </>}
       {panel.mode==='method' && <>
-        <p>{panel.row.paymentStatus==='Refunded'?'Đã hoàn tiền':panel.row.paidAmount>0?paymentMethodLabel(panel.row.paymentSources.filter(x=>!x.isScheduled)):panel.row.totalAmount>0?'Chưa thanh toán':'Chưa thu tiền'} · Đã ghi nhận {currency.format(panel.row.paidAmount)}</p>
+        <p>{panel.row.paymentStatus==='Refunded'?'Đã hoàn tiền':panel.row.paidAmount>0?paymentMethodLabel(receivedSources(panel.row.paymentSources)):panel.row.totalAmount>0?'Chưa thanh toán':'Chưa thu tiền'} · Đã ghi nhận {currency.format(panel.row.paidAmount)}</p>
         <InvoiceSources id={panel.row.id}/>
         {isAdministrator && canEditInvoice(panel.row) && panel.row.paidAmount>0 && <SourceChange key={panel.row.id} id={panel.row.id} done={()=>{
           void queryClient.invalidateQueries({queryKey:['sales-invoice',panel.row.id]})
@@ -798,14 +816,6 @@ function relativeTime(stamp:string,now:number){
   if(minutes<0 || minutes>=1440)return formatDateTime(stamp)
   return minutes===0?'Vừa xong':minutes<60?minutes+' phút trước':Math.floor(minutes/60)+' giờ trước'
 }
-function paymentMethodLabel(sources: SalesPaymentSource[]) {
-  const banks = sources.filter(source => source.method === 'BankTransfer')
-    .map(source => source.bankName || source.paymentAccountName || 'Chuyển khoản')
-  const labels = [...new Set(banks)]
-  if (sources.some(source => source.method === 'Cash')) labels.push('Tiền mặt')
-  return labels.join(' + ') || 'Chưa xác định'
-}
-
 function paymentMethodTone(sources: SalesPaymentSource[]) {
   const hasCash = sources.some((source) => source.method === 'Cash')
   const hasBank = sources.some((source) => source.method === 'BankTransfer')
