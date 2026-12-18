@@ -23,3 +23,28 @@
 .rp-cash label{display:grid;gap:4px}
 .rp-cash .late{color:#be123c}
 @media(max-width:720px){.reports-page .report-presets{flex-wrap:wrap}.rp-grid{padding:8px}.rp-grid input{width:100%}}
+.rp-cycle{margin:8px 0 0;display:block;width:auto!important}
+.rp-cycle,.rp-sheet,.rp-dialog :is(select,input:not([type=checkbox])){width:100%;min-width:0;max-width:100%;padding:10px;border:1px solid #cbd5e1;border-radius:9px;color:#172335;background:white;font-size:16px;min-height:44px}
+.rp-dialog{width:min(410px,94vw);border:none;border-radius:18px;padding:20px;color:#172335;max-height:85dvh;white-space:normal;text-align:left}
+.rp-dialog::backdrop{background:#0f172a66}
+.rp-dialog form,.rp-dialog label{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.rp-dialog form{gap:14px}
+.rp-dialog h3{margin:0;color:#be123c}
+.rp-dialog footer,.rp-dialog label:has([type=checkbox]){display:flex;gap:10px;align-items:center;justify-content:flex-end}
+.rp-dialog [role=alert]{margin:0;color:#be123c}
+.rp-dialog button,.rp-grid td button{min-height:44px;white-space:nowrap}
+@media(max-width:720px){
+  .pwa-report-screen .rp-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pwa-report-screen .rp-metrics article{padding:10px;font-size:13px}
+  .pwa-report-screen .rp-metrics strong{font-size:clamp(15px,4.2vw,19px)}
+  .pwa-report-screen .rp-grid .report-table{display:block;min-width:0}
+  .pwa-report-screen .rp-grid .report-table thead{display:none}
+  .pwa-report-screen .rp-grid .report-table tbody{display:grid;gap:10px}
+  .pwa-report-screen .rp-grid .report-table tr{display:grid;gap:6px;padding:10px;border:1px solid #e2e8f0;border-radius:10px;min-width:0}
+  .pwa-report-screen .rp-grid .report-table td{display:flex;align-items:baseline;justify-content:space-between;gap:10px;white-space:normal;overflow-wrap:anywhere;text-align:right;padding:0;min-width:0;border:0;font-size:14px}
+  .pwa-report-screen .rp-grid .report-table td[data-label]::before{content:attr(data-label);color:#526176;font-size:13px;text-align:left;flex:0 0 42%}
+  .pwa-report-screen .rp-grid .report-table td:has(button){order:1;justify-content:flex-end}
+  .pwa-report-screen .rp-grid .report-table td:empty{display:none}
+}
+.rp-grid a[href^="tel:"]{color:#be123c;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.rp-dialog:focus{outline:none}

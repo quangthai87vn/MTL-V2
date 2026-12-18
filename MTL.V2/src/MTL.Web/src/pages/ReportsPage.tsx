@@ -38,6 +38,8 @@ export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
   const admin=!!user?.roles.includes('Administrator')
   const scope=[user?.companyId,user?.id,admin,user?.permissions]
   const [section,select]=useState<Section>('overview')
+  const [cycle,setCycle]=useState('')
+  const months=section==='customers' && hasPermission('customers.read') && hasPermission('sales.read') ? cycle : ''
   const [analysis,setAnalysis]=useState(false)
   const overview=section==='overview' && analysis
   const executive=section==='overview' && !analysis
@@ -82,9 +84,9 @@ export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
     account?.name,filterOptionsQuery.data?.creators.find(c=>c.id===createdByUserId)?.name,
     paymentSource||paymentAccountId?'Bàn giao theo phiếu có nguồn · Thu theo lần nhận':''].filter(Boolean).join(' · ')
   const title=sections[section]+' · '+fromDate.split('-').reverse().join('/')+' – '+toDate.split('-').reverse().join('/')
-    +(overview&&criteria?' · '+criteria:'')
-  const panelQuery=useQuery({queryKey:['report-panel',section,...scope,fromDate,toDate],
-    queryFn:({signal})=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate, signal),
+    +(overview&&criteria?' · '+criteria:'')+(months?' · Bảo dưỡng '+months+' tháng':'')
+  const panelQuery=useQuery({queryKey:['report-panel',section,...scope,fromDate,toDate,months],
+    queryFn:({signal})=>api.get<Panel>('/api/reports/panel/'+section+'?from='+fromDate+'&to='+toDate+(months?'&maintenanceMonths='+months:''), signal),
     enabled:section!=='overview'&&valid,gcTime:0,refetchOnMount:'always',refetchOnWindowFocus:true})
   const reportQuery = useQuery({
     queryKey: ['revenue-report', ...scope, filter,page],
@@ -185,6 +187,11 @@ export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
           </div>
         </div>
 
+            {section==='customers'&&hasPermission('customers.read')&&hasPermission('sales.read')&&
+              <select className="rp-cycle" aria-label="Chu kỳ nhắc bảo dưỡng" value={cycle} onChange={e=>setCycle(e.target.value)}>
+                <option value="">Nhắc bảo dưỡng</option>
+                {[1,3,6,9,12,18,24,36].map(m=><option key={m} value={m}>Mỗi {m} tháng</option>)}
+              </select>}
         {showFilters && <div className="report-filter-panel" id="report-filter-panel">
           <div className="report-filter-head">
             <div><strong>Điều kiện báo cáo</strong><span>{overview?'Doanh thu theo ngày bàn giao, thực thu theo ngày nhận tiền. Công nợ là số còn thiếu hiện tại trên mọi kỳ.':'Theo giờ Việt Nam. Số tồn kho và máy đang xử lý phản ánh hiện trạng.'}</span></div>
@@ -205,7 +212,7 @@ export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
       {overview&&criteria&&<p>{criteria}</p>}
       {valid&&(executive||section==='closing')&&<ExecutiveReport key={title} from={fromDate} to={toDate} closing={section==='closing'} title={title} mobile={mobile}/>}
       {valid&&!executive&&(overview?reportQuery.isLoading:panelQuery.isLoading)&&<p role="status">Đang tổng hợp dữ liệu…</p>}
-      {section!=='overview'&&valid&&panelQuery.data&&<ReportPanels key={title} panel={panelQuery.data} title={title} mobile={mobile} closing={section==='closing'}/>}
+      {section!=='overview'&&valid&&!panelQuery.error&&panelQuery.data&&<ReportPanels key={JSON.stringify([title,months,scope])} panel={panelQuery.data} title={title} mobile={mobile} closing={section==='closing'}/>}
       {overview&&valid&&report&&<>
       <section className="report-metrics" aria-label="Tổng quan doanh thu">
         <ReportMetric icon={<CircleDollarSign size={21} />} tone="red" label="Giá trị bàn giao" value={currency.format(report?.summary.invoiceRevenue ?? 0)} detail={report.summary.revenueChangePercent==null?'Chưa có kỳ đối chiếu':'Theo phiếu hoàn tất'} delta={report?.summary.revenueChangePercent} />

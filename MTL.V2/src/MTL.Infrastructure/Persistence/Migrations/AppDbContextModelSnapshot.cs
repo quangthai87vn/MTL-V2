@@ -2648,6 +2648,7 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("date");
 
                     b.HasKey("Id");
+                    b.HasAlternateKey("CompanyId", "Id");
 
                     b.HasIndex("CompanyId", "SerialNumber")
                         .IsUnique()
@@ -3363,6 +3364,8 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.Property<string>("TechnicianAssessment")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("AssignedTechnicianId").HasColumnType("uuid");
+                    b.HasIndex("CompanyId","AssignedTechnicianId").HasDatabaseName("IX_Repair_Assigned");
                     b.Property<Guid?>("TechnicianUserId")
                         .HasColumnType("uuid");
 
@@ -4302,6 +4305,26 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("TradeInReceipts");
                 });
 
+            modelBuilder.Entity("MTL.Domain.TradeIns.TradeInUnitLink", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("ProductSerialId").HasColumnType("uuid");
+                    b.Property<Guid>("TradeInReceiptLineId").HasColumnType("uuid");
+                    b.Property<Guid>("Revision").IsConcurrencyToken().HasColumnType("uuid");
+                    b.Property<decimal?>("RefurbishmentCost").HasPrecision(18, 2).HasColumnType("numeric(18,2)");
+                    b.Property<bool>("IsDeleted").HasColumnType("boolean");
+                    b.Property<DateTimeOffset>("CreatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset>("UpdatedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("DeletedAtUtc").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("CreatedByUserId").HasColumnType("uuid");
+                    b.Property<Guid?>("UpdatedByUserId").HasColumnType("uuid");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId","TradeInReceiptLineId").HasDatabaseName("IX_TradeUnit_Line");
+                    b.HasIndex("CompanyId","ProductSerialId").IsUnique().HasDatabaseName("IX_TradeUnit_Serial").HasFilter("\"IsDeleted\" = false");
+                    b.ToTable("TradeInUnitLinks", t => t.HasCheckConstraint("CK_TradeUnit_Cost", "\"RefurbishmentCost\" >= 0"));
+                });
+
             modelBuilder.Entity("MTL.Domain.TradeIns.TradeInReceiptLine", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4364,6 +4387,7 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+                    b.HasAlternateKey("CompanyId", "Id");
 
                     b.HasIndex("TradeInReceiptId");
 
@@ -4443,6 +4467,7 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(256)");
 
                     b.HasKey("Id");
+                    b.HasAlternateKey("CompanyId", "Id");
 
                     b.HasIndex("NormalizedEmail")
                         .HasDatabaseName("EmailIndex");
@@ -5183,6 +5208,10 @@ namespace MTL.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("MTL.Domain.Sales.RepairOrder", b =>
                 {
+                    b.HasOne("MTL.Infrastructure.Identity.ApplicationUser", null).WithMany()
+                        .HasForeignKey("CompanyId","AssignedTechnicianId").HasPrincipalKey("CompanyId","Id")
+                        .OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_Repair_Assigned");
+
                     b.HasOne("MTL.Domain.Sales.SalesInvoice", "SalesInvoice")
                         .WithMany("Repairs")
                         .HasForeignKey("SalesInvoiceId")
@@ -5341,6 +5370,16 @@ namespace MTL.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Customer");
+                });
+
+            modelBuilder.Entity("MTL.Domain.TradeIns.TradeInUnitLink", b =>
+                {
+                    b.HasOne("MTL.Domain.TradeIns.TradeInReceiptLine", null).WithMany()
+                        .HasForeignKey("CompanyId","TradeInReceiptLineId").HasPrincipalKey("CompanyId","Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_TradeUnit_Line");
+                    b.HasOne("MTL.Domain.Inventory.ProductSerial", null).WithMany()
+                        .HasForeignKey("CompanyId","ProductSerialId").HasPrincipalKey("CompanyId","Id")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired().HasConstraintName("FK_TradeUnit_Serial");
                 });
 
             modelBuilder.Entity("MTL.Domain.TradeIns.TradeInReceiptLine", b =>

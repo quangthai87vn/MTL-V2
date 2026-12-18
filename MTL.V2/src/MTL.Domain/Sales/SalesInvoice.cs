@@ -264,6 +264,8 @@ public sealed class RepairOrder : CompanyOwnedEntity
     public decimal EstimatedCost { get; set; }
     public DateTimeOffset? ExpectedReturnAtUtc { get; set; }
     public RepairStatus Status { get; set; } = RepairStatus.Received;
+    // The workflow's TechnicianUserId can be the last status actor.
+    public Guid? AssignedTechnicianId { get; set; }
     public Guid? TechnicianUserId { get; set; }
     public DateTimeOffset ReceivedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? DiagnosedAtUtc { get; set; }

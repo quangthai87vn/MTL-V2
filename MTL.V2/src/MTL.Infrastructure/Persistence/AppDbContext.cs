@@ -53,6 +53,7 @@ public sealed class AppDbContext(
     public DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines => Set<PurchaseInvoiceLine>();
     public DbSet<PurchasePayment> PurchasePayments => Set<PurchasePayment>();
     public DbSet<TradeInReceipt> TradeInReceipts => Set<TradeInReceipt>();
+    public DbSet<TradeInUnitLink> TradeInUnitLinks => Set<TradeInUnitLink>();
     public DbSet<TradeInReceiptLine> TradeInReceiptLines => Set<TradeInReceiptLine>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<ProductSerial> ProductSerials => Set<ProductSerial>();
@@ -79,7 +80,7 @@ public sealed class AppDbContext(
     public DbSet<FinanceDisbursement> FinanceDisbursements => Set<FinanceDisbursement>();
     public DbSet<LegacyFinancialDecision> LegacyFinancialDecisions => Set<LegacyFinancialDecision>();
 
-    internal Guid? CurrentCompanyId => currentUser.CompanyId;
+    public Guid? CurrentCompanyId => currentUser.CompanyId;
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -447,6 +448,24 @@ public sealed class AppDbContext(
             entity.Property(x => x.Notes).HasMaxLength(1000);
             entity.HasOne(x => x.TradeInReceipt).WithMany(x => x.Lines).HasForeignKey(x => x.TradeInReceiptId);
         });
+
+        builder.Entity<TradeInUnitLink>(entity =>
+        {
+            entity.HasQueryFilter(x => !x.IsDeleted && CurrentCompanyId.HasValue && x.CompanyId == CurrentCompanyId.Value);
+            entity.ToTable("TradeInUnitLinks", t => t.HasCheckConstraint("CK_TradeUnit_Cost", "\"RefurbishmentCost\" >= 0"));
+            entity.HasIndex(x => new { x.CompanyId, x.TradeInReceiptLineId }).HasDatabaseName("IX_TradeUnit_Line");
+            entity.HasIndex(x => new { x.CompanyId, x.ProductSerialId }).HasDatabaseName("IX_TradeUnit_Serial").IsUnique().HasFilter("\"IsDeleted\" = false");
+            entity.Property(x => x.RefurbishmentCost).HasPrecision(18, 2);
+            entity.Property(x => x.Revision).IsConcurrencyToken();
+            entity.HasOne<TradeInReceiptLine>().WithMany().HasForeignKey(x => new { x.CompanyId, x.TradeInReceiptLineId })
+                .HasConstraintName("FK_TradeUnit_Line").HasPrincipalKey(x => new { x.CompanyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<ProductSerial>().WithMany().HasForeignKey(x => new { x.CompanyId, x.ProductSerialId })
+                .HasConstraintName("FK_TradeUnit_Serial").HasPrincipalKey(x => new { x.CompanyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+        builder.Entity<RepairOrder>().HasIndex(x => new { x.CompanyId, x.AssignedTechnicianId }).HasDatabaseName("IX_Repair_Assigned");
+        builder.Entity<RepairOrder>().HasOne<ApplicationUser>().WithMany()
+            .HasForeignKey(x => new { x.CompanyId, x.AssignedTechnicianId })
+            .HasConstraintName("FK_Repair_Assigned").HasPrincipalKey(x => new { x.CompanyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
         builder.Entity<StockMovement>(entity =>
         {

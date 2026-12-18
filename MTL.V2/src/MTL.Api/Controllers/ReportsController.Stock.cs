@@ -9,6 +9,35 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class ReportsController
 {
+    // Share the exact discount and rounding policy with trade-in resale attribution.
+    private static IEnumerable<(SalesInvoiceLine Line, decimal Net)> NetLines(SalesInvoice invoice)
+    {
+        var subtotal = invoice.Lines.Sum(l => l.LineTotal);
+        var target = invoice.TotalAmount - invoice.TaxAmount;
+        decimal running = 0, allocated = 0;
+        foreach (var line in invoice.Lines.OrderBy(l => l.Id))
+        {
+            running += line.LineTotal;
+            var cumulative = subtotal == 0 ? running : running == subtotal ? target : Math.Round(target * running / subtotal, 2);
+            yield return (line, cumulative - allocated);
+            allocated = cumulative;
+        }
+    }
+
+    private static bool SerialEvidenceMatches(string? json, string[] numbers)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return true;
+        try
+        {
+            var recorded = JsonSerializer.Deserialize<string[]>(json);
+            return recorded != null && (recorded.Length == 0 || recorded.Order(StringComparer.Ordinal).SequenceEqual(numbers));
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static decimal UnitNet(decimal net, int index, int count) =>
+        Math.Round(net * (index + 1) / count, 2) - Math.Round(net * index / count, 2);
+
     private async Task<Panel> BuildSalesAsync(DateTimeOffset start, DateTimeOffset end, bool admin, CancellationToken ct)
     {
         var query = CompletedInvoices(start, end).AsNoTracking().Where(i => i.Type == SalesInvoiceType.Sale);
@@ -23,7 +52,7 @@ public sealed partial class ReportsController
         var products = await db.Products.AsNoTracking().Where(p => lines.Any(l => l.ProductId == p.Id))
             .Select(p => new { p.Id, p.Brand, p.CategoryName, p.TagsJson }).ToDictionaryAsync(p => p.Id, ct);
         var serials = (await db.ProductSerials.AsNoTracking()
-            .Where(s => lines.Any(l => l.Id == s.SalesInvoiceLineId && l.ProductId == s.ProductId))
+            .Where(s => lines.Any(l => l.Id == s.SalesInvoiceLineId && l.ProductId == s.ProductId) && s.Status == ProductSerialStatus.Sold)
             .Select(s => new { s.SalesInvoiceLineId, s.SerialNumber, Cost = admin ? s.CostPrice : 0m })
             .OrderBy(s => s.SerialNumber).ToListAsync(ct)).ToLookup(s => s.SalesInvoiceLineId);
         var postedCosts = new Dictionary<(Guid?, Guid), decimal>();
@@ -50,10 +79,13 @@ public sealed partial class ReportsController
         var discounts = new Sheet("Khuyến mãi và giảm giá", ["Hóa đơn", "Loại", "Tên", "Mã", "Mức giảm (₫)"], []);
         var costs = new Sheet("Giá vốn và lãi gộp", ["Hóa đơn", "Sản phẩm", "Serial", "Số lượng", "Doanh thu (₫)", "Giá vốn (₫)", "Lãi gộp (₫)", "Nguồn giá vốn"], []);
         var missing = new Sheet("Thiếu giá vốn", ["Hóa đơn", "Sản phẩm", "Serial", "Số lượng", "Doanh thu (₫)"], []);
+        var volume = new List<(Guid? Id, string Sku, string Name, decimal Quantity, decimal Revenue, decimal? Profit)>();
+        var covered = 0;
         decimal knownCost = 0, profit = 0;
         foreach (var invoice in invoices)
         {
             ct.ThrowIfCancellationRequested();
+            var before = missing.Rows.Count;
             foreach (var d in invoice.Discounts)
                 discounts.Rows.Add([invoice.Number, d.Source switch
                 {
@@ -69,15 +101,11 @@ public sealed partial class ReportsController
                     discounts.Rows.Add([invoice.Number, "Phiếu giảm giá", null, invoice.VoucherCode, invoice.VoucherDiscountAmount]);
             }
 
-            var subtotal = invoice.Lines.Sum(l => l.LineTotal);
-            var target = invoice.TotalAmount - invoice.TaxAmount;
-            decimal running = 0, allocated = 0;
-            foreach (var line in invoice.Lines.OrderBy(l => l.Id))
+            var noBase = invoice.Lines.Sum(l => l.LineTotal) <= 0 && invoice.TotalAmount != invoice.TaxAmount;
+            if (admin && noBase)
+                missing.Rows.Add([invoice.Number, "Thiếu căn cứ phân bổ", null, null, invoice.TotalAmount - invoice.TaxAmount]);
+            foreach (var (line, net) in NetLines(invoice))
             {
-                running += line.LineTotal;
-                var cumulative = subtotal == 0 ? running : running == subtotal ? target : Math.Round(target * running / subtotal, 2);
-                var net = cumulative - allocated;
-                allocated = cumulative;
                 var product = products.GetValueOrDefault(line.ProductId.GetValueOrDefault());
                 var tags = ProductTagCollection.Deserialize(product?.TagsJson);
                 var description = $"{product?.CategoryName} {line.ProductName}".ToLowerInvariant();
@@ -98,10 +126,15 @@ public sealed partial class ReportsController
                     extras.Rows.Add([invoice.Number, line.Sku, line.ProductName, line.Quantity, net]);
                 if (line.DiscountAmount > 0)
                     discounts.Rows.Add([invoice.Number, "Giảm theo dòng", line.ProductName, line.Sku, line.DiscountAmount]);
-                if (!admin) continue;
+                if (!admin)
+                {
+                    volume.Add((line.ProductId, line.Sku, line.ProductName, line.Quantity, net, null));
+                    continue;
+                }
 
                 void RecordCost(string? serial, decimal quantity, decimal revenue, decimal? cost, string source)
                 {
+                    volume.Add((line.ProductId, line.Sku, line.ProductName, quantity, revenue, revenue - cost));
                     costs.Rows.Add([invoice.Number, line.ProductName, serial, quantity, revenue, cost, revenue - cost, source]);
                     if (cost is decimal value)
                     {
@@ -111,7 +144,8 @@ public sealed partial class ReportsController
                     else missing.Rows.Add([invoice.Number, line.ProductName, serial, quantity, revenue]);
                 }
 
-                var linked = serials[line.Id].ToDictionary(s => s.SerialNumber, s => s.Cost);
+                if (noBase) continue;
+                var linked = serials[line.Id].ToDictionary(s => s.SerialNumber, s => s.Cost, StringComparer.Ordinal);
                 if (!string.IsNullOrWhiteSpace(line.SerialNumbersJson))
                 {
                     try
@@ -121,27 +155,38 @@ public sealed partial class ReportsController
                     }
                     catch (JsonException) { /* Retain verified serial links. */ }
                 }
-                if (linked.Count > 0 && linked.Count == line.Quantity)
+                if (linked.Count > 0 && linked.Count == line.Quantity && SerialEvidenceMatches(line.SerialNumbersJson, linked.Keys.Order(StringComparer.Ordinal).ToArray()))
                 {
-                    decimal assigned = 0;
                     int index = 0;
-                    foreach (var (number, cost) in linked)
-                    {
-                        var total = ++index == linked.Count ? net : Math.Round(net * index / linked.Count, 2);
-                        RecordCost(number, 1, total - assigned, cost > 0 ? cost : null, cost > 0 ? "Serial" : "Thiếu giá serial");
-                        assigned = total;
-                    }
+                    foreach (var (number, cost) in linked.OrderBy(x => x.Key, StringComparer.Ordinal))
+                        RecordCost(number, 1, UnitNet(net, index++, linked.Count), cost > 0 ? cost : null,
+                            cost > 0 ? "Serial" : "Thiếu giá serial");
                 }
-                else if (linked.Count == 0 && line.ProductId is Guid id && postedCosts.TryGetValue((invoice.Id, id), out var unit))
+                else if (linked.Count == 0 && SerialEvidenceMatches(line.SerialNumbersJson, []) && line.ProductId is Guid id && postedCosts.TryGetValue((invoice.Id, id), out var unit))
                     RecordCost(null, line.Quantity, net, unit * line.Quantity, "Bình quân phiếu xuất");
                 else
                     RecordCost(string.Join(", ", linked.Keys), line.Quantity, net, null, linked.Count > 0 ? "Lệch số serial" : "Chưa có giá vốn");
             }
+            if (admin && missing.Rows.Count == before && invoice.Lines.Count > 0 &&
+                invoice.Lines.Sum(l => l.LineTotal) > 0) covered++;
         }
 
         List<Metric> metrics = [new("Hóa đơn bán hàng", invoices.Count), new("Doanh thu trước thuế", invoices.Sum(i => i.TotalAmount - i.TaxAmount), "₫"),
             new("Hóa đơn trả hàng", returns.Count), new("Giá trị đơn trả", returns.Sum(i => i.TotalAmount), "₫")];
+        metrics.Add(new("Số lượng đã giao", sales.Sum(x => x.Qty)));
+        metrics.Add(new("Trung bình mỗi hóa đơn", invoices.Count == 0 ? "—" : Math.Round(invoices.Average(i => i.TotalAmount)), "₫"));
         List<Sheet> sheets = [];
+        var ranking = volume.GroupBy(x => (x.Id, x.Sku)).Select(g => new {
+            g.Key.Sku, g.First().Name, Qty = g.Sum(x => x.Quantity), Sales = g.Sum(x => x.Revenue),
+            Known = g.Where(x => x.Profit != null).Sum(x => x.Revenue),
+            Profit = g.Any(x => x.Profit != null) ? g.Sum(x => x.Profit) : null }).ToList();
+        sheets.Add(new("Bán chạy theo số lượng", ["Mã hàng","Sản phẩm","Số lượng","Doanh thu (₫)"],
+            ranking.OrderByDescending(x => x.Qty).Select(x => new object?[]{x.Sku,x.Name,x.Qty,x.Sales}).ToList()));
+        if (admin)
+            sheets.Add(new("Xếp hạng lãi gộp", ["Mã hàng","Sản phẩm","Đủ vốn (₫)","Bị loại (₫)","Lãi gộp (₫)"],
+                ranking.Where(x => x.Profit.HasValue).OrderByDescending(x => x.Profit)
+                    .Select(x => new object?[]{x.Sku,x.Name,x.Known,x.Sales-x.Known,x.Profit}).ToList(),
+                "Chỉ xếp hạng phần có vốn. Giá bán trước thuế đã phân bổ giảm giá."));
         foreach (var label in new[] { "Hãng", "Dòng máy", "Khoảng đơn giá", "Tình trạng" })
         {
             var groups = sales.GroupBy(x => label switch
@@ -159,8 +204,14 @@ public sealed partial class ReportsController
             returns.Select(i => new object?[] { i.Number, TimeZoneInfo.ConvertTime(i.ReturnedAtUtc!.Value, zone).ToString("dd/MM/yyyy"), i.TotalAmount }).ToList()));
         if (admin)
         {
-            metrics.Add(new("Giá vốn đã xác định", knownCost, "₫"));
-            metrics.Add(new("Lãi gộp phần đủ giá vốn", profit, "₫"));
+            var known = volume.Any(x => x.Profit != null);
+            metrics.Add(new("Hóa đơn đủ giá vốn", invoices.Count == 0 ? "—" : Math.Round(100m * covered / invoices.Count, 1),
+                "%", $"{covered} / {invoices.Count} hóa đơn có đủ vốn cho mọi dòng"));
+            metrics.Add(new("Doanh thu đủ vốn", knownCost + profit, "₫"));
+            metrics.Add(new("Doanh thu bị loại", invoices.Sum(i => i.TotalAmount - i.TaxAmount) - knownCost - profit, "₫",
+                "Thiếu vốn hoặc thiếu dòng bán. Không dùng giá vốn 0."));
+            metrics.Add(new("Giá vốn đã xác định", known ? knownCost : "—", "₫"));
+            metrics.Add(new("Lãi gộp phần đủ giá vốn", known ? profit : "—", "₫"));
             metrics.Add(new("Dòng thiếu giá vốn", missing.Rows.Count));
             sheets.Add(costs);
             sheets.Add(missing);
@@ -194,17 +245,28 @@ public sealed partial class ReportsController
             changes.Rows.Add([item?.Sku, item?.Name, m.In, m.Out, m.In - m.Out]);
         }
 
+        var invalidSales = await db.ProductSerials.AsNoTracking()
+            .Where(s => s.Status == ProductSerialStatus.Sold && !db.SalesInvoiceLines.Any(l =>
+                l.Id == s.SalesInvoiceLineId && l.ProductId == s.ProductId &&
+                l.SalesInvoice.Status != InvoiceStatus.Cancelled))
+            .Select(s => new { s.ProductId,s.SerialNumber }).ToListAsync(ct);
         var stock = new Sheet("Tồn kho hiện tại", ["Mã hàng", "Sản phẩm", "Tồn kho", "Số serial", "Đang giữ"], [],
             "Bao gồm hàng đang giữ. Khoảng ngày chỉ áp dụng cho biến động kho.");
         var ages = new Sheet("Tuổi tồn theo serial", ["Mã hàng", "Sản phẩm", "Serial", "Ngày mua", "Số ngày tồn", "Nhóm tuổi"], []);
         var issues = new Sheet("Tồn kho bất thường", ["Mã hàng", "Sản phẩm", "Tồn kho", "Vấn đề"], []);
+        foreach (var bad in invalidSales)
+        {
+            var product = catalog.GetValueOrDefault(bad.ProductId);
+            issues.Rows.Add([product?.Sku,product?.Name,product?.StockQuantity,$"Serial {bad.SerialNumber} đã bán nhưng thiếu dòng bán hợp lệ"]);
+        }
         var gaps = new Sheet("Tồn chưa có serial", ["Mã hàng", "Sản phẩm", "Tồn kho", "Số serial", "Chênh lệch"], [],
             "Bao gồm cả hàng có thể không quản lý theo serial.");
         var woo = new Sheet("Đồng bộ WooCommerce", ["Mã hàng", "Sản phẩm", "Mã Woo", "Trạng thái"], []);
         var values = new Sheet("Giá trị tồn kho", ["Mã hàng", "Sản phẩm", "Tồn kho", "Cách tính", "Giá trị (₫)"], [],
             "Ưu tiên giá vốn từng serial. Dùng giá vốn danh mục khi không có serial.");
         var missing = new Sheet("Tồn thiếu giá vốn", ["Mã hàng", "Sản phẩm", "Serial", "Số lượng"], []);
-        decimal total = 0;
+        var aged = new List<(string Bucket, decimal? Value)>();
+        decimal total = 0, uncovered = 0;
         foreach (var p in products)
         {
             ct.ThrowIfCancellationRequested();
@@ -237,6 +299,7 @@ public sealed partial class ReportsController
                     null => "Thiếu ngày mua", < 0 => "Ngày mua trong tương lai", < 30 => "Dưới 30 ngày",
                     < 60 => "30–59 ngày", < 90 => "60–89 ngày", _ => "Từ 90 ngày"
                 };
+                aged.Add((bucket, units.Length == qty && unit.Cost > 0 ? unit.Cost : null));
                 ages.Rows.Add([p.Sku, p.Name, unit.SerialNumber, date?.ToString("dd/MM/yyyy"), days, bucket]);
                 if (admin && unit.Cost <= 0) missing.Rows.Add([p.Sku, p.Name, unit.SerialNumber, 1]);
             }
@@ -247,17 +310,32 @@ public sealed partial class ReportsController
                 if (p.Cost > 0) value = qty * p.Cost;
                 else missing.Rows.Add([p.Sku, p.Name, null, qty]);
             }
-            else if (units.Length == qty && units.All(s => s.Cost > 0))
-                value = units.Sum(s => s.Cost);
+            else if (units.Length == qty && units.Any(s => s.Cost > 0))
+                value = units.Where(s => s.Cost > 0).Sum(s => s.Cost);
+            uncovered += units.Length == 0 ? (value == null ? qty : 0) :
+                units.Length == qty ? units.Count(s => s.Cost <= 0) : qty;
             total += value ?? 0m;
             values.Rows.Add([p.Sku, p.Name, qty, units.Length == 0 ? "Danh mục" : units.Length == qty ? "Theo serial" : "Lệch số serial", value]);
         }
         List<Metric> metrics = [new("Mã hàng còn tồn", products.Count(p => p.TrackInventory && p.StockQuantity > 0)),
             new("Serial trong kho", ages.Rows.Count), new("Mã hàng thiếu serial", gaps.Rows.Count), new("Bất thường", issues.Rows.Count)];
-        List<Sheet> sheets = [stock, changes, ages, issues, gaps, woo];
+        var buckets = new Sheet("Tuổi tồn hiện tại", admin ? ["Nhóm tuổi","Serial","Chưa đủ vốn","Vốn đã biết (₫)"] : ["Nhóm tuổi","Serial"], [],
+            "Tính cả hàng giữ chỗ. Loại vốn serial khi số lượng lệch kho. Hàng không có serial nằm ngoài bảng tuổi tồn.");
+        foreach (var label in new[] { "Dưới 30 ngày", "30–59 ngày", "60–89 ngày", "Từ 90 ngày", "Thiếu ngày mua", "Ngày mua trong tương lai" })
+        {
+            var group = aged.Where(x => x.Bucket == label).ToList();
+            buckets.Rows.Add(admin ? [label, group.Count, group.Count(x => x.Value == null),
+                group.Any(x => x.Value.HasValue) ? group.Sum(x => x.Value) : null] : [label, group.Count]);
+        }
+        List<Sheet> sheets = [buckets, stock, changes, ages, issues, gaps, woo];
         if (admin)
         {
-            metrics.Add(new("Giá trị tồn đã xác định", total, "₫", "Chỉ cộng mã hàng tồn dương có đủ giá vốn và không lệch số serial."));
+            metrics.Add(new("Giá trị tồn đã xác định", total > 0 || uncovered == 0 ? total : "—", "₫",
+                "Cộng từng serial có vốn khi đủ số lượng. Dùng vốn danh mục cho hàng không có serial."));
+            metrics.Add(new("Tồn chưa xác định vốn", uncovered, "đơn vị"));
+            var old = aged.Where(a => a.Bucket == "Từ 90 ngày").ToList();
+            metrics.Add(new("Vốn tồn từ 90 ngày", old.Count > 0 && old.All(a => a.Value == null) ? "—" : old.Sum(a => a.Value ?? 0),
+                "₫", "Chỉ tính phần có vốn."));
             sheets.Add(values);
             sheets.Add(missing);
         }

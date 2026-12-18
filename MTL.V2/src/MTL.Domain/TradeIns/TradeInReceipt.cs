@@ -42,3 +42,12 @@ public sealed class TradeInReceiptLine : CompanyOwnedEntity
     public decimal LineTotal { get; set; }
     public string? Notes { get; set; }
 }
+
+// Explicit management evidence only. Never posts stock or changes the serial's accounting cost.
+public sealed class TradeInUnitLink : CompanyOwnedEntity
+{
+    public Guid TradeInReceiptLineId { get; set; }
+    public Guid ProductSerialId { get; set; }
+    public decimal? RefurbishmentCost { get; set; }
+    public Guid Revision { get; set; } = Guid.NewGuid();
+}
