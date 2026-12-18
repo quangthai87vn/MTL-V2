@@ -22,6 +22,6 @@ test('label preview preserves the Windows Code 128 B pattern, checksum and quiet
 })
 
 test('label preview never silently trims, truncates or substitutes invalid SKUs', () => {
-  for (const sku of ['', '  ', 'MTL-123456789', 'Mỹ Tho', 'A\n', '\u007f']) assert.deepEqual(labelBars(sku), [])
+  for (const sku of [null, undefined, '', '  ', 'MTL-123456789', 'Mỹ Tho', 'A\n', '\u007f']) assert.deepEqual(labelBars(sku), [])
   assert.notDeepEqual(labelBars('SKU '), labelBars('SKU'))
 })

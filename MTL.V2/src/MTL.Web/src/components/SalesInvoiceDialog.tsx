@@ -901,7 +901,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const productSection = <section inert={reviewing || fieldsLocked} className="sales-section">
     <div className="sales-section-title"><span><PackagePlus size={19} /></span><div><h3>SẢN PHẨM & DỊCH VỤ</h3></div>
       {invoiceType === 'Sale' && !reviewing && !fieldsLocked && hasPermission('products.read') &&
-        <SaleScanner onAdd={product => {
+        <SaleScanner cart={cart} onAdd={product => {
           dirty.current = true
           setSavedMessage('')
           addProduct(product)

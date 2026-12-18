@@ -1,0 +1,63 @@
+@media screen {
+  body:has(.catalog-label-dialog) { overflow:hidden }
+  .label-print-backdrop .label-print-dialog.catalog-label-dialog {
+    display:flex; flex-direction:column; min-width:0; max-width:100%; width:580px; height:auto;
+    max-height:100%; overflow-y:auto; overscroll-behavior:contain; background:var(--surface); color:var(--ink)
+  }
+  .catalog-label-dialog .label-print-head { flex:none; border:0; min-height:0; padding:16px 18px 12px; align-items:center }
+  .catalog-label-dialog .label-print-head h2 { margin:0 0 4px; font-size:21px }
+  .catalog-label-dialog .label-print-head button { width:44px; height:44px }
+  .catalog-label-dialog .label-mode {
+    display:grid; grid-template-columns:1fr 1fr; margin:0 16px;
+    padding:3px; background:color-mix(in srgb,var(--muted) 10%,var(--surface)); border-radius:12px
+  }
+  .label-mode button {
+    color:var(--muted); border:0; background:none; font:inherit; font-weight:650; font-size:14px;
+    border-radius:10px; min-height:44px; display:flex; align-items:center; justify-content:center; gap:6px
+  }
+  .label-mode button[aria-pressed=true] { background:var(--surface); color:var(--accent-text); box-shadow:0 1px 5px #17223320 }
+  .catalog-label-dialog .label-print-toolbar {
+    flex:none; padding:12px 16px; background:var(--surface); gap:12px;
+    display:grid; align-items:end; grid-template-columns:minmax(0,1fr) 146px
+  }
+  .catalog-label-dialog .label-print-toolbar > :is(label,div) { min-width:0; display:grid; gap:5px }
+  .catalog-label-dialog .label-print-toolbar :is(label > span, .label-format span) { font-size:13px; color:var(--muted); font-weight:550 }
+  .catalog-label-dialog .label-format strong { display:flex; align-items:center; min-height:44px; font-size:17px }
+  .catalog-label-dialog .label-print-toolbar select { width:100%; min-width:0; min-height:44px; padding-inline:6px; color:var(--ink); background:var(--surface); border-color:var(--line) }
+  .catalog-label-dialog .label-copies {
+    border:1px solid var(--line); border-radius:10px; display:grid; grid-template-columns:44px minmax(0,1fr) 44px;
+    overflow:hidden; align-items:center
+  }
+  .catalog-label-dialog .label-copies button { border:0; background:transparent; color:var(--accent-text); height:44px; font-size:22px }
+  .catalog-label-dialog .label-copies input {
+    font-size:16px; font-weight:650; padding:0; width:100%; min-width:0;
+    text-align:center; border:none; color:var(--ink); background:transparent; appearance:textfield
+  }
+  .catalog-label-dialog .label-copies input:focus-visible { outline:2px solid var(--accent); outline-offset:-3px }
+  .label-copies input::-webkit-inner-spin-button,.label-copies input::-webkit-outer-spin-button { appearance:none; margin:0 }
+  .catalog-label-dialog button:disabled { opacity:.5 }
+  .catalog-proof, .catalog-label-dialog .label-print-area {
+    padding:16px; flex:1 1 auto; overflow:auto; min-height:160px; max-height:54dvh;
+    background:color-mix(in srgb,var(--muted) 9%,var(--surface)); text-align:center
+  }
+  .catalog-proof { display:flex; flex-direction:column; align-items:center; gap:12px }
+  .catalog-proof > * { flex:none }
+  .catalog-proof p, .catalog-print-footer p { margin:0; overflow-wrap:anywhere; font-size:14px; line-height:1.45 }
+  .catalog-proof .label-caution { font-size:13px; padding:9px 12px; border-radius:9px; color:#79420d; background:#fff4d9; max-width:400px }
+  .catalog-label-dialog .label-print-area { grid-template-columns:minmax(0,1fr); padding-inline:4px; justify-items:center }
+  .catalog-label-dialog .label-sheet { max-width:100% }
+  .catalog-label-dialog .label-print-actions { display:grid; flex:none; grid-template-columns:minmax(0,1fr); justify-items:center; gap:8px; padding:12px 16px }
+  .catalog-label-dialog .label-print-actions small { color:var(--muted); text-align:center; overflow-wrap:anywhere; max-width:100% }
+  .catalog-label-dialog .label-print-actions button { min-height:44px }
+  .catalog-print-footer [data-print-labels] { width:100%; min-height:48px; border-radius:10px; font-size:16px }
+}
+@media screen and (max-width:370px) {
+  .catalog-label-dialog .label-mode { margin:0 9px }
+  .catalog-label-dialog .label-mode button { font-size:13px; gap:4px; padding:0 3px }
+  .catalog-label-dialog .label-print-toolbar { grid-template-columns:minmax(0,1fr) 132px; padding:8px 10px; gap:6px }
+  .catalog-label-dialog .label-print-head { padding:10px }
+  .catalog-label-dialog .label-print-toolbar :is(label > span, .label-format span) { font-size:12px }
+}
+@media screen and (max-height:560px) {
+  .catalog-label-dialog .catalog-proof { min-height:auto; max-height:none; overflow:visible }
+}

@@ -75,7 +75,7 @@ window.readProductCode=readProductCode
 window.print=()=>{window.calls=(window.calls||0)+1}
 const mode=location.search.slice(1)
 const onClose=()=>{window.closedPreviews=(window.closedPreviews||0)+1}
-const form=mode==='sku' ? React.createElement(ProductLabelPrintDialog,{products:[{id:'item',name:'SSD 512 GB',salePrice:900000}],onClose})
+const form=mode==='sku' ? React.createElement(ProductLabelPrintDialog,{products:[{id:'item',sku:'WOO-7201',name:'SSD 512 GB',salePrice:900000}],onClose})
  : mode==='trade' ? React.createElement(StoreTradeIn,{receipt:{id:'trade-id',number:'TH-01'},onClose})
  : React.createElement(InvoicePrintDialog,{invoiceId:'test',autoPrintMode:mode,onClose})
 createRoot(document.getElementById('root')).render(React.createElement(QueryClientProvider,{client:new QueryClient()},
@@ -112,29 +112,36 @@ async function verifyMobileActions(browser) {
      labels:[{name:'SSD 512 GB',sku:'WOO-7201',price:'900.000 đ'}],lines:[{text:'PHIẾU THU HÀNG',style:'title'}]}}})
   })
   await page.route('**/api/print/jobs',r=>{jobs.push(r.request().postDataJSON());return r.fulfill({status:409,json:{message:'Thay đổi máy in'}})})
+  const dlg=page.locator(mode==='sku'?'.catalog-label-dialog':'dialog.mtl-pv[open]')
+  const confirm=dlg.locator(mode==='sku'?'[data-print-labels]':'[data-confirm-print]')
   const open=async()=>{
    await page.goto(base+'test.html?'+mode)
-   await page.locator(mode==='sku'?'.station-labels button':'.station-choices button:last-child').click({timeout:6000})
-   await page.locator('dialog.mtl-pv[open]').waitFor({timeout:6000})
+   if(mode==='trade')await page.locator('.station-choices button:last-child').click({timeout:6000})
+   await dlg.waitFor({timeout:6000})
+   await page.waitForFunction(()=>document.querySelector('[data-print-labels]:enabled, [data-confirm-print]:enabled')!==null)
   }
   await open()
-  const dlg=page.locator('dialog.mtl-pv[open]')
   if(root&&mode==='sku')await page.screenshot({path:resolve(root,'mobile-label.png')})
   for(const [width,height] of [[320,568],[844,390],[430,932]]){
    await page.setViewportSize({width,height})
-   await dlg.locator('button[aria-label="Phóng to"]').click()
-   const box=await dlg.locator('[data-confirm-print]').boundingBox()
+   if(mode==='trade')await dlg.locator('button[aria-label="Phóng to"]').click()
+   else {
+    assert.equal(await dlg.locator('svg[role=img]').count(),1)
+    await confirm.scrollIntoViewIfNeeded()
+   }
+   const box=await confirm.boundingBox()
    assert(box && box.y>0 && box.y+box.height<=height && box.x+box.width<=width)
-   await dlg.locator('button[aria-label="Vừa chiều rộng"]').click()
+   if(mode==='trade')await dlg.locator('button[aria-label="Vừa chiều rộng"]').click()
   }
   await page.keyboard.press('Escape')
   await page.waitForFunction(()=>window.closedPreviews===1,undefined,{timeout:4000})
   assert.equal(jobs.length,0)
   await open()
-  await dlg.locator('[data-confirm-print]').click()
-  await page.getByText('Thay đổi máy in').waitFor({timeout:5000})
+  await confirm.click()
+  await page.getByText(/Thay đổi máy in/).waitFor({timeout:5000})
   if(mode==='sku') {
    await page.goto(base+'test.html?sku')
+   await page.getByRole('button',{name:'Tem giá',exact:true}).click()
    await page.getByRole('button',{name:'In tem giá'}).evaluate(b=>{b.click();b.click()})
    await page.waitForFunction(()=>window.labelPrints===1,undefined,{timeout:4000})
    assert.equal(await page.locator('iframe').count(),1)

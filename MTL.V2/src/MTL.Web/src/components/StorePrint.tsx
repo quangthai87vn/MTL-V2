@@ -1,4 +1,4 @@
-import { useContext, useEffect, useEffectEvent, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { MobileLayout } from '../mobile/layout'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, Printer, ScanBarcode } from 'lucide-react'
@@ -6,6 +6,9 @@ import { api } from '../lib/api'
 import { createPortal } from 'react-dom'
 import { SaleA4Print, type SaleA4 } from './SaleA4Print'
 import { PrintPreview } from './PrintPreview'
+import { labelBars } from '../lib/labelBars'
+import type { Product } from '../types'
+import { currency } from '../lib/displayFormat'
 import { LabelPreview } from './LabelPreview'
 import { BillPreview } from './BillPreview'
 import './storePrint.css'
@@ -76,11 +79,11 @@ type Proof = {
   }
 }
 
-function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
+function usePrintProof(request: Request, enabled = true) {
   // A request ID belongs to one preview, including any duplicate HTTP attempts.
   const [id] = useState(()=>crypto.randomUUID())
   const preview = useQuery({
-    queryKey: ['station-preview',id,request], queryFn:()=>api.post<Proof>('/api/print/preview',{...request,id}),
+    queryKey: ['station-preview',id,request], enabled, queryFn:()=>api.post<Proof>('/api/print/preview',{...request,id}),
     gcTime:0, staleTime:Infinity, retry:false, networkMode:'always', refetchOnWindowFocus:false, refetchOnReconnect:false
   })
   const send = useMutation({
@@ -88,6 +91,11 @@ function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
     // Never pause a print command for automatic dispatch when connectivity returns.
     networkMode:'always', retry:false, gcTime:0
   })
+  return { preview, send }
+}
+
+function StoreProof({request, onClose}: {request: Request; onClose:()=>void}) {
+  const { preview, send } = usePrintProof(request)
   const proof=preview.data
   const kind=request.kind
   const error=preview.error ?? send.error
@@ -146,18 +154,67 @@ export function StoreInvoice({invoiceId,mode,onClose}:{invoiceId:string; mode:St
   return <StoreProof key={invoiceId+mode} request={{kind,invoiceId}} onClose={onClose}/>
 }
 
-export function StoreLabels({ids,copies,onClose}:{ids:string[];copies:number;onClose:()=>void}) {
-  const {data}=useStation()
-  const [selection,select]=useState<Request>()
-  if (selection) return <StoreProof request={selection} onClose={()=>{select(undefined);onClose()}}/>
-  if (!data?.label) return null
-  return <section className="station-labels">
-    <button type="button" className="primary-button" disabled={!data.online||!data.barcode||!ids.length||copies<1||ids.length*copies>100}
-      onClick={()=>select({kind:'label',products:[...ids],copies})}>
-      <Printer size={16}/>Xem trước tem tại cửa hàng
-    </button>
-    <small>{!data.online?'Agent ngoại tuyến':!data.barcode?'Chưa chọn máy in tem':ids.length*copies>100?'Tối đa 100 tem':'Code 128 theo SKU · 50 × 30 mm'}</small>
-  </section>
+// Keep the same preview key, printer and request id from the visible proof to the print job.
+// The local preview is useful with an offline station but can never submit a job.
+export function StoreLabels({products,copies,onSubmit,onClose}:{
+  products:Product[]; copies:number; onSubmit:()=>void; onClose:()=>void
+}) {
+  const station = useStation()
+  const status = station.data
+  const sent = useRef(false)
+  const count = products.length * copies
+  const invalid = products.find(product => !labelBars(product.sku).length)
+  const unavailable = products.filter(p => p.status !== 'Active' || p.availability !== 'InStock' ||
+    (p.trackInventory && (p.availableQuantity ?? p.stockQuantity) <= 0)).length
+  const problem = !Number.isInteger(copies) || copies < 1 || !products.length || count > 100
+    ? 'Chọn từ 1 đến 100 tem mỗi lượt.'
+    : invalid ? 'SKU không hợp lệ trên tem 50 × 30 mm. Dùng 1–12 ký tự ASCII in được. Kiểm tra ' + invalid.name
+    : new Set(products.map(p=>p.sku)).size !== products.length ? 'Nhiều sản phẩm trùng SKU. Kiểm tra lại trước khi in.' : ''
+  const reason = station.isError ? 'Chưa kiểm tra được máy in cửa hàng.'
+    : !status ? 'Đang kiểm tra máy in…'
+    : !status.label ? 'Tài khoản chưa có quyền in tem tại cửa hàng.'
+    : !status.online ? 'MTL Print Agent đang ngoại tuyến.'
+    : !status.barcode ? 'Chưa chọn máy in tem trong Cấu hình.' : ''
+  const {preview, send} = usePrintProof({kind:'label',products:products.map(p=>p.id),copies}, !problem && !reason)
+  const proof = preview.data
+  const items = proof?.document?.labels
+  const verified = !!(proof?.previewKey && proof.printer && proof.document?.copies === copies &&
+    items?.length === products.length && items.every((item,i)=>item.sku === products[i]?.sku && labelBars(item.sku).length))
+  const message = reason || preview.error?.message || (preview.isFetching ? 'Đang đối chiếu với máy in…'
+    : !verified ? 'Dữ liệu tem đã thay đổi hoặc thiếu xác nhận. Đóng và làm mới sản phẩm.' : '')
+  const ready = !problem && !message && verified && send.isIdle
+  const labels = verified ? items! : products.map(p=>({
+    sku:p.sku, name:p.name, price:p.salePrice>0 ? currency.format(p.salePrice) : 'Liên hệ',
+  }))
+  function confirm() {
+    if (sent.current || !ready || !proof) return
+    sent.current = true
+    onSubmit()
+    send.mutate(proof.previewKey)
+  }
+  return <>
+    <div className="catalog-proof">
+      {problem ? <p role="alert">{problem}</p> : <>
+        <LabelPreview labels={labels} copies={copies} catalog/>
+        {unavailable > 0 && <p className="label-caution">{unavailable}/{products.length} sản phẩm hết hàng hoặc chưa sẵn sàng bán. Vẫn in được tem, quét bán cần hàng khả dụng.</p>}
+      </>}
+    </div>
+    <footer className="label-print-actions catalog-print-footer">
+      {!send.isIdle ? <>
+        {send.data ? <Progress job={send.data} onClose={onClose}/> : send.error ?
+          <p role="alert">{send.error.message} Kiểm tra lịch sử in trước khi gửi lại.</p> :
+          <p role="status">Đang gửi lệnh in…</p>}
+        <button type="button" className="secondary-button" disabled={send.isPending} onClick={onClose}>Đóng</button>
+      </> : <>
+        {!problem && <small role="status">{message || 'Máy in · ' + proof?.printer}</small>}
+        {preview.isError && !reason && !problem &&
+          <button type="button" className="secondary-button" onClick={()=>void preview.refetch()}>Tải lại bản xem trước</button>}
+        <button type="button" className="primary-button" data-print-labels disabled={!ready} onClick={confirm}>
+          <Printer size={18}/> In {count} tem mã vạch
+        </button>
+      </>}
+    </footer>
+  </>
 }
 
 export function PrintSettings({onSaved}:{onSaved:()=>void}) {

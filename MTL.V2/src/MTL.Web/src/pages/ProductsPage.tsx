@@ -2,6 +2,8 @@ import { ScanDialog } from '../components/SaleScanner'
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
+import { compactProductSummary } from '../lib/productSummary'
+import './productCards.css'
 import { MarketingLink } from '../components/MarketingLink'
 import {
   AlertTriangle, ScanBarcode,
@@ -256,6 +258,9 @@ export function ProductsPage() {
     bulkMutation.mutate({action, ids:[...selectedIds]})
   }
 
+  const bulkBar = hasPermission('products.manage') && selectedIds.size > 0 &&
+    <BulkActionBar count={selectedIds.size} pending={bulkMutation.isPending} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />
+
   return (
     <>
       {more && <dialog className="quick-product" ref={node => { if (node && !node.open) node.showModal() }} onCancel={() => setMore(null)}>
@@ -307,6 +312,7 @@ export function ProductsPage() {
       {saveWarning && <div role="alert" className="form-warning product-save-notice">{saveWarning}<button className="icon-button" aria-label="Đóng cảnh báo" onClick={() => setSaveWarning('')}><X size={16}/></button></div>}
       {bulkMutation.data && <div className={bulkMutation.data.failed ? 'form-alert' : 'form-success'}>Đã xử lý {bulkMutation.data.processed} sản phẩm{bulkMutation.data.failed ? `, ${bulkMutation.data.failed} sản phẩm lỗi.` : ' thành công.'}</div>}
 
+      {phone && bulkBar}
       <section className="panel product-browser">
         {!phone && <>
           {shortcuts}
@@ -348,7 +354,7 @@ export function ProductsPage() {
         </div>
         </FilterSheet>}
 
-        {hasPermission('products.manage') && selectedIds.size > 0 && <BulkActionBar count={selectedIds.size} pending={bulkMutation.isPending} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />}
+        {!phone && bulkBar}
 
         <div className="product-results" key={JSON.stringify([viewMode, page, pageSize, deferredSearch, stock, status, syncState, category, brand, warning, sort])}>
           {viewMode === 'grid'
@@ -439,6 +445,7 @@ function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit,
   return <div className="product-card-grid" data-selecting={selectedIds.size > 0}>{products.map((product) => {
     const outOfStock = product.availability === 'OutOfStock'
     const onBackorder = product.availability === 'OnBackorder'
+    const summary = phone && canEdit ? compactProductSummary(product.name) : null
     const details = <>
       <button className="catalog-edit catalog-date" title="Sửa ngày xuất bản" disabled={!canEdit} onClick={() => onQuick(product,'date')}><CalendarDays size={13} /> {dateFormat.format(new Date(product.createdAtUtc))}</button>
       <span title={syncLabel(product.syncState)}>{product.syncState === 'Synced' ? <CheckCircle2 color="#147653" size={16} aria-label="Đã đồng bộ"/> : <StatusBadge tone={syncTone(product.syncState)}>{syncLabel(product.syncState)}</StatusBadge>}</span>
@@ -455,14 +462,20 @@ function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit,
       <button className="catalog-edit catalog-stock" title="Sửa trạng thái kho" disabled={!canEdit} onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} compact /></button>
       {product.status !== 'Active' && <span className="card-status">{statusLabel(product.status)}</span>}
       <div className="product-card-body">
-        <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><span>{product.sku}</span></div>
-        <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)} disabled={!canEdit} title={product.name}>{product.name}</button>
+        <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><span>{product.sku || (phone ? 'Thiếu SKU' : '')}</span></div>
+        <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)}
+          disabled={!canEdit} title={product.name} aria-label={summary ? product.name : undefined}>
+          {summary ? <>{summary.model}<span className="catalog-specs">{summary.specs}</span></> : product.name}
+        </button>
         <ProductWarnings product={product} />
         <div className="card-price"><button className="catalog-edit sale-price" title="Sửa giá bán" disabled={!canEdit} onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <del>{currency.format(product.regularPrice)}</del> : null}</div>
         {phone && <div className="phone-product-details">{details}</div>}
       </div>
       <footer className="product-card-footer">{!phone && details}<span className="card-actions">
-        {canEdit && phone && <button type="button" className="icon-button" title="In tem" aria-label="In tem" onClick={() => onPrint(product)}><Printer size={18}/></button>}{!phone && <MarketingLink product={product.id}/>}{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
+        {canEdit && phone && <button type="button" className="catalog-print" title="In tem" onClick={() => onPrint(product)}>
+          <Printer size={18} aria-hidden="true"/> In tem
+        </button>}
+        {!phone && <MarketingLink product={product.id}/>}{product.wooPermalink && <a className="icon-button" href={product.wooPermalink} target="_blank" rel="noreferrer" title="Mở trên website"><ExternalLink size={16} /></a>}{canEdit && <button className="icon-button" title="Chỉnh sửa" onClick={() => onEdit(product.id)}><Pencil size={16} /></button>}{(canEdit || canPush) && <button className="icon-button" title="Thao tác khác" onClick={() => onMore(product)}><Ellipsis size={17} /></button>}</span></footer>
     </article>
   })}</div>
 }
@@ -497,17 +510,41 @@ function EmptyProducts({ onResetFilters }: { onResetFilters: () => void }) {
 }
 
 function BulkActionBar({ count, pending, onAction, onPrint, onClear }: { count: number; pending: boolean; onAction: (action: string) => void; onPrint: () => void; onClear: () => void }) {
+  const phone = usePhoneLayout()
+  const menu = useRef<HTMLDialogElement>(null)
+  function run(action: string) {
+    menu.current?.close()
+    onAction(action)
+  }
+  const print = <button type="button" className="primary-button bulk-print-button" onClick={onPrint} disabled={pending}>
+    <Printer size={16} /> In tem
+  </button>
+  const clear = <button type="button" className="icon-button" onClick={onClear} disabled={pending} aria-label="Bỏ chọn"><X size={18} /></button>
+  const actions = <>
+    <button type="button" className="secondary-button" onClick={() => run('stock')} disabled={pending}>Trạng thái kho</button>
+    <button type="button" className="secondary-button" onClick={() => run('push')} disabled={pending}><UploadCloud size={16} /> Đồng bộ Woo</button>
+    <button type="button" className="secondary-button" onClick={() => run('publish')} disabled={pending}>Đăng bán</button>
+    <button type="button" className="secondary-button" onClick={() => run('draft')} disabled={pending}>Chuyển bản nháp</button>
+    <button type="button" className="bulk-trash" onClick={() => run('trash')} disabled={pending}><Trash2 size={16} /> Thùng rác</button>
+  </>
+  if (phone) return <div className="product-bulk-phone">
+    <strong role="status">Đã chọn {count}<small>Tối đa 100 sản phẩm</small></strong>
+    {print}
+    <button type="button" className="icon-button" aria-label="Thao tác khác cho sản phẩm đã chọn"
+      aria-haspopup="dialog" disabled={pending} onClick={() => menu.current?.showModal()}><Ellipsis size={20}/></button>
+    {clear}
+    <dialog ref={menu} className="quick-product" aria-labelledby="catalog-bulk-title">
+      <div className="catalog-more">
+        <header><h2 id="catalog-bulk-title">Đã chọn {count} sản phẩm</h2>
+          <button type="button" className="icon-button" aria-label="Đóng" onClick={() => menu.current?.close()}><X size={18}/></button>
+        </header>
+        {actions}
+      </div>
+    </dialog>
+  </div>
   return <div className="bulk-action-bar">
     <div><CheckSquare size={18} /><strong>Đã chọn {count} sản phẩm</strong><small>Tối đa 100 sản phẩm mỗi lượt</small></div>
-    <span className="bulk-buttons">
-      <button className="primary-button bulk-print-button" onClick={onPrint} disabled={pending}><Printer size={16} /> In tem</button>
-      <button className="secondary-button" onClick={() => onAction('stock')} disabled={pending}>Trạng thái kho</button>
-      <button className="secondary-button" onClick={() => onAction('push')} disabled={pending}><UploadCloud size={16} /> Đồng bộ Woo</button>
-      <button className="secondary-button" onClick={() => onAction('publish')} disabled={pending}>Đăng bán</button>
-      <button className="secondary-button" onClick={() => onAction('draft')} disabled={pending}>Chuyển bản nháp</button>
-      <button className="bulk-trash" onClick={() => onAction('trash')} disabled={pending}><Trash2 size={16} /> Thùng rác</button>
-      <button className="icon-button" onClick={onClear} disabled={pending} aria-label="Bỏ chọn"><X size={17} /></button>
-    </span>
+    <span className="bulk-buttons">{print}{actions}{clear}</span>
   </div>
 }
 

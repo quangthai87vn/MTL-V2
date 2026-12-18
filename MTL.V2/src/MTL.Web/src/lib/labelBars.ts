@@ -13,9 +13,9 @@ const patterns = (
   '114131 311141 411131 211412 211214 211232 2331112'
 ).split(' ')
 
-export function labelBars(sku: string) {
+export function labelBars(sku: string | null | undefined) {
   // Do not trim or substitute characters in data to be scanned.
-  if (!sku.trim() || sku.length > 12 || /[^ -~]/u.test(sku)) return []
+  if (!sku?.trim() || sku.length > 12 || /[^ -~]/u.test(sku)) return []
   const codes = Array.from(sku, ch => ch.charCodeAt(0) - 32)
   const checksum = codes.reduce((sum, value, i) => sum + (i + 1) * value, 104) % 103
   const pattern = [104, ...codes, checksum, 106].map(code => patterns[code]).join('')

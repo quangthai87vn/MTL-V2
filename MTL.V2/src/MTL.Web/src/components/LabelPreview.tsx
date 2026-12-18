@@ -31,7 +31,7 @@ function measureLabel(label: PrintedLabel) {
   return { lines: [first, last], priceSize }
 }
 
-export function LabelPreview({ labels, copies }: { labels: PrintedLabel[]; copies: number }) {
+export function LabelPreview({ labels, copies, catalog = false }: { labels: PrintedLabel[]; copies: number; catalog?: boolean }) {
   const [index, setIndex] = useState(0)
   const count = labels.length * copies
   const current = Math.min(index, count - 1)
@@ -42,7 +42,7 @@ export function LabelPreview({ labels, copies }: { labels: PrintedLabel[]; copie
   const bars = labelBars(label.sku)
   if (!bars.length) return <p role="alert">Mã sản phẩm không vừa tem 50 × 30 mm.</p>
   const { lines, priceSize } = measureLabel(label)
-  return <div style={{width:'50mm',maxWidth:'100%',textAlign:'center'}}>
+  return <div style={{width:catalog?'min(100%, 360px)':'50mm',maxWidth:'100%',textAlign:'center'}}>
     <svg viewBox="0 0 400 240" width="100%" role="img" aria-label={label.name + ' · ' + label.price + ' · ' + label.sku}
       style={{background:'#fff',display:'block',width:'100%',height:'auto',maxWidth:'100%',boxShadow:'0 1px 5px #0002'}}
       fontFamily="Arial, sans-serif" fill="#000" textAnchor="middle">
@@ -51,7 +51,7 @@ export function LabelPreview({ labels, copies }: { labels: PrintedLabel[]; copie
       {bars.map(bar => <rect key={bar.x} x={bar.x} y="115" width={bar.width} height="76" />)}
       <text x="200" y="220.8" fontSize="20.4">mytholaptop.vn</text>
     </svg>
-    <div style={{marginTop:10,fontSize:13,color:'#475569',overflowWrap:'anywhere'}} aria-live="polite">
+    <div style={{marginTop:10,fontSize:13,color:catalog?'var(--ink)':'#475569',overflowWrap:'anywhere'}} aria-live="polite">
       <div>{label.sku} · {current + 1}/{count} tem</div>
       {count > 1 && <div style={{display:'flex',gap:6,justifyContent:'center',marginTop:6}}>
         <button type="button" className="secondary-button" style={{minHeight:44,padding:'0 10px'}}

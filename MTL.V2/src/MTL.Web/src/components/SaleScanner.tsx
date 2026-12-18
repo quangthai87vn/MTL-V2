@@ -1,11 +1,14 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { ImagePlus, ScanBarcode, X } from 'lucide-react'
+import { ImagePlus, Keyboard, ScanBarcode, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { matchSaleProduct, scanSearch } from '../lib/saleScan'
+import { stockError } from '../mobile/saleDraft'
+import type { CartLine } from './SalesInvoiceDialog'
+import { currency } from '../lib/displayFormat'
 import type { Product } from '../types'
 import './saleScanner.css'
 
-export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
+export function SaleScanner({ onAdd, cart }: { onAdd: (product: Product) => void; cart: CartLine[] }) {
   const [open, setOpen] = useState(false)
   const [notice, setNotice] = useState('')
   useEffect(() => {
@@ -19,7 +22,7 @@ export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
       <ScanBarcode size={20}/> Quét mã
     </button>
     {notice && <p className="scan-added" role="status">Đã thêm 1 × {notice}</p>}
-    {open && <ScanDialog onClose={() => setOpen(false)} onMatch={product => {
+    {open && <ScanDialog sale cart={cart} onClose={() => setOpen(false)} onMatch={product => {
       setOpen(false)
       onAdd(product)
       setNotice(product.name)
@@ -30,12 +33,14 @@ export function SaleScanner({ onAdd }: { onAdd: (product: Product) => void }) {
 type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
   | { onCode: (code: string) => void; onMatch?: never }
 
-export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; title?: string }) {
+export function ScanDialog({ onClose, onMatch, onCode, sale = false, cart, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; cart?: CartLine[]; title?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
+  const skuInput = useRef<HTMLInputElement>(null)
   const [attempt, setAttempt] = useState(0)
-  const [manual, setManual] = useState('')
+  // null uses camera/photo, an empty string waits for the keyboard or USB scanner.
+  const [manual, setManual] = useState<string | null>(null)
   const [file, setFile] = useState<File>()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -43,6 +48,7 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Qu
   const [candidate, setCandidate] = useState<Product>()
   const [choosing, setChoosing] = useState(false)
   const match = useEffectEvent((product: Product) => onMatch?.(product))
+  const checkStock = useEffectEvent((product: Product) => stockError(product, cart ?? [], 1))
   const lookupInCatalog = useEffectEvent((code: string) => {
     if (!onCode) return false
     onCode(code)
@@ -57,7 +63,7 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Qu
   }, [])
 
   useEffect(() => {
-    if (choosing) return
+    if (choosing || manual === '') return
     const player = video.current!
     const canvas = document.createElement('canvas')
     const controller = new AbortController()
@@ -86,10 +92,12 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Qu
         const { items } = await api.get<{ items: Product[] }>('/api/products?' + params, signal)
         if (signal.aborted) return
         const product = matchSaleProduct(items, code)
+        const issue = checkStock(product)
+        if (issue) return fail(issue)
         // A photo can contain several labels. Live scans use the centre guide.
         if (file) {
           setCandidate(product)
-          setMessage(product.name)
+          setMessage([product.name, product.sku, currency.format(product.salePrice)].join(' · '))
         } else match(product)
       } catch (e) {
         fail(e instanceof Error ? e.message : 'Không tra cứu được sản phẩm.')
@@ -109,7 +117,7 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Qu
           if (signal.aborted) return
           const code = readProductCode(canvas, image)
           if (code) return lookup(code)
-          return fail('Không đọc được mã. Chọn ảnh rõ, chỉ có một tem nằm ngang.')
+          return fail('Không đọc được mã. Chọn ảnh rõ, chỉ có một tem ở giữa ảnh.')
         } finally { URL.revokeObjectURL(image.src) }
       }
       if (!navigator.mediaDevices?.getUserMedia) return fail('Camera chưa khả dụng. Hãy mở ứng dụng qua HTTPS hoặc chọn ảnh tem.')
@@ -145,39 +153,55 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, title = 'Qu
     }
   }, [attempt, file, choosing, sale, manual])
 
-  function restart(image?: File) {
+  function restart(image?: File, sku: string | null = null) {
     setLooking(false)
     setChoosing(false)
     setCandidate(undefined)
     setError('')
     setMessage('')
-    setManual('')
+    setManual(sku)
     setFile(image)
     setAttempt(value => value + 1)
   }
+  function submitSku() {
+    const code = skuInput.current?.value
+    if (code && !looking) restart(undefined, code)
+    else skuInput.current?.focus()
+  }
+  const entering = manual !== null && !choosing
   return <dialog className="sale-scanner" ref={dialog} aria-label={title} onCancel={onClose}>
     <header><strong>{title}</strong>
       <button type="button" className="icon-button" aria-label="Đóng máy quét" onClick={onClose}><X size={20}/></button>
     </header>
-    <div className="scan-window" hidden={!!error || !!file || looking || choosing}>
+    <div className="scan-window" hidden={!!error || !!file || looking || choosing || entering}>
       <video ref={video} muted playsInline autoPlay/>
     </div>
-    {error ? <p role="alert">{error}</p> : <p role="status">{message || (file ? 'Đang đọc ảnh…' : 'Đang mở camera…')}</p>}
-    {sale && error && <form className="sw-manual" onSubmit={event=>{
-      event.preventDefault()
-      const code=String(new FormData(event.currentTarget).get('sku')??'').trim()
-      if(code){restart();setManual(code)}
-    }}>
-      <input name="sku" aria-label="Nhập SKU" placeholder="Nhập SKU" autoComplete="off" required/>
-      <button className="primary-button" type="submit">Tìm mã</button>
-    </form>}
+    {error ? <p role="alert">{error}</p> : <p role="status">{message || (entering
+      ? 'Quét bằng đầu đọc USB/Bluetooth hoặc nhập SKU rồi nhấn Enter.'
+      : file ? 'Đang đọc ảnh…' : 'Đang mở camera…')}</p>}
+    {/* The desktop invoice already has a form. Never let a scanner's Enter submit it. */}
+    {onMatch && (manual === '' || error) && !choosing && <div className="sw-manual">
+      <input ref={skuInput} form="" aria-label="Nhập SKU" placeholder="Nhập SKU" autoFocus={entering}
+        autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (!event.repeat) submitSku()
+        }}/>
+      <button className="primary-button" type="button" onClick={submitSku}>Tìm mã</button>
+    </div>}
     <footer>
-      {(error || candidate || choosing) && <button type="button" className="secondary-button" onClick={() => restart()}>Quét lại</button>}
+      {(error || candidate || choosing || entering) && !looking && <button type="button" className="secondary-button" onClick={() => restart()}>Quét lại</button>}
+      {onMatch && !entering && !error && !candidate && !looking &&
+        <button type="button" className="secondary-button" onClick={() => restart(undefined, '')}>
+          <Keyboard size={18}/> Nhập SKU
+        </button>}
       {candidate && onMatch && <button type="button" className="primary-button" onClick={() => onMatch(candidate)}>Thêm vào phiếu</button>}
       {!candidate && <button type="button" className="secondary-button" disabled={looking} onClick={() => {
         setChoosing(true)
         setError('')
-        setMessage('Chọn ảnh có một tem nằm ngang.')
+        setMessage('Chọn ảnh rõ, chỉ có một tem ở giữa ảnh.')
         photo.current?.click()
       }}>
         <ImagePlus size={18}/> Chọn ảnh tem

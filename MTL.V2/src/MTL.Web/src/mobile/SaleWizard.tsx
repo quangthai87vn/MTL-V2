@@ -305,7 +305,7 @@ export function SaleWizard(p:Props) {
         {actions}
       </section></div>}
       {picker && <IntakePicker sale lines={products} done={add} cancel={()=>pick(false)}/>}
-      {scan && <ScanDialog sale onClose={()=>openScan(false)} onMatch={product=>add([{product,quantity:1}])}/>}
+      {scan && <ScanDialog sale cart={products} onClose={()=>openScan(false)} onMatch={product=>add([{product,quantity:1}])}/>}
       {line && <LineSheet initial={line} p={p} cancel={()=>edit(undefined)} save={saveLine}/>}
     </div>
     {profile!==undefined && <CustomerEditorDialog customerId={profile?undefined:c.id} initialValues={{phone:profile||c.phone,fullName:profile?'':c.name}}

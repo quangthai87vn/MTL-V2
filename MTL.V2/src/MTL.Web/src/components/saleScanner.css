@@ -20,6 +20,12 @@
   .sale-scanner .icon-button { width:44px; height:44px }
   .sale-scanner p { font-size:15px; line-height:1.4; margin:12px 0 }
   .sale-scanner p[role=alert] { color:var(--accent-text) }
+  .sale-scanner .sw-manual { display:flex; gap:8px; margin-block:12px; flex-wrap:wrap }
+  .sale-scanner .sw-manual input {
+    flex:1 1 120px; min-width:0; padding:10px; min-height:44px; border:1px solid var(--line);
+    border-radius:10px; color:var(--ink); background:var(--surface); font-size:16px
+  }
+  .sale-scanner .sw-manual button { min-height:44px }
   .scan-window { position:relative; background:#111; border-radius:10px; overflow:hidden; height:min(45dvh,300px) }
   .scan-window video { display:block; width:100%; height:100%; object-fit:cover }
   .scan-window::after {
