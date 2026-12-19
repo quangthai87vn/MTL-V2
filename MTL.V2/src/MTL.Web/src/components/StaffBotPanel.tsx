@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import './staffBot.css'
 
 const root = '/api/staff-bot'
@@ -61,10 +61,23 @@ export function StaffBotPanel({company,dirty}:{company:string;dirty:(value:boole
     if (command==='save' && !form.enabled && data.enabled && !confirm('Tắt gửi tự động và hủy các tin đang chờ?')) return
     setBusy(true); setMessage(''); setErr('')
     try {
-      const result = await api.post<{pairing?:string}>(root+'/actions/'+command,{
+      const submit = (confirmFirstWebhook=false) => api.post<{pairing?:string}>(root+'/actions/'+command,{
+        ...(confirmFirstWebhook ? {confirmFirstWebhook:true} : {}),
         revision:command==='save'?form.revision:data.revision,...extra,
         ...(command==='check'?{token:token.current?.value.trim()}:{}),
         ...(command==='save'?{options:form.options,enabled:form.enabled}:{})})
+      let result
+      try {
+        result = await submit()
+      } catch (e) {
+        if (command!=='pair' || !(e instanceof ApiError) || e.status!==409 ||
+            (e.details as {code?:string}|null)?.code!=='ZALO_WEBHOOK_NOT_FOUND') throw e
+        if (!confirm(e.message+'\n\nĐăng ký webhook cho '+data.name+' tại admin.mtl.vn?')) {
+          setMessage('Đã bỏ qua đăng ký. Webhook được giữ nguyên.')
+          return
+        }
+        result = await submit(true)
+      }
       if (command==='check' && token.current) token.current.value=''
       if (command==='pair' || command==='disconnect' || command==='confirm') {setCode(result.pairing??'');setName(undefined)}
       setMessage(({check:'Đã xác minh và lưu Bot Token.',pair:'Đang chờ tin nhắn từ nhóm.',confirm:'Đã ghép nhóm. Hãy gửi thử.',

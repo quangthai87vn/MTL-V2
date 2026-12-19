@@ -23,6 +23,11 @@ public sealed partial class FinancialServicesPostgresTests
         public int Sends;
         public bool Groups = true;
         public string Hook = "";
+        public string? WebhookInfo;
+        public string? SetResult;
+        public HttpStatusCode InfoStatus = HttpStatusCode.OK;
+        public int Registrations;
+        public int Reads;
         public string Response = """{"ok":true,"result":{"message_id":"accepted"}}""";
         public Exception? Fault;
         public string? LastChat;
@@ -30,6 +35,7 @@ public sealed partial class FinancialServicesPostgresTests
         {
             if (Fault != null) throw Fault;
             var content = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
+            var status = HttpStatusCode.OK;
             string reply;
             switch (request.RequestUri!.Segments.Last())
             {
@@ -37,11 +43,14 @@ public sealed partial class FinancialServicesPostgresTests
                     reply = JsonSerializer.Serialize(new { ok=true, result=new { id="900", account_name="Demo", account_type="BASIC", can_join_groups=Groups } });
                     break;
                 case "getWebhookInfo":
-                    reply = JsonSerializer.Serialize(new { ok=true, result=new {url=Hook} });
+                    Reads++;
+                    status = InfoStatus;
+                    reply = WebhookInfo ?? JsonSerializer.Serialize(new { ok=true, result=new {url=Hook} });
                     break;
                 case "setWebhook":
+                    Registrations++;
                     Hook = content.GetProperty("url").GetString()!;
-                    reply = JsonSerializer.Serialize(new { ok=true, result=new {url=Hook, verification=new {ok=true}} });
+                    reply = SetResult ?? JsonSerializer.Serialize(new { ok=true, result=new {url=Hook, verification=new {ok=true}} });
                     break;
                 case "sendMessage":
                     Interlocked.Increment(ref Sends);
@@ -50,7 +59,7 @@ public sealed partial class FinancialServicesPostgresTests
                     break;
                 default: throw new InvalidOperationException();
             }
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(reply,System.Text.Encoding.UTF8,"application/json") };
+            return new HttpResponseMessage(status) { Content = new StringContent(reply,System.Text.Encoding.UTF8,"application/json") };
         }
     }
 
@@ -105,6 +114,72 @@ public sealed partial class FinancialServicesPostgresTests
             Assert.DoesNotContain("950.000",message);
             Assert.Contains("?detail=",message);
         }
+    }
+
+    private const string AbsentHook = """{"ok":false,"error_code":404,"description":"Not Found"}""";
+
+    [Theory]
+    [InlineData("getWebhookInfo", HttpStatusCode.NotFound, AbsentHook)]
+    [InlineData("setWebhook", HttpStatusCode.OK, AbsentHook)]
+    [InlineData("getWebhookInfo", HttpStatusCode.OK, """{"ok":false,"error_code":404,"description":"Unknown API"}""")]
+    [InlineData("getWebhookInfo", HttpStatusCode.OK, """{"ok":false,"error_code":404,"description":"Not Found","result":{"url":"https://example.test"}}""")]
+    public async Task StaffBot_Unexpected404CannotAuthorizeRegistration(string method, HttpStatusCode status, string body)
+    {
+        var fake = new FakeZalo { InfoStatus=status, WebhookInfo=body, SetResult=body };
+        var api = new ZaloBotApi(new HttpClient(fake));
+        var fault = await Assert.ThrowsAsync<BotFault>(() =>
+            api.Call(MockToken(), method, new { url="https://example.test" }, default));
+        Assert.Equal("ZALO_WEBHOOK_ERROR", fault.Code);
+        Assert.Equal(404, fault.Original);
+        Assert.Contains(method, fault.Message);
+    }
+
+    [PostgresFact]
+    public async Task StaffBot_FirstRegistrationRequiresConfirmationAndRechecks()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var fake = new FakeZalo { WebhookInfo=AbsentHook };
+        var ctl = new StaffBotController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),
+            new EphemeralDataProtectionProvider(), new ZaloBotApi(new HttpClient(fake)));
+        Assert.IsType<OkObjectResult>(await ctl.Action("check", new(Token:MockToken()), default));
+        var rev = (await db.StaffBots.SingleAsync()).Revision;
+        async Task<IActionResult> Pair(bool confirmed)
+        {
+            db.ChangeTracker.Clear();
+            return await ctl.Action("pair", new(Revision:rev, ConfirmFirstWebhook:confirmed), default);
+        }
+
+        var prompt = Assert.IsType<ConflictObjectResult>(await Pair(false));
+        Assert.Equal("ZALO_WEBHOOK_NOT_FOUND", JsonSerializer.SerializeToElement(prompt.Value).GetProperty("code").GetString());
+        Assert.Null((await db.StaffBots.SingleAsync()).Code);
+        Assert.Equal(0, fake.Registrations);
+        fake.Groups = false;
+        Assert.IsType<ConflictObjectResult>(await Pair(true));
+        fake.Groups = true;
+        fake.WebhookInfo = null;
+        fake.Hook = "https://another.example.test";
+        Assert.IsType<BadRequestObjectResult>(await Pair(true));
+        Assert.Equal(0, fake.Registrations);
+        Assert.Equal("https://another.example.test", fake.Hook);
+        fake.WebhookInfo = AbsentHook;
+        fake.SetResult = AbsentHook;
+        Assert.IsType<BadRequestObjectResult>(await Pair(true));
+        var hook = fake.Hook;
+        fake.SetResult = JsonSerializer.Serialize(new {ok=true,result=new {url=hook, verification=new {ok=false}}});
+        Assert.IsType<BadRequestObjectResult>(await Pair(true));
+        fake.SetResult = JsonSerializer.Serialize(new {ok=true,result=new {url=hook}});
+        Assert.IsType<BadRequestObjectResult>(await Pair(true));
+        Assert.Null((await db.StaffBots.SingleAsync()).Code);
+        fake.SetResult = null;
+        var registered = Assert.IsType<OkObjectResult>(await Pair(true));
+        Assert.Matches("^MTL-[0-9]{6}$", JsonSerializer.SerializeToElement(registered.Value).GetProperty("pairing").GetString());
+        Assert.Equal(6, fake.Reads);
+        Assert.Equal(4, fake.Registrations);
+        Assert.IsType<ConflictObjectResult>(await Pair(true));
+        Assert.Equal(4, fake.Registrations);
+        Assert.False((await db.StaffBots.SingleAsync()).Enabled);
+        Assert.Equal(0, fake.Sends);
     }
 
     [PostgresFact]

@@ -58,7 +58,7 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
     }
 
     public sealed record Input(Guid? Revision = null, string? Token = null, string? Candidate = null,
-        string? Name = null, bool Enabled = false, BotOptions? Options = null);
+        string? Name = null, bool Enabled = false, BotOptions? Options = null, bool ConfirmFirstWebhook = false);
 
     [HttpPost("actions/{command}")]
     public async Task<IActionResult> Action(string command, Input input, CancellationToken ct)
@@ -114,13 +114,28 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
                         throw new BotFault("ZALO_GROUP_PERMISSION_DENIED", "Bot chưa có quyền tham gia nhóm. Kiểm tra Bot Creator và kết nối lại.");
                     if (b.Chat != null) return Conflict(new { message = "Hãy ngắt nhóm hiện tại trước." });
                     var credentials = BotSecrets.Open(keys, b);
-                    var info = await api.Call(credentials.Token, "getWebhookInfo", new { }, ct);
-                    if (!info.TryGetProperty("url", out var url) || url.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                        throw new BotFault("ZALO_WEBHOOK_ERROR", "Không xác minh được webhook hiện tại. Cấu hình được giữ nguyên.");
-                    if (Field(info, "url") is { Length: > 0 } existing && existing != HookUrl(b))
-                        throw new BotFault("ZALO_WEBHOOK_ERROR", "Bot đang dùng webhook khác. MTL không ghi đè. Hãy kiểm tra hệ thống đang sử dụng Bot.");
+                    if (input.ConfirmFirstWebhook)
+                    {
+                        var current = await api.Call(credentials.Token, "getMe", new { }, ct);
+                        if (Field(current, "id") != b.BotId || !Flag(current, "can_join_groups"))
+                            return Conflict(new { message = "Bot hoặc quyền tham gia nhóm đã thay đổi. Kiểm tra kết nối lại." });
+                    }
+                    try
+                    {
+                        // Always re-read after confirmation. A different webhook may now exist.
+                        var info = await api.Call(credentials.Token, "getWebhookInfo", new { }, ct);
+                        if (!info.TryGetProperty("url", out var url) || url.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                            throw new BotFault("ZALO_WEBHOOK_ERROR", "Không xác minh được webhook hiện tại. Cấu hình được giữ nguyên.");
+                        if (Field(info, "url") is { Length: > 0 } existing && existing != HookUrl(b))
+                            throw new BotFault("ZALO_WEBHOOK_ERROR", "Bot đang dùng webhook khác. MTL không ghi đè. Hãy kiểm tra hệ thống đang sử dụng Bot.");
+                    }
+                    catch (BotFault e) when (e.Code == WebhookNotFound)
+                    {
+                        if (!input.ConfirmFirstWebhook)
+                            return Conflict(new { message = e.Message, code = e.Code, original = e.Original });
+                    }
                     var result = await api.Call(credentials.Token, "setWebhook", new { url = HookUrl(b), secret_token = credentials.Secret }, ct);
-                    if (Field(result, "url") != HookUrl(b) || result.TryGetProperty("verification", out var verification) && !Flag(verification, "ok"))
+                    if (Field(result, "url") != HookUrl(b) || !result.TryGetProperty("verification", out var verification) || !Flag(verification, "ok"))
                         throw new BotFault("ZALO_WEBHOOK_ERROR", "Chưa xác minh được webhook. Kiểm tra HTTPS và chuyển tiếp header qua Nginx.");
                     ClearCode(b);
                     pairing = $"MTL-{RandomNumberGenerator.GetInt32(100000, 1000000)}";

@@ -52,6 +52,8 @@ public sealed class ZaloBotApi(HttpClient client)
     public static bool Flag(JsonElement node, string key) => node.ValueKind == JsonValueKind.Object &&
         node.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.True;
 
+    public const string WebhookNotFound = "ZALO_WEBHOOK_NOT_FOUND";
+
     public async Task<string> Send(string token, string chat, string text, CancellationToken ct)
     {
         var result = await Call(token, "sendMessage", new { chat_id = chat, text }, ct);
@@ -74,9 +76,23 @@ public sealed class ZaloBotApi(HttpClient client)
                 && data.ValueKind == JsonValueKind.Object) return data.Clone();
             if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("ok", out var ok)
                 && ok.ValueKind == JsonValueKind.False && int.TryParse(Field(root, "error_code"), out var code))
+            {
+                // Zalo can return a logical 404 in a successful HTTP response. It is
+                // ambiguous, so require consent and never treat a transport 404 as absence.
+                if (method == "getWebhookInfo" && response.StatusCode == System.Net.HttpStatusCode.OK &&
+                    code == 404 && Field(root, "description").Equals("Not Found", StringComparison.OrdinalIgnoreCase) &&
+                    (!root.TryGetProperty("result", out var result) || result.ValueKind == JsonValueKind.Null))
+                    throw new BotFault(WebhookNotFound,
+                        "Zalo không tìm thấy webhook (404). Chỉ đăng ký lần đầu nếu Bot này không dùng webhook của hệ thống khác.", code);
                 throw BotFault.From(code);
+            }
             if (sending) throw BotFault.Unknown((int)response.StatusCode);
             throw BotFault.From((int)response.StatusCode);
+        }
+        catch (BotFault e) when (e.Original == 404 && e.Code != WebhookNotFound &&
+            method is "getWebhookInfo" or "setWebhook")
+        {
+            throw new BotFault("ZALO_WEBHOOK_ERROR", $"Zalo trả lỗi 404 tại {method}. Kiểm tra đường dẫn API trước khi thử lại.", 404);
         }
         catch (BotFault) { throw; }
         catch (OperationCanceledException)

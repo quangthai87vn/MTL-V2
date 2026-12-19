@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.41 · 19/12/2026
+
+- Khi Zalo trả HTTP 200 kèm lỗi 404 Not Found ở getWebhookInfo, quản trị viên có thể xác nhận đăng ký webhook lần đầu. MTL kiểm tra lại Bot, quyền tham gia nhóm và webhook trước khi đăng ký.
+- Giữ nguyên webhook của dịch vụ khác. Không tạo mã ghép khi Zalo chưa xác minh webhook thành công.
+
 ## 0.1.40 · 19/12/2026
 
 - Thêm tab Zalo Bot dành cho quản trị viên, ghép nhóm bằng mã một lần, gửi thử chủ động và bật riêng bảy loại thông báo nội bộ. Zalo OA vẫn dùng cấu hình và luồng gửi riêng.
