@@ -1,5 +1,5 @@
 import { MarketingPage } from './pages/MarketingPage'
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
 import { CustomersPage } from './pages/CustomersPage'
@@ -17,13 +17,16 @@ import { TradeInsPage } from './pages/TradeInsPage'
 
 function ProtectedLayout() {
   const { user } = useAuth()
-  if (!user) return <Navigate to="/login" replace />
+  const location = useLocation()
+  if (!user) return <Navigate to="/login" state={{ document: location.pathname + location.search }} replace />
   if (user.mustChangePassword) return <Navigate to="/change-password" replace />
   return <AppShell><Outlet /></AppShell>
 }
 
 export function App() {
   const { user, isLoading } = useAuth()
+  const linked = useLocation().state?.document
+  const afterLogin = typeof linked === 'string' && /^\/(?:sales|trade-ins)\?detail=[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(linked) ? linked : '/'
 
   if (isLoading) {
     return (
@@ -36,7 +39,7 @@ export function App() {
 
   return (
     <Routes>
-      <Route path="/login" element={user ? <Navigate to={user.mustChangePassword ? '/change-password' : '/'} replace /> : <LoginPage />} />
+      <Route path="/login" element={user ? <Navigate to={user.mustChangePassword ? '/change-password' : afterLogin} replace /> : <LoginPage />} />
       <Route path="/change-password" element={user ? <ChangePasswordPage /> : <Navigate to="/login" replace />} />
       <Route element={<ProtectedLayout />}>
         <Route index element={<DashboardPage />} />

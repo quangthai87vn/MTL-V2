@@ -2502,6 +2502,64 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("SyncJobs");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Integrations.StaffBot", b =>
+                {
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("Hook").HasColumnType("uuid");
+                    b.Property<Guid>("Revision").IsConcurrencyToken().HasColumnType("uuid");
+                    b.Property<Guid>("Destination").HasColumnType("uuid");
+                    b.Property<string>("Credentials").IsRequired().HasColumnType("text");
+                    b.Property<string>("BotId").IsRequired().HasColumnType("text");
+                    b.Property<string>("Name").IsRequired().HasColumnType("text");
+                    b.Property<string>("Plan").IsRequired().HasColumnType("text");
+                    b.Property<bool>("Groups").HasColumnType("boolean");
+                    b.Property<bool>("Connected").HasColumnType("boolean");
+                    b.Property<DateTimeOffset>("Checked").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Code").HasColumnType("text");
+                    b.Property<DateTimeOffset?>("Expires").HasColumnType("timestamp with time zone");
+                    b.Property<string>("Candidate").HasColumnType("text");
+                    b.Property<string>("CandidateName").HasColumnType("text");
+                    b.Property<string>("Chat").HasColumnType("text");
+                    b.Property<string>("GroupName").HasColumnType("text");
+                    b.Property<bool>("Tested").HasColumnType("boolean");
+                    b.Property<bool>("Enabled").HasColumnType("boolean");
+                    b.Property<string>("Options").IsRequired().HasColumnType("text");
+                    b.HasKey("CompanyId");
+                    b.HasIndex("Hook").IsUnique();
+                    b.HasIndex("BotId").IsUnique();
+                    b.ToTable("StaffBots");
+                });
+
+            modelBuilder.Entity("MTL.Domain.Integrations.BotMessage", b =>
+                {
+                    b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("Destination").HasColumnType("uuid");
+                    b.Property<Guid>("DocumentId").HasColumnType("uuid");
+                    b.Property<string>("EventKey").IsRequired().HasColumnType("text");
+                    b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                    b.Property<string>("Number").IsRequired().HasColumnType("text");
+                    b.Property<string>("Actor").IsRequired().HasColumnType("text");
+                    b.Property<string>("GroupName").IsRequired().HasColumnType("text");
+                    b.Property<string>("Payload").IsRequired().HasColumnType("text");
+                    b.Property<string>("Status").IsRequired().IsConcurrencyToken().HasColumnType("text");
+                    b.Property<int>("Attempts").HasColumnType("integer");
+                    b.Property<DateTimeOffset>("Created").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset>("Due").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("Sent").HasColumnType("timestamp with time zone");
+                    b.Property<string>("MessageId").HasColumnType("text");
+                    b.Property<string>("Error").HasColumnType("text");
+                    b.Property<int?>("ApiCode").HasColumnType("integer");
+                    b.Property<string>("Detail").HasColumnType("text");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId", "EventKey").IsUnique();
+                    b.HasIndex("Status", "Due");
+                    b.HasIndex("CompanyId", "DocumentId", "Id");
+                    b.HasIndex("CompanyId", "Created");
+                    b.ToTable("BotMessages");
+                });
+
             modelBuilder.Entity("MTL.Domain.Integrations.ZaloConnection", b =>
                 {
                     b.Property<Guid>("CompanyId").HasColumnType("uuid");
@@ -5583,6 +5641,19 @@ namespace MTL.Infrastructure.Persistence.Migrations
                 {
                     b.Navigation("Lines");
                 });
+            modelBuilder.Entity("MTL.Domain.Integrations.StaffBot", b =>
+                {
+                    b.HasOne("MTL.Domain.Companies.Company", null).WithOne()
+                        .HasForeignKey("MTL.Domain.Integrations.StaffBot", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
+            modelBuilder.Entity("MTL.Domain.Integrations.BotMessage", b =>
+                {
+                    b.HasOne("MTL.Domain.Integrations.StaffBot", null).WithMany()
+                        .HasForeignKey("CompanyId").OnDelete(DeleteBehavior.Restrict).IsRequired();
+                });
+
             modelBuilder.Entity("MTL.Domain.Integrations.ZaloConnection", b =>
                 {
                     b.HasOne("MTL.Domain.Companies.Company", null).WithOne()

@@ -17,7 +17,7 @@ namespace MTL.Api.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed partial class TradeInsController(AppDbContext db, ICurrentUser currentUser,
     IFinancialDocumentPaymentGateway gateway, IFinancialPeriodGuard periods, IFinancialLockManager locks,
-    IDataProtectionProvider protection) : ControllerBase
+    IDataProtectionProvider protection, StaffBot.BotOutbox? bot = null) : ControllerBase
 {
     private Guid Company => currentUser.CompanyId ?? throw new UnauthorizedAccessException();
     private bool Can(string permission) => User.HasClaim("permission", permission);
@@ -208,6 +208,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
             if (receipt is null) return NotFound();
             if (id.HasValue && input.Revision != (receipt.Revision ?? Guid.Empty))
                 return Conflict(new { message = "Phiếu đã thay đổi. Vui lòng mở lại." });
+            var newlyCompleted = !id.HasValue || receipt.Status == TradeInReceiptStatus.InProgress;
             var position = id.HasValue ? await gateway.GetTradeInAsync(receipt.Id, ct) : null;
             var locked = position?.HasHistory == true || receipt.Status != TradeInReceiptStatus.InProgress;
             if (pay && (receipt.Status != TradeInReceiptStatus.InProgress ||
@@ -246,6 +247,8 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
                 if ((await gateway.GetTradeInAsync(receipt.Id, ct)).Outstanding != 0)
                     return Conflict(new { message = "Số tiền chưa khớp. Không ghi chi." });
             }
+            if (bot != null && newlyCompleted && receipt.Status == TradeInReceiptStatus.Completed)
+                await bot.Trade(receipt, ct);
             await gateway.CompleteDocumentRequestAsync(claim.Id, receipt.Id, ct);
             await tx.CommitAsync(ct);
             db.ChangeTracker.Clear();

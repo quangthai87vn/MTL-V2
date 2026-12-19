@@ -32,7 +32,9 @@ export function TradeInsPage() {
   const canManage = hasPermission('tradeins.manage')
   const [showCreate, setShowCreate] = useState(!!launch && 'create' in launch && launch.create === 'trade' && canManage)
   const [more, setMore] = useState<string>()
-  const [editId, setEditId] = useState<string | null>(null)
+  const detailParam = new URLSearchParams(location.search).get('detail')
+  const linkedId = detailParam && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(detailParam) && hasPermission('tradeins.read') ? detailParam : null
+  const [editId, setEditId] = useState<string | null>(linkedId)
   const [printing, setPrinting] = useState<TradeInReceipt | null>(null)
   const queryClient = useQueryClient()
   const summaryQuery = useQuery({ queryKey: ['trade-ins-summary'], queryFn: () => api.get<TradeInSummary>('/api/trade-ins/summary') })

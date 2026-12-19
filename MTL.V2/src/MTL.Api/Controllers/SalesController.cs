@@ -25,7 +25,7 @@ public sealed partial class SalesController(
     ILegacyFinancialWriteGuard legacyFinancialWriteGuard,
     IFinancialDocumentPaymentGateway financialPayments,
     IRevenueRecognitionService? revenueRecognition = null,
-    IPaymentAdjustmentService? paymentAdjustment = null) : ControllerBase
+    IPaymentAdjustmentService? paymentAdjustment = null, StaffBot.BotOutbox? bot = null) : ControllerBase
 {
     private IQueryable<SalesInvoice> FilterQuick(IQueryable<SalesInvoice> q, string? key)
     {
@@ -1231,6 +1231,8 @@ public sealed partial class SalesController(
             await RecognizeSaleRevenueAsync(invoice, invoice.DeliveredAtUtc ?? invoiceDate, financialIdempotencyKey!, cancellationToken);
         if (documentClaim is not null)
             await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
+        if (bot != null)
+            await bot.Invoice(invoice, invoice.Type == SalesInvoiceType.Repair ? "Intake" : "Sale", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
@@ -1278,6 +1280,7 @@ public sealed partial class SalesController(
         invoice.ConfirmedAtUtc = confirmedAtUtc;
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null) await bot.Invoice(invoice, "Sale", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -1419,6 +1422,7 @@ public sealed partial class SalesController(
 
         var deliveredAtUtc = (request.DeliveredAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
         var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        var beforeDelivery = paymentState;
         var newPayments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
         if (newPayments.Count > 0 && paymentState.SettledAmount + newPayments.Sum(item => item.Amount) > invoice.TotalAmount)
             return Conflict(new { message = "Khoản thu khi bàn giao vượt số tiền còn phải thu.", code = "payment_exceeds_outstanding" });
@@ -1542,6 +1546,8 @@ public sealed partial class SalesController(
             await db.SaveChangesAsync(cancellationToken);
         }
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null && newPayments.Count > 0)
+            await bot.Invoice(invoice, "Payment", cancellationToken, beforeDelivery);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -1607,6 +1613,8 @@ public sealed partial class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        var previousPaidForBot = invoice.PaidAmount;
+        var wasReady = invoice.RepairStatus is RepairStatus.ReadyForReturn or RepairStatus.AwaitingPickup;
         // Mobile intake edits must never fall through to the legacy delete/rebuild path.
         if (request.IntakeEdit && (!financialPayments.IsFinancialCoreWriter || invoice.Type != SalesInvoiceType.Repair ||
             request.RepairEditToken == null || request.ExpectedRepairTotal == null || request.Payments.Count != 0))
@@ -2076,6 +2084,10 @@ public sealed partial class SalesController(
             return Conflict(new { message = "Tổng tiền chưa khớp. Phiếu chưa được lưu." });
         if (documentClaim is not null)
             await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
+        if (bot != null && !wasReady && invoice.RepairStatus is (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn))
+            await bot.Invoice(invoice, "Ready", cancellationToken, selection: invoice.Repairs.Select(r => r.Id));
+        if (bot != null && invoice.PaidAmount > previousPaidForBot)
+            await bot.Invoice(invoice, "Payment", cancellationToken, existingCoreState);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -2136,6 +2148,8 @@ public sealed partial class SalesController(
         if (!await LockRepairEditAsync(invoice, request, cancellationToken))
             return Conflict(new { message = "Phiếu vừa được cập nhật. Hãy mở lại phiếu để kiểm tra trước khi lưu." });
         state = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        var beforeEditPayment = state;
+        var wasReady = invoice.RepairStatus is RepairStatus.ReadyForReturn or RepairStatus.AwaitingPickup;
         var quoteError = await UpdateRepairQuoteAsync(invoice, request, state, cancellationToken);
         if (quoteError != null) return Conflict(new { message = quoteError, code = "repair_quote_conflict" });
         var additionalPayments = GetAdditionalRepairPayments(request.Payments, state.Items);
@@ -2200,6 +2214,10 @@ public sealed partial class SalesController(
                 (input.Id == null || machine.Id == input.Id) && MatchesQuote(machine, GetRepairServices(input)))))
             return Conflict(new { message = "Dữ liệu sau khi lưu chưa khớp. Đã hủy thay đổi, vui lòng kiểm tra lại phiếu." });
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null && !wasReady && invoice.RepairStatus is (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn))
+            await bot.Invoice(invoice, "Ready", cancellationToken, selection: invoice.Repairs.Select(r => r.Id));
+        if (bot != null && additionalAmount > 0)
+            await bot.Invoice(invoice, "Payment", cancellationToken, beforeEditPayment);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -2357,6 +2375,8 @@ public sealed partial class SalesController(
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null && target is (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn))
+            await bot.Invoice(invoice, "Ready", cancellationToken, selection: repairs.Select(r => r.Id), effective: effectiveAtUtc);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -2430,6 +2450,7 @@ public sealed partial class SalesController(
 
         var netTotal = await NetTotalAsync(invoice, cancellationToken);
         var paymentState = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
+        var beforePickup = paymentState;
         var payments = request.Payments?.Where(item => item.Amount > 0m).ToList() ?? [];
         var paymentAmount = payments.Sum(item => item.Amount);
         if (paymentAmount > 0 && paymentState.SettledAmount + paymentAmount > netTotal)
@@ -2499,6 +2520,8 @@ public sealed partial class SalesController(
         }
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null)
+            await bot.Invoice(invoice, "Pickup", cancellationToken, beforePickup, selected.Select(r => r.Id), deliveredAtUtc, netTotal);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -2703,6 +2726,7 @@ public sealed partial class SalesController(
         invoice.UpdatedAtUtc = now;
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, cancellationToken);
+        if (bot != null && request.Cancel) await bot.Invoice(invoice, "Cancel", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -2994,9 +3018,11 @@ public sealed partial class SalesController(
         var history = await GetRevenueHistoryAsync(id, cancellationToken);
         var blocked = await CheckCancellationAsync(invoice, history, cancellationToken);
         if (blocked != null) return blocked;
+        var wasDraft = invoice.SalesOrderStatus == SalesOrderStatus.Draft || invoice.Status == InvoiceStatus.Draft;
         await ApplyCancellationAsync(invoice, (request.CancelledAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime(), reason, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
+        if (bot != null && !wasDraft) await bot.Invoice(invoice, "Cancel", cancellationToken, effective: invoice.CancelledAtUtc);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -3263,10 +3289,12 @@ public sealed partial class SalesController(
             invoice.PaidAmount = state.SettledAmount;
             invoice.Status = ResolveStatus(netTotal, state.SettledAmount);
             await db.SaveChangesAsync(cancellationToken);
+            if (bot != null) await bot.Invoice(invoice, "Payment", cancellationToken, coreState, net: netTotal);
             await transaction.CommitAsync(cancellationToken);
             return Ok(await ToDetailsAsync(invoice, cancellationToken));
         }
 
+        await using var legacyTx = await db.Database.BeginTransactionAsync(cancellationToken);
         var payment = new SalesPayment
         {
             CompanyId = invoice.CompanyId,
@@ -3284,6 +3312,8 @@ public sealed partial class SalesController(
         invoice.PaidAmount += payment.Amount;
         invoice.Status = ResolveStatus(netTotal, invoice.PaidAmount);
         await db.SaveChangesAsync(cancellationToken);
+        if (bot != null) await bot.Invoice(invoice, "Payment", cancellationToken, net: netTotal, legacyPayment: payment.Id);
+        await legacyTx.CommitAsync(cancellationToken);
         return Ok(await ToDetailsAsync(invoice, cancellationToken));
     }
 

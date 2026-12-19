@@ -1,0 +1,10 @@
+# Lịch sử thay đổi MTL.V2
+
+## 0.1.40 · 19/12/2026
+
+- Thêm tab Zalo Bot dành cho quản trị viên, ghép nhóm bằng mã một lần, gửi thử chủ động và bật riêng bảy loại thông báo nội bộ. Zalo OA vẫn dùng cấu hình và luồng gửi riêng.
+- Ghi sự kiện cùng giao dịch PostgreSQL. Worker chạy trong API, kiểm tra nhóm trước khi gửi, giới hạn thử lại và cách ly trường hợp chưa xác minh.
+- Bổ sung bộ lọc nội dung, mẫu xem trước, nhật ký và liên kết chi tiết sau đăng nhập. Tên và điện thoại khách mặc định ẩn.
+- Thêm migration `20261219093000_StaffBotOutbox`. Khi nâng cấp, giữ volume khóa Data Protection và sao lưu cùng cơ sở dữ liệu. Xem [hướng dẫn vận hành](docs/ZALO-BOT-NOI-BO.md).
+
+CI tính phiên bản Web từ lịch sử main bằng `node MTL.V2/scripts/web-version.mjs`.

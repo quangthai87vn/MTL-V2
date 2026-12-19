@@ -199,8 +199,10 @@ export function SalesPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(Number(saved.pageSize)||25)
   const launch = useMobileLaunch()
+  const detailParam = new URLSearchParams(location.search).get('detail')
+  const linkedId = detailParam && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(detailParam) && hasPermission('sales.read') ? detailParam : null
   const [preview, setPreview] = useState<{ id: string; row?: SalesInvoice } | null>(
-    launch && 'invoice' in launch ? { id: launch.invoice } : null)
+    launch && 'invoice' in launch ? { id: launch.invoice } : linkedId ? { id: linkedId } : null)
   const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(
     launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')
       ? launch.create : null)

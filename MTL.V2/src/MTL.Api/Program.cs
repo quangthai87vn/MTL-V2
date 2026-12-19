@@ -42,6 +42,16 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddSignalR();
 builder.Services.AddHttpClient("WooWorker").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddHostedService<MTL.Api.WooWorker>();
+builder.Services.AddHttpClient<MTL.Api.StaffBot.ZaloBotApi>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(12);
+        client.MaxResponseContentBufferSize = 128 * 1024;
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RemoveAllLoggers();
+builder.Services.AddScoped<MTL.Api.StaffBot.BotOutbox>();
+builder.Services.AddScoped<MTL.Api.StaffBot.BotSender>();
+builder.Services.AddHostedService<MTL.Api.StaffBot.BotWorker>();
 
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(

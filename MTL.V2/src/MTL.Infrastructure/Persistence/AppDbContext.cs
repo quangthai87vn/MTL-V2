@@ -25,6 +25,8 @@ public sealed class AppDbContext(
     public DbSet<MarketingEntry> MarketingEntries => Set<MarketingEntry>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<ZaloConnection> ZaloConnections => Set<ZaloConnection>();
+    public DbSet<StaffBot> StaffBots => Set<StaffBot>();
+    public DbSet<BotMessage> BotMessages => Set<BotMessage>();
     public DbSet<ZaloOrderNotification> ZaloOrderNotifications => Set<ZaloOrderNotification>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
@@ -85,6 +87,29 @@ public sealed class AppDbContext(
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<StaffBot>(e =>
+        {
+            e.HasKey(x => x.CompanyId);
+            e.Property(x => x.CompanyId).ValueGeneratedNever();
+            e.HasOne<Company>().WithOne().HasForeignKey<StaffBot>(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => x.Hook).IsUnique();
+            e.HasIndex(x => x.BotId).IsUnique();
+            e.Property(x => x.Revision).IsConcurrencyToken();
+            e.Property(x => x.Options).HasConversion(
+                x => JsonSerializer.Serialize(x, JsonSerializerOptions.Default),
+                x => JsonSerializer.Deserialize<BotOptions>(x, JsonSerializerOptions.Default)!);
+            e.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);
+        });
+        builder.Entity<BotMessage>(e =>
+        {
+            e.HasOne<StaffBot>().WithMany().HasForeignKey(x => x.CompanyId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.CompanyId, x.EventKey }).IsUnique();
+            e.HasIndex(x => new { x.Status, x.Due });
+            e.HasIndex(x => new { x.CompanyId, x.DocumentId, x.Id });
+            e.HasIndex(x => new { x.CompanyId, x.Created });
+            e.Property(x => x.Status).IsConcurrencyToken();
+            e.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);
+        });
         builder.Entity<ZaloConnection>(entity =>
         {
             entity.HasKey(x => x.CompanyId);

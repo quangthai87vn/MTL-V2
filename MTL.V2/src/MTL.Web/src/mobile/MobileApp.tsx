@@ -205,6 +205,7 @@ function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
     <dialog ref={dialog} aria-label="Tài khoản nhân viên">
       <header><button onClick={() => dialog.current?.close()}><ChevronLeft/> Quay lại</button><Install/></header>
       <h2>{user.fullName}</h2><p>{user.email}</p>
+      {user.roles.includes('Administrator') && user.permissions.includes('settings.manage') && <a className="logout" href="/settings?tab=bot">Cấu hình Zalo Bot</a>}
       <Logout/>
     </dialog>
   </div>

@@ -61,9 +61,12 @@ type RecoveryStatus = {
   }
 }
 
+import { StaffBotPanel } from '../components/StaffBotPanel'
+
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'zalo' | 'print' | 'appearance' | 'recovery'>(() =>
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'zalo' | 'bot' | 'print' | 'appearance' | 'recovery'>(() =>
     new URLSearchParams(location.search).get('tab') === 'print' ? 'print' :
+    new URLSearchParams(location.search).get('tab') === 'bot' ? 'bot' :
     new URLSearchParams(location.search).get('tab') === 'zalo' ? 'zalo' :
     new URLSearchParams(location.search).get('tab') === 'google' ? 'google' : 'woo')
   const { user } = useAuth()
@@ -92,7 +95,7 @@ export function SettingsPage() {
   return <>
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
     {dirty && <p className="settings-unsaved" role="status">Có thay đổi chưa lưu</p>}
-    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery')setDirty(true)}}>
+    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery' && tab!=='bot')setDirty(true)}}>
       <section className="panel settings-nav">
         <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
@@ -100,10 +103,11 @@ export function SettingsPage() {
         <button aria-pressed={tab === 'invoice'} className={tab === 'invoice' ? 'is-active' : ''} onClick={() => switchSection('invoice')}><ReceiptText /> Hóa đơn</button>
         <button aria-pressed={tab === 'print'} className={tab === 'print' ? 'is-active' : ''} onClick={() => switchSection('print')}><Printer /> Máy in</button>
         <button aria-pressed={tab === 'zalo'} className={tab === 'zalo' ? 'is-active' : ''} onClick={() => switchSection('zalo')}><MessageCircle /> Zalo OA</button>
+        {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'bot'} className={tab === 'bot' ? 'is-active' : ''} onClick={() => switchSection('bot')}><MessageCircle /> Zalo Bot</button>}
         <button aria-pressed={tab === 'google'} className={tab === 'google' ? 'is-active' : ''} onClick={() => switchSection('google')}><ContactRound /> Danh bạ Google</button>
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'print' ? <PrintSettings onSaved={()=>setDirty(false)} /> : tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'zalo' ? <ZaloSettings onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
+      {tab === 'bot' ? (user?.roles.includes('Administrator') ? <StaffBotPanel company={user.companyId} dirty={setDirty}/> : <p>Chỉ quản trị viên được cấu hình Zalo Bot.</p>) : tab === 'print' ? <PrintSettings onSaved={()=>setDirty(false)} /> : tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'zalo' ? <ZaloSettings onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }
