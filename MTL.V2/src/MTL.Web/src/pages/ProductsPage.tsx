@@ -5,6 +5,7 @@ import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { currency, dateFormat } from '../lib/displayFormat'
 import { compactProductSummary } from '../lib/productSummary'
+import { labelBars } from '../lib/labelBars'
 import './productCards.css'
 import { MarketingLink } from '../components/MarketingLink'
 import {
@@ -481,6 +482,9 @@ export function ProductsPage() {
           if (savedProduct.syncWarning || savedProduct.syncErrorCode || savedProduct.syncState !== 'Synced') {
             setSaveNotice('')
             setSaveWarning(savedWarning(savedProduct))
+          } else if (!labelBars(savedProduct.sku).length) {
+            setSaveNotice('')
+            setSaveWarning(`Đã lưu và đồng bộ “${savedProduct.name}”. Chưa thể in tem mã vạch 50 × 30 mm.\nVào Kiểm kê kho hàng, chọn SKU riêng gồm 1–12 ký tự ASCII in được, ví dụ SP-1234.`)
           } else {
             setSaveWarning('')
             setSaveNotice(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2 · WooCommerce — ${syncLabel(savedProduct.syncState)}`)

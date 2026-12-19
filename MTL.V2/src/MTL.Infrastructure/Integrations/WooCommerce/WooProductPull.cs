@@ -190,9 +190,13 @@ public sealed partial class WooProductSyncService
             .Select(m => Guid.TryParse(m.Value.GetString(), out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty).Distinct().ToArray();
 
-    private static string PullSku(WooProductDto row, Product? current) =>
-        !string.IsNullOrWhiteSpace(row.Sku) ? row.Sku.Trim() :
-        current != null && IsGeneratedSku(current.Sku) ? current.Sku : $"WOO-{row.Id}";
+    private static string PullSku(WooProductDto row, Product? current)
+    {
+        if (!string.IsNullOrWhiteSpace(row.Sku)) return row.Sku.Trim();
+        var fallback = $"WOO-{row.Id}";
+        if (current == null || string.IsNullOrWhiteSpace(current.Sku)) return fallback;
+        return IsGeneratedSku(current) && fallback.Length <= 12 ? fallback : current.Sku;
+    }
 
     // Each SaveChanges is atomic (including the backup). Split only bad data batches,
     // so one malformed row cannot poison the tracker or roll back its healthy neighbours.
@@ -202,6 +206,7 @@ public sealed partial class WooProductSyncService
         var company = run.CompanyId;
         var ids = rows.Select(w => w.Id).ToArray();
         var skus = rows.Select(w => PullSku(w, null)).ToArray();
+        var fallbackSkus = rows.Where(w => string.IsNullOrWhiteSpace(w.Sku)).Select(w => PullSku(w, null)).ToArray();
         var links = await db.WooProductLinks.IgnoreQueryFilters()
             .Where(l => l.CompanyId == company && ids.Contains(l.WooProductId)).ToDictionaryAsync(l => l.WooProductId, ct);
         // A POST can succeed while the response never reaches MTL. Recover the original
@@ -211,7 +216,8 @@ public sealed partial class WooProductSyncService
         var markers = rows.ToDictionary(row => row.Id, LocalMarkers);
         var productIds = links.Values.Select(l => l.ProductId).Concat(markers.Values.SelectMany(x => x)).Distinct().ToArray();
         var products = await db.Products.IgnoreQueryFilters()
-            .Where(p => p.CompanyId == company && (productIds.Contains(p.Id) || !p.IsDeleted && skus.Contains(p.Sku)))
+            .Where(p => p.CompanyId == company && (productIds.Contains(p.Id) || !p.IsDeleted &&
+                (skus.Contains(p.Sku) || fallbackSkus.Contains(p.Sku.ToUpper()))))
             .Include(p => p.CategoryAssignments.Where(a => a.CompanyId == company && !a.IsDeleted))
             .Include(p => p.Images.Where(i => i.CompanyId == company && !i.IsDeleted))
             .AsSplitQuery().ToDictionaryAsync(p => p.Id, ct);
@@ -238,6 +244,13 @@ public sealed partial class WooProductSyncService
                 }
                 product ??= marked;
                 var sku = PullSku(row, product);
+                // A synthetic code is not evidence that two products are the same.
+                if (string.IsNullOrWhiteSpace(row.Sku) && sku == $"WOO-{row.Id}" &&
+                    bySku.Any(entry => entry.Value.Id != product?.Id && string.Equals(entry.Key, sku, StringComparison.OrdinalIgnoreCase)))
+                {
+                    rejected.Add((row.Id, new("WOO_SKU_CONFLICT", "Mã tem tự động trùng với sản phẩm khác. Kiểm tra SKU.")));
+                    continue;
+                }
                 bySku.TryGetValue(sku, out var skuOwner);
                 product ??= skuOwner;
                 if ((link != null && product?.Id != link.ProductId) || (marker.Length == 1 && product != null && marker[0] != product.Id) || (skuOwner != null && skuOwner.Id != product?.Id) ||

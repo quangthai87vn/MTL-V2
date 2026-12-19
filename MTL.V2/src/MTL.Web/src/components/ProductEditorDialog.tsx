@@ -39,6 +39,7 @@ import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type React
 import { api, apiFetch, ApiError } from '../lib/api'
 import { invalidWooResponse, savedWarning, wooFailure } from '../lib/wooFeedback'
 import { WooNotice } from './WooNotice'
+import { labelBars } from '../lib/labelBars'
 import { ProductSyncProgress, ProductSyncSpinner } from './ProductSyncProgress'
 import type { MediaItem, MediaPage, ProductDetails, ProductFilterOptions, ProductImage, ProductTag } from '../types'
 
@@ -106,6 +107,7 @@ export function ProductEditorDialog({ duplicate, productId, filterOptions, onClo
 function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted }: { product: ProductDetails; filterOptions?: ProductFilterOptions; onClose: () => void; onSaved: (product: ProductDetails, wasEditing: boolean) => void; onDeleted: () => void }) {
   const queryClient = useQueryClient()
   const [persisted, setPersisted] = useState(product)
+  const [sku, setSku] = useState(product.sku)
   // A create may have committed locally even if the subsequent Woo write failed.
   const isEditing = Boolean(persisted.id)
   useWooEditing(persisted.id || '')
@@ -385,7 +387,12 @@ function ProductEditorForm({ product, filterOptions, onClose, onSaved, onDeleted
                   <ProductPriceField name="costPrice" label="Giá vốn nội bộ" initial={product.costPrice} />
                 </div></div>
                 <div className={`product-data-pane${dataTab === 'inventory' ? '' : ' is-hidden'}`} aria-hidden={dataTab !== 'inventory'}><div className="editor-form-grid">
-                  <label className="editor-field"><span>Mã sản phẩm (SKU)</span><input name="sku" defaultValue={product.sku} placeholder="Tự động tạo nếu để trống" /></label>
+                  <label className="editor-field">
+                    <span>Mã sản phẩm (SKU)</span>
+                    <input name="sku" value={sku} onChange={event => setSku(event.target.value)} placeholder="Tự động tạo nếu để trống" />
+                    {sku.trim() && !labelBars(sku.trim()).length &&
+                      <small role="status">Để in tem 50 × 30 mm, dùng 1–12 ký tự ASCII in được, ví dụ SP-1234.</small>}
+                  </label>
                   <label className="editor-field"><span>Đơn vị tính nội bộ</span><input name="unit" defaultValue={product.unit || 'Cái'} placeholder="Cái, Bộ, Chiếc…" /></label>
                   <label className="editor-field"><span>Trạng thái kho</span><select name="availability" defaultValue={product.availability}><option value="InStock">Còn hàng</option><option value="OutOfStock">Hết hàng</option><option value="OnBackorder">Cho phép đặt trước</option></select></label>
                   <label className="editor-check full"><input type="checkbox" checked={trackInventory} onChange={(event) => setTrackInventory(event.target.checked)} /><span><strong>Quản lý số lượng tồn</strong><small>Đồng bộ số lượng cụ thể lên WooCommerce.</small></span></label>

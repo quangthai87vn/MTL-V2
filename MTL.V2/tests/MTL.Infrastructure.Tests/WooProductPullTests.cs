@@ -60,6 +60,88 @@ public sealed partial class WooProductCreationTests
     }
 
     [Theory]
+    [InlineData(null, null, "WOO-12345")]
+    [InlineData("SP-001", null, "SP-001")]
+    [InlineData("MTL-AUTO-1", null, "MTL-AUTO-1")]
+    [InlineData(null, "woo-12345", null)]
+    public async Task VerifiedCreate_ResolvesOnlyOwnTemporarySku(string? manual, string? occupied, string? expected)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var item = scope.NewProduct("Test label");
+        item.Sku = manual ?? item.Sku;
+        var original = item.Sku;
+        if (occupied != null)
+        {
+            var other = scope.NewProduct("Other");
+            other.Sku = occupied;
+            scope.Db.Products.Add(other);
+        }
+        scope.Db.Products.Add(item);
+        await scope.Db.SaveChangesAsync();
+        var remote = JsonSerializer.SerializeToNode(WooProduct(item))!.AsObject();
+        remote["id"] = 12345;
+        remote["sku"] = manual ?? "";
+        var service = scope.CreateService(new StubHandler(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                var payload = JsonNode.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult())!;
+                Assert.Equal(manual, payload["sku"]?.GetValue<string>());
+                return Json(HttpStatusCode.Created, remote);
+            }
+            return Json(HttpStatusCode.OK, request.RequestUri!.AbsolutePath.EndsWith("/products")
+                ? Array.Empty<object>() : remote);
+        }));
+        await service.PushAsync(item);
+        scope.Db.ChangeTracker.Clear();
+        var saved = await scope.Db.Products.Include(p => p.WooLink).SingleAsync(p => p.Id == item.Id);
+        Assert.Equal(ProductSyncState.Synced, saved.SyncState);
+        Assert.Equal(12345, saved.WooLink!.WooProductId);
+        Assert.Equal(expected ?? original, saved.Sku);
+    }
+
+    [Theory]
+    [InlineData(null, "WOO-12345")]
+    [InlineData("LOCAL-123", "LOCAL-123")]
+    public async Task Pull_EmptyWooSkuKeepsManualOrResolvesPlaceholder(string? manual, string expected)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var item = scope.NewProduct("Test pull");
+        item.Sku = manual ?? item.Sku;
+        item.SyncState = ProductSyncState.Synced;
+        item.WooLink = new WooProductLink { CompanyId = item.CompanyId, Product = item, WooProductId = 12345 };
+        scope.Db.Products.Add(item);
+        await scope.Db.SaveChangesAsync();
+        scope.Db.ChangeTracker.Clear();
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await PullPageAsync(scope, PullRow(12345));
+            Assert.Empty(result.Errors);
+            Assert.Equal(expected, await scope.Db.Products.Where(x => x.Id == item.Id).Select(x => x.Sku).SingleAsync());
+        }
+    }
+
+    [Fact]
+    public async Task Pull_SyntheticSkuCannotClaimUnlinkedProduct()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var other = scope.NewProduct("Other");
+        other.Sku = "woo-12345";
+        scope.Db.Products.Add(other);
+        await scope.Db.SaveChangesAsync();
+        var result = await PullPageAsync(scope, PullRow(12345));
+        Assert.Single(result.Errors);
+        Assert.False(await scope.Db.WooProductLinks.AnyAsync(x => x.WooProductId == 12345));
+        Assert.Equal("Other", (await scope.Db.Products.SingleAsync(x => x.Id == other.Id)).Name);
+    }
+
+    [Theory]
     [InlineData(ProductSyncState.Failed, "2026-12-18T06:00:00")]
     [InlineData(ProductSyncState.Conflict, "2026-12-17T06:00:00Z")]
     [InlineData(ProductSyncState.PendingPush, "2026-12-18T13:00:00+07:00")]

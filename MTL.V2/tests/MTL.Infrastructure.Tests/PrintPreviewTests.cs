@@ -70,10 +70,14 @@ public sealed partial class FinancialServicesPostgresTests
                 "preview-test", "preview-test"));
             Assert.IsType<ConflictObjectResult>(await controller.Submit(before, default));
             Assert.IsType<ConflictObjectResult>(await controller.Submit(bill, default));
-            var product = new Product { CompanyId = seed.CompanyId, Name = "Tem thử", Sku = "P-01", SalePrice = 500000 };
+            var product = new Product { CompanyId = seed.CompanyId, Name = "Tem thử", Sku = $"MTL-AUTO-{Guid.NewGuid():N}", SalePrice = 500000 };
             db.Products.Add(product);
             await db.SaveChangesAsync();
-            var label = await Preview(new(Guid.NewGuid(), "label", null, [product.Id], 2));
+            var labelOrder = new PrintController.Order(Guid.NewGuid(), "label", null, [product.Id], 2);
+            Assert.IsType<BadRequestObjectResult>(await controller.Preview(labelOrder, default));
+            product.Sku = "WOO-12345";
+            await db.SaveChangesAsync();
+            var label = await Preview(labelOrder);
             product.SalePrice += 10000;
             await db.SaveChangesAsync();
             Assert.IsType<ConflictObjectResult>(await controller.Submit(label, default));

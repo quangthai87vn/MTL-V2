@@ -1170,10 +1170,13 @@ public sealed partial class WooProductCreationTests
             return new TestFixture(db, currentUser, transaction);
         }
 
-        public Product NewProduct(string name) => new()
+        public Product NewProduct(string name) => NewProduct(name, Guid.NewGuid());
+
+        private Product NewProduct(string name, Guid id) => new()
         {
+            Id = id,
             CompanyId = currentUser.CompanyId!.Value,
-            Sku = $"MTL-AUTO-{Guid.NewGuid():N}",
+            Sku = $"MTL-AUTO-{id:N}",
             Name = name,
             Status = ProductStatus.Draft,
             Availability = ProductAvailability.InStock,

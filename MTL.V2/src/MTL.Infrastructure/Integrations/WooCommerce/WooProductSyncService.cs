@@ -111,7 +111,7 @@ public sealed partial class WooProductSyncService(
             name = product.Name,
             slug = product.Slug,
             date_created_gmt = product.PublishedAtUtc?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            sku = IsGeneratedSku(product.Sku) || product.Sku == $"WOO-{product.WooLink?.WooProductId}" ? null : product.Sku,
+            sku = IsGeneratedSku(product) || product.Sku == $"WOO-{product.WooLink?.WooProductId}" ? null : product.Sku,
             brands = brandIds?.Select(id => new { id }).ToArray(),
             status = product.Status == ProductStatus.Active ? "publish" : "draft",
             catalog_visibility = product.CatalogVisibility switch
@@ -200,8 +200,9 @@ public sealed partial class WooProductSyncService(
                 throw new WooCommerceRequestException(
                     $"Woo #{link.WooProductId} còn khác ở {string.Join(", ", remaining)}. Chưa đổi trạng thái.",
                     HttpStatusCode.Conflict, "woo_fields_mismatch");
-            // Keep all product fields, images and LastPushedAtUtc intact. Rotate the token
+            // Only a temporary local SKU can change. Keep images and LastPushedAtUtc intact. Rotate the token
             // so a late result cannot be mistaken for verification of a newer local edit.
+            await ResolveTemporarySkuAsync(product, snapshot, cancellationToken);
             product.WooModifiedAtUtc = snapshot.DateModifiedGmt ?? product.WooModifiedAtUtc;
             product.SyncState = ProductSyncState.Synced;
             product.LastSyncedAtUtc = DateTimeOffset.UtcNow;
@@ -579,6 +580,12 @@ public sealed partial class WooProductSyncService(
         if (product.WooLink?.WooProductId != woo.Id) throw ConcurrentUpdate();
         try
         {
+            if (verified)
+            {
+                var originalSku = product.Sku;
+                await ResolveTemporarySkuAsync(product, woo, cancellationToken);
+                if (product.Sku != originalSku) product.ConcurrencyToken = Guid.NewGuid();
+            }
             ApplyPushResult(product, woo, verified);
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -986,7 +993,22 @@ public sealed partial class WooProductSyncService(
             : [new WooImageWriteDto { Src = product.PrimaryImageUrl }];
     }
 
-    private static bool IsGeneratedSku(string sku) => sku.StartsWith("MTL-AUTO-", StringComparison.OrdinalIgnoreCase);
+    // The prefix alone is not reserved. Only replace the placeholder created for this exact product.
+    private static bool IsGeneratedSku(Product product) =>
+        string.Equals(product.Sku, $"MTL-AUTO-{product.Id:N}", StringComparison.OrdinalIgnoreCase);
+
+    private async Task ResolveTemporarySkuAsync(Product product, WooProductDto woo, CancellationToken ct)
+    {
+        if (!IsGeneratedSku(product) || woo.Id <= 0 || product.WooLink?.WooProductId != woo.Id) return;
+        var sku = PullSku(woo, product);
+        // A label conflict must never reassign another product or cause a second Woo POST.
+        // Keep the placeholder and let the editor warn about the unprintable SKU.
+        if (sku.Length > 12 || sku.Any(c => c < ' ' || c > '~')) return;
+        var normalized = sku.ToUpperInvariant();
+        if (await db.Products.AnyAsync(p => p.CompanyId == product.CompanyId && p.Id != product.Id &&
+            p.Sku.ToUpper() == normalized, ct)) return;
+        product.Sku = sku;
+    }
 
     private static decimal? ParseMoney(string? value) =>
         decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var result)

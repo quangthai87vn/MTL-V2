@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { labelBars } from '../src/lib/labelBars.ts'
+import { matchSaleProduct, scanSearch } from '../src/lib/saleScan.ts'
+import zxing from '@zxing/library'
+
+test('a short Woo label decodes to one exact sellable product', () => {
+  const sku = 'WOO-12345'
+  const { BinaryBitmap, RGBLuminanceSource, HybridBinarizer, Code128Reader } = zxing
+  const pixels = new Uint8ClampedArray(400 * 240).fill(255)
+  for (const { x, width } of labelBars(sku)) {
+    for (let y = 115; y < 191; y++) pixels.fill(0, y * 400 + x, y * 400 + x + width)
+  }
+  const image = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(pixels, 400, 240)))
+  const code = new Code128Reader().decode(image).getText()
+  const product = { sku, status: 'Active', availability: 'InStock' }
+  assert.equal(scanSearch(code).get('exactSku'), sku)
+  assert.equal(matchSaleProduct([product], code), product)
+  assert.deepEqual(labelBars('MTL-AUTO-' + 'a'.repeat(32)), [])
+})
 
 test('label preview preserves the Windows Code 128 B pattern, checksum and quiet zones', () => {
   const vectors = [
