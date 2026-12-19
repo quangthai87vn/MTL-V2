@@ -97,6 +97,8 @@ public sealed class BotSender(AppDbContext db, ZaloBotApi api, IDataProtectionPr
         if (job.Kind == "Test")
             return $"✅ KẾT NỐI THÀNH CÔNG\n\n🏢 {job.GroupName.ToUpperInvariant()}\n🤖 {b.Name}\n🔔 Hệ thống thông báo nội bộ đã sẵn sàng.";
         var raw = BotOutbox.PayloadKey(keys, b.CompanyId).Unprotect(job.Payload);
+        if (job.Kind == "Daily")
+            return JsonSerializer.Deserialize<DailyReport>(raw)!.Render(b.Options.Money);
         var saved = JsonSerializer.Deserialize<BotPayload>(raw)!;
         var options = b.Options;
         return saved.Data.Render(options with {
@@ -108,7 +110,10 @@ public sealed class BotSender(AppDbContext db, ZaloBotApi api, IDataProtectionPr
 
 public sealed class BotWorker(IServiceScopeFactory scopes, ILogger<BotWorker> logger) : BackgroundService
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(SendLoop(stoppingToken), DailyReport.Run(scopes, logger, stoppingToken));
+
+    private async Task SendLoop(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {

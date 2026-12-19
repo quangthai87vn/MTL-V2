@@ -32,6 +32,16 @@ Các bộ đếm theo giờ Việt Nam dựa vào nhật ký MTL, gồm cả tin
 
 Không quét lại phiếu cũ khi bật. Xem, in lại và chỉ đổi ghi chú không tạo tin. Mẫu xem trước dùng dữ liệu minh họa. Tin thật dùng dữ liệu phiếu và giao dịch đã ghi nhận. Tên và điện thoại mặc định tắt, khi mở điện thoại nên giữ chế độ che. Dữ liệu nhạy cảm chỉ được nhập ở trường chuyên dụng, không nhập mật khẩu hoặc giấy tờ vào tên hàng, yêu cầu sửa hay phụ kiện. Bộ lọc từ khóa không thể nhận ra mọi bí mật trong văn bản tự do. Liên kết phiếu đòi hỏi đăng nhập và quyền đọc tương ứng.
 
+## Tổng kết cuối ngày
+
+Trong **Cấu hình → Zalo Bot**, kiểm tra đúng nhóm nhận và bật **Gửi thông báo tự động**. Bật riêng **Gửi tổng kết hằng ngày**, chọn giờ Việt Nam (mặc định 21:00), xem mẫu rồi lưu. Lịch mặc định tắt, cần bật lại sau khi ghép nhóm mới. Cấu hình **Số tiền** chi phối cả ba chỉ số tiền. Khi tắt, báo cáo chỉ gồm số máy. Báo cáo không chứa tên, số điện thoại hay chi tiết phiếu.
+
+- Doanh thu theo sự kiện ghi nhận trong ngày, trừ bút toán đảo. Thực thu theo giao dịch thu bán hàng và sửa chữa, gồm cọc, thu nợ và các khoản đảo thu theo thời điểm hiệu lực.
+- Công nợ phải thu là số dư của tất cả phiếu đã giao đến thời điểm chốt, gồm nợ cũ. Khoản tạm tính trước giao không cộng vào đây.
+- Đếm từng máy theo thời điểm nhận, hoàn tất và bàn giao. Một máy có thể xuất hiện ở nhiều chỉ số trong ngày. Máy ngừng sửa không tính là sửa xong.
+- Kỳ tính từ 00:00 đến trước giờ hẹn trong ngày, kể cả khi API khởi động lại và lập báo cáo trễ. Nên đặt giờ sau khi cửa hàng ngừng giao dịch. Nếu bật sau giờ hẹn, lịch mới bắt đầu ngày hôm sau. Mỗi công ty có tối đa một báo cáo tự động mỗi ngày. Không tạo bù ngày cũ.
+- Xem **Nhật ký gửi tin → Tổng kết cuối ngày** để đối chiếu. Tắt lịch sẽ hủy tin tổng kết đang chờ. Gửi lại thủ công dùng bản đã chốt, cần kiểm tra nhóm trước để tránh trùng.
+
 ## Vận hành và xử lý sự cố
 
 Sự kiện được ghi cùng giao dịch lưu phiếu vào BotMessages, với khóa duy nhất theo công ty và sự kiện. BotWorker trong API đọc sau commit, khóa từng bản tin PostgreSQL bằng SKIP LOCKED. Trong cùng một phiếu và nhóm, tin trước chưa được xử lý xong sẽ giữ các tin sau. Chỉ gửi tới nhóm đã xác nhận ở thời điểm tạo. Sau khi đổi nhóm không phát lại tồn cũ sang nhóm mới.

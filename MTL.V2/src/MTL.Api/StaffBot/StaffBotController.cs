@@ -146,6 +146,7 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
                     if (b.Candidate == null || b.Candidate != input.Candidate || b.Expires <= DateTimeOffset.UtcNow ||
                         string.IsNullOrWhiteSpace(input.Name)) return BadRequest(new { message = "Kiểm tra tên nhóm và thời hạn mã ghép." });
                     b.Chat = b.Candidate;
+                    b.Options = b.Options with { Daily = false, DailyFrom = null };
                     b.GroupName = Short(input.Name);
                     b.Enabled = b.Tested = false;
                     b.Destination = Guid.NewGuid();
@@ -172,9 +173,12 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
                 case "save":
                     if (input.Enabled && (!b.Connected || b.Chat == null || !b.Tested || !b.Groups))
                         return BadRequest(new { message = "Chỉ bật sau khi xác nhận nhóm và gửi thử thành công." });
+                    var options = input.Options ?? b.Options;
+                    if (!DailyReport.ValidTime(options.DailyTime))
+                        return BadRequest(new { message = "Chọn giờ báo cáo hợp lệ từ 00:00 đến 23:59." });
+                    b.Options = DailyReport.Schedule(b, input.Enabled, options, DateTimeOffset.UtcNow);
                     if (b.Enabled && !input.Enabled) b.Destination = Guid.NewGuid();
                     b.Enabled = input.Enabled;
-                    b.Options = input.Options ?? b.Options;
                     break;
                 default: return NotFound();
             }

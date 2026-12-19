@@ -6,13 +6,14 @@ import './staffBot.css'
 const root = '/api/staff-bot'
 const events = { Sale: 'Hóa đơn bán hàng', Intake: 'Tiếp nhận sửa chữa', Ready: 'Sửa xong, chờ nhận',
   Pickup: 'Trả máy', Payment: 'Thu tiền công nợ', Cancel: 'Hủy hóa đơn', Trade: 'Thu hàng' }
-const kinds: Record<string,string> = { ...events, Test: 'Gửi thử' }
+const templates = { ...events, Daily: 'Tổng kết cuối ngày' }
+const kinds: Record<string,string> = { ...templates, Test: 'Gửi thử' }
 const fields = { customer: 'Tên khách hàng', phone: 'Số điện thoại', mask: 'Che một phần số điện thoại',
   products: 'Sản phẩm và thiết bị', services: 'Dịch vụ sửa chữa', money: 'Số tiền',
   sources: 'Phương thức thanh toán', staff: 'Nhân viên thực hiện', link: 'Đường dẫn chi tiết phiếu' }
 const states: Record<string,string> = { Pending: 'Chờ gửi', Processing: 'Đang gửi', Sent: 'Zalo đã tiếp nhận',
   RetryScheduled: 'Chờ gửi lại', Failed: 'Thất bại', Cancelled: 'Đã hủy', Unverified: 'Chưa xác minh' }
-type Options = Record<string,boolean>
+type Options = Record<string,boolean|string|null> & { daily:boolean; dailyTime:string }
 type Entry = { id:number; created:string; number:string; kind:string; actor:string; groupName:string; status:string
   attempts:number; sent:string; messageId:string; error:string; apiCode:number; detail:string; due:string }
 type Settings = { revision:string|null; connected:boolean; name:string; botId:string; plan:string; groups:boolean
@@ -133,14 +134,31 @@ export function StaffBotPanel({company,dirty}:{company:string;dirty:(value:boole
           change={enabled=>edit({enabled})}/>
         <div className="sb-columns"><div><h3>Nghiệp vụ</h3>{toggles(events)}</div>
           <div><h3>Nội dung</h3>{toggles(fields)}</div></div>
+        <h3>Báo cáo cuối ngày</h3>
+        <Switch label="Gửi tổng kết hằng ngày" on={opts.daily}
+          change={daily=>{edit({options:{...opts,daily,dailyTime:opts.dailyTime || '21:00'}});setKind(daily?'Daily':'Sale')}}/>
+        {opts.daily && <>
+          <div className="sb-line">
+            <label>Giờ gửi (Việt Nam)
+              <input type="time" required value={opts.dailyTime} onChange={e=>{
+                edit({options:{...opts,dailyTime:e.target.value}});setKind('Daily')
+              }}/>
+            </label>
+            <button type="button" onClick={()=>setKind('Daily')}>Xem mẫu báo cáo</button>
+          </div>
+          {!opts.dailyTime && <p role="alert">Chọn giờ gửi báo cáo.</p>}
+          {!form.enabled && <p role="alert">Bật “Gửi thông báo tự động” để lịch có hiệu lực.</p>}
+          <small>Mỗi ngày một tin vào nhóm {data.groupName || 'đã kết nối'}. Số liệu từ 00:00 đến giờ gửi. Công nợ gồm cả nợ cũ của các phiếu đã giao. Nếu đã qua giờ gửi, lịch mới bắt đầu từ ngày mai.</small>
+          {!opts.money && <p>Đang ẩn số tiền. Bật “Số tiền” để gửi thêm doanh thu, thực thu và công nợ.</p>}
+        </>}
         <h3>Xem trước với dữ liệu mẫu</h3>
         <select aria-label="Mẫu thông báo" value={kind} onChange={e=>setKind(e.target.value)}>
-          {Object.entries(events).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
+          {Object.entries(templates).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select>
         <pre>{preview.error ? failure(preview.error) : preview.data?.text ?? 'Đang tải…'}</pre>
         {draft && <div className="sb-save">
           {err && <p role="alert">{err}</p>}
           <div className="sb-line"><button onClick={()=>{setDraft(undefined);dirty(false);setErr('')}}>Bỏ thay đổi</button>
-          <button className="sb-primary" onClick={()=>act('save')}>Lưu cấu hình</button></div></div>}
+          <button className="sb-primary" disabled={opts.daily && !opts.dailyTime} onClick={()=>act('save')}>Lưu cấu hình</button></div></div>}
       </fieldset>
     </>}
   </section>

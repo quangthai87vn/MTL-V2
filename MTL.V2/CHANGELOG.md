@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.42 · 19/12/2026
+
+- Thêm lịch tổng kết cuối ngày cho nhóm Zalo đã xác nhận. Quản trị viên có thể bật tắt, chọn giờ Việt Nam (mặc định 21:00), xem mẫu và kiểm tra nhật ký.
+- Tổng hợp doanh thu, thực thu, công nợ sau giao và số máy tiếp nhận, sửa xong, đã trả khách. Mỗi công ty tạo tối đa một báo cáo tự động trong ngày.
+
 ## 0.1.41 · 19/12/2026
 
 - Khi Zalo trả HTTP 200 kèm lỗi 404 Not Found ở getWebhookInfo, quản trị viên có thể xác nhận đăng ký webhook lần đầu. MTL kiểm tra lại Bot, quyền tham gia nhóm và webhook trước khi đăng ký.

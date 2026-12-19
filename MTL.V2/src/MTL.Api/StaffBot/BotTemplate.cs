@@ -48,7 +48,7 @@ public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, str
     };
 
     static string Stamp(DateTimeOffset date) => date.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy - HH:mm");
-    static string Vnd(decimal n) => n.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " đ";
+    internal static string Vnd(decimal n) => n.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " đ";
 
     public string Render(BotOptions options)
     {

@@ -245,6 +245,7 @@ public sealed partial class FinancialServicesPostgresTests
         Assert.Equal(1,fake.Sends);
         Assert.Equal("chat",fake.LastChat);
         Assert.IsType<OkObjectResult>(await Act("save",new(Enabled:true)));
+        Assert.IsType<BadRequestObjectResult>(await Act("save",new(Enabled:true, Options:new(Daily:true,DailyTime:"24:60"))));
         var view=JsonSerializer.Serialize(Assert.IsType<OkObjectResult>(await ctl.Settings(default)).Value);
         Assert.DoesNotContain(token,view);
         Assert.DoesNotContain(secret,view);
@@ -337,10 +338,10 @@ public sealed partial class FinancialServicesPostgresTests
         {
             Next();
             Assert.IsType<OkObjectResult>((await controller.CompleteRepair(created.Id,
-                new RepairWorkflowRequest([machine.Id],null,null,null),default)).Result);
+                new RepairWorkflowRequest([machine.Id],EffectiveAtUtc.AddHours(1),null,null),default)).Result);
             Next();
             var last=machine.Id==created.Repairs.Last().Id;
-            var pickup=new DeliverRepairRequest(null,[],last?DateTimeOffset.UtcNow.AddDays(7):null,
+            var pickup=new DeliverRepairRequest(EffectiveAtUtc.AddHours(2),[],last?DateTimeOffset.UtcNow.AddDays(7):null,
                 last?"Duyệt công nợ":null,null,[machine.Id]);
             Assert.IsType<OkObjectResult>((await controller.DeliverRepair(created.Id,pickup,default)).Result);
             await controller.DeliverRepair(created.Id,pickup,default);
@@ -352,12 +353,33 @@ public sealed partial class FinancialServicesPostgresTests
         Assert.Contains("900.000",BotSender.Text(rows[5],config,keys));
         Assert.Contains("đã đặt cọc: 100.000",BotSender.Text(rows[5],config,keys));
         Next();
-        var payment = new AddSalesPaymentRequest(PaymentMethod.Cash,null,200000,DateTimeOffset.UtcNow.AddMinutes(-1),null,null);
+        var payment = new AddSalesPaymentRequest(PaymentMethod.Cash,null,200000,EffectiveAtUtc.AddDays(1),null,null);
         Assert.IsType<OkObjectResult>((await controller.AddPayment(created.Id,payment,default)).Result);
         await controller.AddPayment(created.Id,payment,default);
         var paid = await db.BotMessages.SingleAsync(m=>m.Kind=="Payment");
         Assert.Contains("Thu lần này: 200.000",BotSender.Text(paid,config,keys));
         Next();
+        config = await db.StaffBots.SingleAsync();
+        config.Options = new(Daily:true);
+        await db.SaveChangesAsync();
+        var cutoff = new DateTimeOffset(2026,12,2,14,0,0,TimeSpan.Zero);
+        Assert.True(await DailyReport.Queue(db,gateway,keys,cutoff,default));
+        var digest = BotSender.Text(await db.BotMessages.SingleAsync(m=>m.Kind=="Daily"),config,keys);
+        Assert.Contains("Tiếp nhận: 2 máy",digest);
+        Assert.Contains("Sửa xong: 2 máy",digest);
+        Assert.Contains("Đã trả khách: 2 máy",digest);
+        Assert.Contains("Doanh thu trong ngày: 1.100.000",digest);
+        // The seeded HD-TEST still owes 1,000,000. The later collection is outside the cutoff.
+        Assert.Contains("Công nợ phải thu sau giao: 1.900.000",digest);
+        Assert.Contains("Thực thu trong ngày: 200.000",digest);
+        Assert.DoesNotContain("Financial Test Customer",digest);
+        Assert.DoesNotContain("0900000000",digest);
+        Assert.True(await DailyReport.Queue(db,gateway,keys,cutoff.AddDays(1),default));
+        var tomorrow = BotSender.Text(await db.BotMessages.SingleAsync(m=>m.EventKey=="Daily:20261203"),config,keys);
+        Assert.Contains("Thực thu trong ngày: 200.000",tomorrow);
+        Assert.Contains("Doanh thu trong ngày: 0 đ",tomorrow);
+        Assert.Contains("Công nợ phải thu sau giao: 1.700.000",tomorrow);
+        Assert.Contains("Tiếp nhận: 0 máy",tomorrow);
         var draft=sale with {Payments=[], SalesOrderStatus=SalesOrderStatus.Draft};
         var savedDraft=Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
             (await controller.Create(draft,default)).Result).Value);
@@ -372,6 +394,57 @@ public sealed partial class FinancialServicesPostgresTests
         await db.StaffBots.ExecuteUpdateAsync(s=>s.SetProperty(b=>b.Enabled,false));
         await bot.Invoice(row,"Cancel",default);
         Assert.Single(await db.BotMessages.Where(m=>m.Kind=="Cancel").ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task StaffBot_DailyScheduleAndDelivery()
+    {
+        var prior = JsonSerializer.Deserialize<BotOptions>("""{"Sale":true}""")!;
+        Assert.False(prior.Daily);
+        Assert.Equal("21:00", prior.DailyTime);
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var keys = new EphemeralDataProtectionProvider();
+        var gateway = CreateCoreGateway(db,seed,CreateServices(db,seed).Payment);
+        var bot = new StaffBot { CompanyId=seed.CompanyId, Enabled=true, Tested=true, Connected=true,
+            Groups=true, Chat="demo", GroupName="Test", Credentials=new BotSecrets(MockToken(),"demo").Seal(keys,seed.CompanyId) };
+        var now = new DateTimeOffset(2026,12,2,14,0,0,TimeSpan.Zero); // 21:00 in Vietnam
+        var enabled = prior with { Daily=true };
+        Assert.Equal(new DateOnly(2026,12,3), DailyReport.Schedule(bot,true,enabled,now.AddSeconds(1)).DailyFrom);
+        db.StaffBots.Add(bot);
+        await db.SaveChangesAsync();
+        Task<bool> Queue(DateTimeOffset at) => DailyReport.Queue(db,gateway,keys,at,default);
+        Assert.False(await Queue(now));
+        bot.Options = DailyReport.Schedule(bot,true,enabled,now.AddMinutes(-1));
+        await db.SaveChangesAsync();
+        Assert.False(await Queue(now.AddSeconds(-1)));
+        Assert.True(await Queue(now));
+        Assert.False(await Queue(now.AddHours(1)));
+        Assert.False(await Queue(now.AddHours(3)));
+        var job = await db.BotMessages.SingleAsync();
+        Assert.Equal("Daily:20261202",job.EventKey);
+        Assert.DoesNotContain("TỔNG KẾT",job.Payload);
+        Assert.Contains("TỔNG KẾT NGÀY 02/12/2026",BotSender.Text(job,bot,keys));
+        var fake = new FakeZalo();
+        await using var worker = CreateContext(seed);
+        Assert.True(await new BotSender(worker,new ZaloBotApi(new HttpClient(fake)),keys).Once(default));
+        Assert.Equal("demo",fake.LastChat);
+        Assert.Equal(1,fake.Sends);
+        await db.Entry(job).ReloadAsync();
+        Assert.Equal("Sent",job.Status);
+        bot.Options = bot.Options with { DailyTime="22:30", Money=false };
+        await db.SaveChangesAsync();
+        Assert.False(await Queue(now.AddHours(2)));
+        Assert.False(await Queue(now.AddDays(1)));
+        Assert.True(await Queue(now.AddDays(1).AddMinutes(91)));
+        var next = await db.BotMessages.OrderBy(m=>m.Id).LastAsync();
+        Assert.Contains("22:30",BotSender.Text(next,bot,keys));
+        bot.Options = enabled;
+        Assert.DoesNotContain("Doanh thu",BotSender.Text(next,bot,keys));
+        bot.Enabled = false;
+        await db.SaveChangesAsync();
+        Assert.False(BotSender.CanSend(bot,next));
+        Assert.False(await Queue(now.AddDays(2)));
     }
 
     [PostgresFact]
