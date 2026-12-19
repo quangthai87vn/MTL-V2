@@ -1,3 +1,4 @@
+import { WooBell } from '../components/WooCenter'
 import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
 import { HashRouter, NavLink, Navigate, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
@@ -196,6 +197,7 @@ function AccountHeader({ user, title }: {user: UserSession; title?: string}) {
         <>{user.permissions.includes('reports.read') && <button type="button" className="header-tool" aria-label="Báo cáo"
           onClick={()=>navigate('/reports',{state:{returnKey:key,from:pathname}})}><ChartColumn size={22}/></button>}
         <HeaderActions permissions={user.permissions}/></>}
+      <WooBell/>
       <button className="avatar" aria-label="Tài khoản" onClick={() => dialog.current?.showModal()}>
         {user.fullName.trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() || 'MTL'}
       </button>

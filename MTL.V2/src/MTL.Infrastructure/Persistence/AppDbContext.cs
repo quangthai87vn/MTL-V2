@@ -541,11 +541,20 @@ public sealed class AppDbContext(
             .Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             .ToList();
 
+        // At most one existence query per collection, even when replacing an entire page of images.
+        var deleted = auditableEntries.Where(x => x.State == EntityState.Deleted).Select(x => x.Entity).ToArray();
+        var categories = deleted.OfType<ProductCategoryAssignment>().Select(x => x.Id).ToArray();
+        var images = deleted.OfType<ProductImage>().Select(x => x.Id).ToArray();
+        HashSet<Guid> savedCategories = categories.Length == 0 ? [] : ProductCategoryAssignments.IgnoreQueryFilters()
+            .Where(x => categories.Contains(x.Id)).Select(x => x.Id).ToHashSet();
+        HashSet<Guid> savedImages = images.Length == 0 ? [] : ProductImages.IgnoreQueryFilters()
+            .Where(x => images.Contains(x.Id)).Select(x => x.Id).ToHashSet();
+
         foreach (var entry in auditableEntries)
         {
             if (entry.State == EntityState.Deleted &&
                 entry.Entity is ProductCategoryAssignment assignment &&
-                !ProductCategoryAssignments.IgnoreQueryFilters().Any(x => x.Id == assignment.Id))
+                !savedCategories.Contains(assignment.Id))
             {
                 // During a Woo batch import, duplicate SKUs can attach and replace a category
                 // assignment before that new entity has ever been inserted. It is an in-memory
@@ -559,7 +568,7 @@ public sealed class AppDbContext(
 
             if (entry.State == EntityState.Deleted &&
                 entry.Entity is ProductImage image &&
-                !ProductImages.IgnoreQueryFilters().Any(x => x.Id == image.Id))
+                !savedImages.Contains(image.Id))
             {
                 image.Product?.Images.Remove(image);
                 image.Product = null!;

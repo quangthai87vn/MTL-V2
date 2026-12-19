@@ -1,3 +1,5 @@
+import { WooMenu, WooProgress } from '../components/WooCenter'
+import { useWooJobs } from '../lib/useWooJobs'
 import { ScanDialog } from '../components/SaleScanner'
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
@@ -12,7 +14,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  DownloadCloud,
   ExternalLink,
   ImageOff,
   LayoutGrid,
@@ -38,7 +39,9 @@ import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { ProductEditorDialog } from '../components/ProductEditorDialog'
 import { ProductLabelPrintDialog } from '../components/ProductLabelPrintDialog'
 import { StatusBadge } from '../components/StatusBadge'
-import { api, ApiError } from '../lib/api'
+import { api } from '../lib/api'
+import { invalidWooResponse, pullSummary, savedWarning, validCounts, validWooErrors, wooFailure, wooIssue, wooTrace, type WooPullResult } from '../lib/wooFeedback'
+import { WooNotice } from '../components/WooNotice'
 import { ProductSyncProgress, ProductSyncSpinner } from '../components/ProductSyncProgress'
 import type { BulkProductResult, PagedResult, Product, ProductDetails, ProductFilterOptions } from '../types'
 
@@ -47,12 +50,12 @@ type ViewMode = 'grid' | 'card'
 type StockFilter = 'all' | 'in_stock' | 'out_of_stock' | 'on_backorder'
 
 type CatalogTask =
-  | { kind: 'pull' }
+  | { kind: 'pull'; mode:'quick'|'full' }
   | { kind: 'push'; product: Product }
   | { kind: 'bulk'; action: string; ids: string[] }
 
 function taskLabel(task: CatalogTask) {
-  if (task.kind === 'pull') return 'Đang lấy danh mục từ WooCommerce…'
+  if (task.kind === 'pull') return 'Đang lấy sản phẩm mới nhất từ WooCommerce…'
   if (task.kind === 'push') return `Đang đồng bộ với WooCommerce · ${task.product.name}`
   const operation = task.action === 'push' ? 'đồng bộ' : task.action === 'draft' ? 'chuyển sang bản nháp'
     : task.action === 'publish' ? 'đăng bán' : 'chuyển vào thùng rác'
@@ -62,6 +65,7 @@ function taskLabel(task: CatalogTask) {
 export function ProductsPage() {
   const launch = useMobileLaunch()
   const initialSku = launch && 'sku' in launch ? launch.sku : ''
+  const jobs=useWooJobs()
   const { hasPermission, user } = useAuth()
   const [search, setSearch] = useState(initialSku)
   const [scanning, setScanning] = useState(false)
@@ -95,7 +99,9 @@ export function ProductsPage() {
 
   const [more,setMore] = useState<Product | null>(null)
   const [quick,setQuick] = useState<QuickTarget | null>(null)
-  const openQuick = (product: Product, field: QuickField) => setQuick({products:[product], field})
+  const openQuick = (product: Product, field: QuickField) => {
+    if (!busy) setQuick({products:[product], field})
+  }
   const counts = useQuery({queryKey:['products','counts'],queryFn: () => api.get<Record<string,number>>('/api/products/quick-counts')})
   useEffect(() => {
     if (!saveNotice) return
@@ -144,32 +150,54 @@ export function ProductsPage() {
     onMutate: clearNotices,
     mutationFn: async (task: CatalogTask) => {
       if (task.kind === 'pull') {
-        const result = await api.post<{ processed: number; errors: string[] }>('/api/integrations/woocommerce/sync/products')
-        const message = `Đã lấy ${result.processed} sản phẩm từ WooCommerce.`
-        // The pull can skip pending local changes. Never announce full success for HTTP 200 alone.
-        const refs = result.errors.slice(0, 5).map(e => e.match(/^Woo (?:#|product )([0-9]+)/)?.[1]).filter(Boolean)
-        const warning = result.errors.length ? `${result.errors.length} mục cần kiểm tra.${refs.length ? ' Mã Woo · ' + refs.join(', ') : ''}` : ''
+        const result = await api.post<WooPullResult | {jobId:string;status:string}>('/api/integrations/woocommerce/sync/products?mode='+task.mode)
+      if (result && typeof result === 'object' && 'jobId' in result) {
+        if (!result.jobId || result.status !== 'Queued') throw invalidWooResponse(result)
+        await queryClient.invalidateQueries({queryKey:['woo-jobs']})
+        return { message:'', warning:'' }
+      }
+        const message = pullSummary(result)
+        const warning = result.errors.length
+          ? [result.errors.length + ' mục cần kiểm tra. ' + wooTrace(result.traceId), ...result.errors.map(line => wooIssue(line))].join('\n')
+          : ''
         return { message, warning }
       }
       if (task.kind === 'push') {
-        const result = await api.post<{ message: string }>(`/api/products/${task.product.id}/push-to-woocommerce`)
-        return { message: result.message, warning: '' }
+        const result = await api.post<{ verified: boolean; code?: string }>('/api/products/' + task.product.id + '/push-to-woocommerce')
+        if (result?.verified !== true || result.code) throw invalidWooResponse(result)
+        return { message: 'Đã đồng bộ và xác minh sản phẩm trên WooCommerce.', warning: '' }
       }
-      const result = await api.post<BulkProductResult>('/api/products/bulk', { productIds: task.ids, action: task.action })
-      const message = `Đã xử lý ${result.processed}/${task.ids.length} sản phẩm.`
-      const failed = result.errors.slice(0, 5).map(e => selectedProductsRef.current.get(e.split(':')[0]!)?.name).filter(Boolean)
-      const warning = result.failed ? `${result.failed} sản phẩm lỗi. ${failed.join(' · ')}` : ''
+      const result = await api.post<BulkProductResult | {jobId:string;status:string}>('/api/products/bulk', { productIds: task.ids, action: task.action })
+      if (result && typeof result === 'object' && 'jobId' in result) {
+        if (!result.jobId || result.status !== 'Queued') throw invalidWooResponse(result)
+        await queryClient.invalidateQueries({queryKey:['woo-jobs']})
+        return { message:'', warning:'' }
+      }
+      if (!validWooErrors(result?.errors) || !validCounts(result.failed, result.processed) ||
+          result.failed + result.processed !== task.ids.length || Boolean(result.failed) !== Boolean(result.errors.length)) throw invalidWooResponse(result)
+      const message = 'Đã xử lý ' + result.processed + '/' + task.ids.length + ' sản phẩm.'
+      const failures = result.errors.map(line => {
+        const id = line.split(':')[0]!
+        const product = selectedProductsRef.current.get(id) ?? query.data?.items.find(item => item.id === id)
+        return wooIssue(line, product?.sku || product?.name)
+      })
+      const warning = result.failed || failures.length
+        ? [(result.failed || failures.length) + ' sản phẩm lỗi. ' + wooTrace(result.traceId), ...failures].join('\n')
+        : ''
       return { message, warning }
     },
     onSuccess: ({message, warning}, task) => {
-      if (task.kind === 'bulk') clearSelection()
+      // Cached selections can hold pre-pull prices, names and tokens.
+      if (task.kind === 'bulk' || task.kind === 'pull') clearSelection()
       if (warning) setSaveWarning(message + ' ' + warning)
       else setSaveNotice(message)
     },
     onError: (reason, task) => {
-      const message = reason instanceof ApiError ? reason.message :
-        'Chưa nhận được kết quả. Kiểm tra MTL và WooCommerce trước khi gửi lại.'
-      setSaveWarning(task.kind === 'push' ? `${task.product.name} · ${message}` : message)
+      const message = wooFailure(reason, task.kind === 'pull'
+        ? 'Chưa xác nhận được kết quả lấy từ WordPress. Kiểm tra danh sách trước khi đồng bộ lại.'
+        : 'Chưa xác nhận được kết quả. Kiểm tra MTL và WooCommerce trước khi gửi lại.')
+      if (task.kind === 'pull') clearSelection()
+      setSaveWarning(task.kind === 'push' ? task.product.name + ' · ' + message : message)
     },
     onSettled: () => {
       // Errors can also follow a partial write. Refresh the list and error counts in either case.
@@ -183,7 +211,11 @@ export function ProductsPage() {
 
   function startTask(next: CatalogTask) {
     // Also guard a second click before React has painted the disabled controls.
-    if (!busy && !queryClient.isMutating({ mutationKey })) catalog.mutate(next)
+    if (busy || queryClient.isMutating({ mutationKey })) return
+    if (next.kind === 'pull' && !window.confirm(
+      'Lấy sản phẩm từ WordPress? MTL sẽ ưu tiên dữ liệu mới trên WordPress cho các trường đồng bộ và sao lưu bản sửa tại MTL đang lỗi trước khi thay thế.'
+    )) return
+    catalog.mutate(next)
   }
 
   function openEditor(id: string) {
@@ -315,6 +347,7 @@ export function ProductsPage() {
       return
     }
     if (action === 'trash' && !window.confirm(`Đưa ${selectedIds.size} sản phẩm vào thùng rác trên WooCommerce?`)) return
+    if (jobs.data?.active) return setSaveWarning('Đang có tác vụ đồng bộ. Vui lòng chờ.')
     startTask({kind: 'bulk', action, ids:[...selectedIds]})
   }
 
@@ -343,8 +376,8 @@ export function ProductsPage() {
       {quick && <QuickProductDialog target={quick} close={() => setQuick(null)} done={(message, warning) => {
         setQuick(null)
         clearSelection()
-        setSaveNotice(message)
-        setSaveWarning(warning)
+        setSaveNotice(warning ? '' : message)
+        setSaveWarning(warning ? [message, warning].filter(Boolean).join(' ') : '')
         void queryClient.invalidateQueries({queryKey:['products']})
         void queryClient.invalidateQueries({queryKey:['product-details']})
       }}/>}
@@ -360,19 +393,18 @@ export function ProductsPage() {
         description=""
         actions={
           <>
-            {hasPermission('woocommerce.manage') && <button className="secondary-button" aria-label="Lấy từ Woo" aria-busy={task?.kind === 'pull'} onClick={() => startTask({kind: 'pull'})} disabled={busy}>
-              {task?.kind === 'pull' ? <ProductSyncSpinner /> : <DownloadCloud size={18} />}{!phone && ' Lấy từ Woo'}
-            </button>}
+            {hasPermission('woocommerce.manage') && <WooMenu phone={phone} busy={busy} start={mode=>startTask({kind:'pull',mode})}/>}
             {hasPermission('products.manage') && <button type="button" aria-label="Thêm sản phẩm" title="Thêm sản phẩm"
               className="primary-button" disabled={busy} onClick={() => openEditor('new')}><Plus size={18} />{!phone && ' Thêm sản phẩm'}</button>}
           </>
         }
       />
 
+      <WooProgress/>
       {task && <ProductSyncProgress label={taskLabel(task)} />}
-      {(query.isError || filterOptionsQuery.isError) && <div className="form-alert">{(query.error ?? filterOptionsQuery.error)?.message}</div>}
+      {(query.isError || filterOptionsQuery.isError) && <div className="form-alert"><WooNotice text={wooFailure(query.error ?? filterOptionsQuery.error, 'Chưa tải được danh sách hoặc bộ lọc sản phẩm.')} /></div>}
       {saveNotice && <div role="status" className="form-success catalog-toast">{saveNotice}</div>}
-      {saveWarning && <div role="alert" className="form-warning product-save-notice">{saveWarning}<button className="icon-button" aria-label="Đóng cảnh báo" onClick={() => setSaveWarning('')}><X size={16}/></button></div>}
+      {saveWarning && <div role="alert" className="form-warning product-save-notice"><WooNotice key={saveWarning} text={saveWarning} /><button className="icon-button" aria-label="Đóng cảnh báo" onClick={() => setSaveWarning('')}><X size={16}/></button></div>}
       {phone && bulkBar}
       <section className="panel product-browser">
         {!phone && <>
@@ -446,9 +478,9 @@ export function ProductsPage() {
         onSaved={(savedProduct: ProductDetails, wasEditing: boolean) => {
           setEditorProductId(null)
           setPage(1)
-          if (savedProduct.syncWarning || savedProduct.syncState !== 'Synced') {
+          if (savedProduct.syncWarning || savedProduct.syncErrorCode || savedProduct.syncState !== 'Synced') {
             setSaveNotice('')
-            setSaveWarning(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2. ${savedProduct.syncWarning || 'Chưa xác nhận được đồng bộ với WooCommerce.'}`)
+            setSaveWarning(savedWarning(savedProduct))
           } else {
             setSaveWarning('')
             setSaveNotice(`${wasEditing ? 'Đã cập nhật' : 'Đã thêm'} “${savedProduct.name}” trong MTL.V2 · WooCommerce — ${syncLabel(savedProduct.syncState)}`)

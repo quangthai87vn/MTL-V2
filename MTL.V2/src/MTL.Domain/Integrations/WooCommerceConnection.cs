@@ -19,7 +19,10 @@ public enum SyncJobStatus
     Running,
     Succeeded,
     Failed,
-    Cancelled
+    Cancelled,
+    Retrying,
+    PartiallySucceeded,
+    CancelRequested
 }
 
 public sealed class SyncJob : CompanyOwnedEntity

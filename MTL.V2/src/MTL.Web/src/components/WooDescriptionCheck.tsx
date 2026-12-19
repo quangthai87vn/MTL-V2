@@ -1,7 +1,9 @@
 import { useMutation } from '@tanstack/react-query'
 import { SearchCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
+import { invalidWooResponse, wooFailure } from '../lib/wooFeedback'
+import { WooNotice } from './WooNotice'
 import { ProductSyncSpinner } from './ProductSyncProgress'
 import './wooDescriptionCheck.css'
 
@@ -44,10 +46,13 @@ function Finding({ name, diff }: { name: string; diff: Difference }) {
 export function WooDescriptionCheck({ id, wooId, token, onVerify }: { id: string; wooId: number; token: string; onVerify: () => void }) {
   const { hasPermission } = useAuth()
   const read = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
       const result = await api.get<Comparison>(`/api/products/${id}/woo-description-check`)
+      if (typeof result?.description?.matches !== 'boolean' || typeof result.shortDescription?.matches !== 'boolean') throw invalidWooResponse()
       if (result.concurrencyToken !== token || result.wooProductId !== wooId) {
-        throw new Error('Sản phẩm đã thay đổi. Giữ lại nội dung đang sửa và mở lại để đối chiếu bản mới.')
+        const message = 'Sản phẩm đã thay đổi. Giữ lại nội dung đang sửa và mở lại để đối chiếu bản mới.'
+        throw new ApiError(message, 409, { message, code: 'WOO_STALE_RESULT' })
       }
       return result
     },
@@ -65,7 +70,7 @@ export function WooDescriptionCheck({ id, wooId, token, onVerify }: { id: string
     <p>Chỉ đọc bản đã lưu tại MTL và Woo. Không gửi thay đổi.</p>
     <div role="status" aria-live="polite">
       {read.isPending && 'Đang kiểm tra hai mô tả…'}
-      {read.isError && <p>{read.error.message}</p>}
+      {read.isError && <WooNotice text={wooFailure(read.error, 'Chưa đọc được dữ liệu từ Woo.')} />}
       {data && <>
         <Finding name="Mô tả" diff={data.description} />
         <Finding name="Mô tả ngắn" diff={data.shortDescription} />

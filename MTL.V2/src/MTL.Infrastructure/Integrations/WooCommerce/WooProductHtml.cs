@@ -114,6 +114,11 @@ internal static partial class WooProductHtml
     private static bool PlainBlock(INode? node) => node is IElement element &&
         element.Attributes.Length == 0 && element.LocalName is "p" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
 
+    // Only trim declaration separators in simple inline styles. Preserve order,
+    // quoted strings, CSS functions, custom properties and whitespace inside values.
+    [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9-]*\s*:\s*[a-zA-Z0-9#.%! +\-]+$")]
+    private static partial Regex SimpleDeclaration();
+
     private static string Canonical(string? html)
     {
         // Parse before decoding entities so literal text like &lt;br&gt; is not
@@ -132,6 +137,9 @@ internal static partial class WooProductHtml
         {
             var value = element.GetAttribute("style")!.Trim();
             if (value.EndsWith(';')) value = value[..^1].TrimEnd();
+            var fields = value.Split(';', StringSplitOptions.TrimEntries);
+            if (fields.All(x => SimpleDeclaration().IsMatch(x)))
+                value = string.Join(";", fields.Select(x => string.Join(":", x.Split(':', StringSplitOptions.TrimEntries))));
             element.SetAttribute("style", value);
         }
         foreach (var image in root.QuerySelectorAll("img[src]"))

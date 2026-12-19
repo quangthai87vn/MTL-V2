@@ -65,10 +65,14 @@ public sealed class ProductUpdateTests
         Assert.IsType<BadRequestObjectResult>(await controller.QuickUpdate(product.Id, request, default));
         Assert.Equal(ProductAvailability.InStock, product.Availability);
         Assert.Equal(original, product.PublishedAtUtc);
-        Assert.IsType<OkObjectResult>(await controller.QuickUpdate(product.Id, request with { PublishedAtUtc = null }, default));
-        await scope.Db.Entry(product).ReloadAsync();
-        Assert.Equal(ProductAvailability.OutOfStock, product.Availability);
-        Assert.Equal(original, product.PublishedAtUtc);
+        var result = Assert.IsType<OkObjectResult>(await controller.QuickUpdate(product.Id, request with { PublishedAtUtc = null }, default));
+        var json = JsonSerializer.SerializeToElement(result.Value);
+        Assert.Equal("WOO_HTTP_400", json.GetProperty("code").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(json.GetProperty("traceId").GetString()));
+        var saved = await scope.Db.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
+        Assert.Equal(ProductSyncState.Failed, saved.SyncState);
+        Assert.Equal(ProductAvailability.OutOfStock, saved.Availability);
+        Assert.Equal(original, saved.PublishedAtUtc);
     }
 
     [Fact]
@@ -234,6 +238,8 @@ public sealed class ProductUpdateTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         var response = Assert.IsType<ProductDetails>(ok.Value);
         Assert.NotNull(response.SyncWarning);
+        Assert.Equal("WOO_HTTP_400", response.SyncErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(response.SyncTraceId));
         Assert.Contains("chưa đồng bộ WooCommerce", response.SyncWarning, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(ProductSyncState.Failed, response.SyncState);
 

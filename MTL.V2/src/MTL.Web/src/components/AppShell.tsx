@@ -1,3 +1,4 @@
+import { WooBell } from './WooCenter'
 import {
   BarChart3, Megaphone,
   Boxes,
@@ -120,6 +121,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <strong>MỸ THO LAPTOP</strong>
           </div>
           <ThemeToggle />
+          <WooBell/>
           <div className="profile-wrap">
             <button className="profile-button" aria-expanded={profileOpen} onClick={() => setProfileOpen((value) => !value)}>
               <span className="avatar">{user?.fullName.slice(0, 1).toUpperCase()}</span>

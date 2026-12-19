@@ -54,6 +54,8 @@ export type ProductDetails = Omit<Product, 'createdAtUtc' | 'updatedAtUtc' | 'ca
   images: ProductImage[]
   publishedAtUtc?: string
   syncWarning?: string
+  syncErrorCode?: string
+  syncTraceId?: string
 }
 
 export type ProductTag = {
@@ -105,6 +107,7 @@ export type ProductFilterOptions = {
 }
 
 export type BulkProductResult = {
+  traceId?: string
   processed: number
   failed: number
   errors: string[]

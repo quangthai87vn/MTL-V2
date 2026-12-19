@@ -60,3 +60,10 @@
     :is(.product-sync-progress,.product-save-notice) + .product-bulk-phone { position:static }
   }
 }
+
+.woo-notice { flex:1; min-width:0; overflow-wrap:anywhere; font-weight:600; line-height:1.5; user-select:text }
+.woo-notice .woo-issue { margin-top:4px; font-weight:450 }
+.woo-notice summary { cursor:pointer; text-decoration:underline; padding:4px 0 }
+.woo-notice button.woo-copy { background:none; display:inline-flex; gap:5px; align-items:center; padding:4px 0; min-height:32px; border:0; color:inherit; font-size:13px; font-weight:650; text-decoration:underline; cursor:pointer; margin:0 10px 0 0 }
+.product-save-notice:has(.woo-notice) { align-items:flex-start; flex-shrink:0 }
+.woo-notice small { color:inherit }

@@ -17,9 +17,10 @@ using Xunit;
 namespace MTL.Infrastructure.Tests;
 
 [Collection(FinancialPostgresCollection.Name)]
-public sealed class WooProductCreationTests
+public sealed partial class WooProductCreationTests
 {
     private const long RemoteProductId = 9_876_543_210;
+    private static readonly DateTimeOffset Revision = DateTimeOffset.Parse("2026-12-15T10:15:00Z");
 
     [Fact]
     public async Task PushNewTrackedProduct_SavesProductAndWooLinkInOneDatabaseSave()
@@ -34,15 +35,15 @@ public sealed class WooProductCreationTests
         var handler = new StubHandler(request =>
         {
             requests.Add(request.Method);
-            return request.Method == HttpMethod.Get
-                ? Json(HttpStatusCode.OK, Array.Empty<object>())
-                : Json(HttpStatusCode.Created, WooProduct(product));
+            if (request.Method == HttpMethod.Post) return Json(HttpStatusCode.Created, WooProduct(product));
+            return Json(HttpStatusCode.OK, request.RequestUri!.AbsolutePath.EndsWith("/products")
+                ? Array.Empty<object>() : WooProduct(product));
         });
 
         var service = scope.CreateService(handler);
         await service.PushAsync(product);
 
-        Assert.Equal([HttpMethod.Get, HttpMethod.Post], requests);
+        Assert.Equal([HttpMethod.Get, HttpMethod.Post, HttpMethod.Get], requests);
         Assert.Equal(ProductSyncState.Synced, product.SyncState);
         Assert.Equal(RemoteProductId, product.WooLink?.WooProductId);
         Assert.True(await scope.Db.Products.AnyAsync(item => item.Id == product.Id));
@@ -63,7 +64,7 @@ public sealed class WooProductCreationTests
         var handler = new StubHandler(request =>
         {
             requests.Add(request.Method);
-            return Json(HttpStatusCode.OK, request.Method == HttpMethod.Get
+            return Json(HttpStatusCode.OK, request.RequestUri!.AbsolutePath.EndsWith("/products")
                 ? new[] { remoteProduct }
                 : remoteProduct);
         });
@@ -71,7 +72,7 @@ public sealed class WooProductCreationTests
         var service = scope.CreateService(handler);
         await service.PushAsync(product);
 
-        Assert.Equal([HttpMethod.Get, HttpMethod.Put], requests);
+        Assert.Equal([HttpMethod.Get, HttpMethod.Get], requests);
         Assert.DoesNotContain(HttpMethod.Post, requests);
         Assert.Equal(RemoteProductId, product.WooLink?.WooProductId);
     }
@@ -92,14 +93,14 @@ public sealed class WooProductCreationTests
         var handler = new StubHandler(request =>
         {
             requests.Add(request.Method);
-            return request.Method == HttpMethod.Get
-                ? Json(HttpStatusCode.OK, Array.Empty<object>())
-                : Json(HttpStatusCode.Created, WooProduct(product));
+            if (request.Method == HttpMethod.Post) return Json(HttpStatusCode.Created, WooProduct(product));
+            return Json(HttpStatusCode.OK, request.RequestUri!.AbsolutePath.EndsWith("/products")
+                ? Array.Empty<object>() : WooProduct(product));
         });
 
         await scope.CreateService(handler).PushAsync(product);
 
-        Assert.Equal([HttpMethod.Get, HttpMethod.Post], requests);
+        Assert.Equal([HttpMethod.Get, HttpMethod.Post, HttpMethod.Get], requests);
         scope.Db.ChangeTracker.Clear();
         var savedLink = await scope.Db.WooProductLinks.SingleAsync(link => link.ProductId == product.Id);
         Assert.Equal(RemoteProductId, savedLink.WooProductId);
@@ -127,7 +128,8 @@ public sealed class WooProductCreationTests
             requests.Add(request.Method);
             if (request.Method == HttpMethod.Get)
             {
-                return Json(HttpStatusCode.OK, Array.Empty<object>());
+                return Json(HttpStatusCode.OK, request.RequestUri!.AbsolutePath.EndsWith("/products")
+                    ? Array.Empty<object>() : WooProduct(product));
             }
 
             await scope.Db.Database.ExecuteSqlInterpolatedAsync(
@@ -138,7 +140,7 @@ public sealed class WooProductCreationTests
 
         await scope.CreateService(handler).PushAsync(product);
 
-        Assert.Equal([HttpMethod.Get, HttpMethod.Post], requests);
+        Assert.Equal([HttpMethod.Get, HttpMethod.Post, HttpMethod.Get], requests);
         Assert.Single(requests, method => method == HttpMethod.Post);
         scope.Db.ChangeTracker.Clear();
         var saved = await scope.Db.Products
@@ -147,6 +149,150 @@ public sealed class WooProductCreationTests
         Assert.Equal(ProductSyncState.Synced, saved.SyncState);
         Assert.Equal(RemoteProductId, saved.WooLink?.WooProductId);
         Assert.NotNull(saved.WooLink?.LastPushedAtUtc);
+    }
+
+    [Theory]
+    [InlineData("echo", "woo_fields_mismatch")]
+    [InlineData("missing", "woo_verify_failed")]
+    [InlineData("revision", "woo_verify_failed")]
+    [InlineData("network", "woo_verify_failed")]
+    [InlineData("recovered", "woo_fields_mismatch")]
+    [InlineData("invalid", "woo_invalid_response")]
+    public async Task CreateOrRecovery_NeverTrustsEchoOrReplaysCreate(string mode, string code)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Máy kiểm tra");
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var posts = 0;
+        var reads = 0;
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                Assert.EndsWith("/products", request.RequestUri!.AbsolutePath);
+                return Json(HttpStatusCode.Created, mode == "invalid" ? new { id = 0 } : WooProduct(product));
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/products"))
+                return Json(HttpStatusCode.OK, mode == "recovered" ? new[] { WooProduct(product) } : Array.Empty<object>());
+            Assert.Contains("context=edit", request.RequestUri.Query);
+            Assert.True(request.Headers.CacheControl?.NoCache);
+            Assert.True(await scope.Db.WooProductLinks.AsNoTracking().AnyAsync(
+                x => x.ProductId == product.Id && x.WooProductId == RemoteProductId && x.LastPushedAtUtc == null, ct));
+            reads++;
+            if (mode == "network") throw new HttpRequestException("timeout");
+            var response = JsonSerializer.SerializeToNode(WooProduct(product))!.AsObject();
+            if (mode == "missing") response.Remove("tags");
+            else if (mode == "revision") response.Remove("date_modified_gmt");
+            else response["price"] = "900";
+            return Json(HttpStatusCode.OK, response);
+        });
+        var ex = await Assert.ThrowsAsync<WooCommerceRequestException>(() => scope.CreateService(handler).PushAsync(product));
+        Assert.Equal(code, ex.ErrorCode);
+        Assert.Equal(mode == "recovered" ? 0 : 1, posts);
+        Assert.Equal(mode == "invalid" ? 0 : 1, reads);
+        scope.Db.ChangeTracker.Clear();
+        var saved = await scope.Db.Products.Include(x => x.WooLink).SingleAsync(x => x.Id == product.Id);
+        Assert.Null(saved.LastSyncedAtUtc);
+        Assert.Equal(0, saved.SalePrice);
+        if (mode == "invalid") Assert.Null(saved.WooLink);
+        else
+        {
+            Assert.Equal(RemoteProductId, saved.WooLink!.WooProductId);
+            Assert.Null(saved.WooLink.LastPushedAtUtc);
+            Assert.Equal(ProductSyncState.Failed, saved.SyncState);
+        }
+    }
+
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("server")]
+    [InlineData("bad-id")]
+    [InlineData("found")]
+    [InlineData("rejected")]
+    public async Task PushAfterUncertainCreate_SearchesOriginalNameAndNeverRepeatsPost(string mode)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("original-title");
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var posted = WooProduct(product);
+        var posts = 0;
+        var queries = 0;
+        var service = scope.CreateService(new StubHandler(request =>
+        {
+            if (request.Method == HttpMethod.Post)
+            {
+                posts++;
+                if (posts == 2) return Json(HttpStatusCode.Created, WooProduct(product));
+                return mode switch
+                {
+                    "timeout" => throw new HttpRequestException("Timeout"),
+                    "rejected" => Json(HttpStatusCode.BadRequest, new { code = "invalid_price" }),
+                    "bad-id" => Json(HttpStatusCode.Created, new { id = 0 }),
+                    _ => Json(HttpStatusCode.InternalServerError, new { code = "server_error" })
+                };
+            }
+            Assert.Equal(HttpMethod.Get, request.Method);
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/products"))
+                return Json(HttpStatusCode.OK, mode == "found" ? posted : WooProduct(product));
+            queries++;
+            Assert.Contains(mode == "rejected" && queries == 2 ? "search=new-title" : "search=original-title",
+                request.RequestUri.Query);
+            return Json(HttpStatusCode.OK, mode == "found" && queries == 2 ? new[] { posted } : Array.Empty<object>());
+        }));
+        if (mode == "timeout") await Assert.ThrowsAsync<HttpRequestException>(() => service.PushAsync(product));
+        else await Assert.ThrowsAsync<WooCommerceRequestException>(() => service.PushAsync(product));
+
+        scope.Db.ChangeTracker.Clear();
+        product = await scope.Db.Products.Include(p => p.WooLink).SingleAsync(p => p.Id == product.Id);
+        product.Name = "new-title";
+        await scope.Db.SaveChangesAsync();
+        if (mode == "rejected")
+        {
+            await service.PushAsync(product);
+            Assert.Equal(ProductSyncState.Synced, product.SyncState);
+        }
+        else
+        {
+            var failure = await Assert.ThrowsAsync<WooCommerceRequestException>(() => service.PushAsync(product));
+            Assert.Equal(mode == "found" ? "woo_fields_mismatch" : "woo_recovery_conflict", failure.ErrorCode);
+            if (mode == "found") Assert.Equal(RemoteProductId, product.WooLink?.WooProductId);
+            else Assert.Null(product.WooLink);
+        }
+        Assert.Equal(2, queries);
+        Assert.Equal(mode == "rejected" ? 2 : 1, posts);
+    }
+
+    [Fact]
+    public async Task PushLinkedProduct_StopsBeforeWritingOverNewerWooPrice()
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Máy kiểm tra giá");
+        product.WooModifiedAtUtc = Revision.AddSeconds(-1);
+        product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
+            Product = product, WooProductId = RemoteProductId };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        var service = scope.CreateService(new StubHandler(request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            var response = JsonSerializer.SerializeToNode(WooProduct(product))!.AsObject();
+            response["regular_price"] = "900";
+            response["price"] = "900";
+            return Json(HttpStatusCode.OK, response);
+        }));
+        var ex = await Assert.ThrowsAsync<WooCommerceRequestException>(() => service.PushAsync(product));
+        Assert.Equal("woo_remote_newer", ex.ErrorCode);
+        Assert.Null(product.WooLink.LastPushedAtUtc);
     }
 
     [Fact]
@@ -209,16 +355,18 @@ public sealed class WooProductCreationTests
         {
             if (request.Method == HttpMethod.Get)
                 return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = "instock",
-                    price = "12000000", sale_price = "12000000", date_created_gmt = product.PublishedAtUtc });
+                    price = "12000000", regular_price = "15000000", sale_price = "12000000",
+                    date_created_gmt = product.PublishedAtUtc, date_modified_gmt = Revision });
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Single(body.RootElement.EnumerateObject());
             Assert.Equal(expected, body.RootElement.GetProperty(key).GetString());
             writes++;
-            return Json(HttpStatusCode.OK, new { id = RemoteProductId });
+            return Json(HttpStatusCode.OK, new { id = RemoteProductId, date_modified_gmt = Revision });
         });
         await scope.CreateService(handler).PushFieldAsync(product, field, CancellationToken.None);
         Assert.Equal(1, writes);
         Assert.NotNull(product.WooLink.LastPushedAtUtc);
+        Assert.Equal(Revision, product.WooModifiedAtUtc);
     }
 
     [Theory]
@@ -250,13 +398,14 @@ public sealed class WooProductCreationTests
         {
             if (request.Method == HttpMethod.Get)
                 return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = wooStock,
+                    price = "0", regular_price = "0", sale_price = "", date_modified_gmt = Revision,
                     date_created_gmt = staleDate ? oldDate : publication.ToUniversalTime() });
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             Assert.Equal(2, body.RootElement.EnumerateObject().Count());
             Assert.Equal(wooStock, body.RootElement.GetProperty("stock_status").GetString());
             Assert.Equal("2024-03-01T17:15:00Z", body.RootElement.GetProperty("date_created_gmt").GetString());
             writes++;
-            return Json(HttpStatusCode.OK, new { id = RemoteProductId });
+            return Json(HttpStatusCode.OK, new { id = RemoteProductId, date_modified_gmt = Revision });
         });
         var controller = new ProductsController(scope.Db, scope.CurrentUser, scope.CreateService(handler));
         Assert.IsType<OkObjectResult>(await controller.QuickUpdate(product.Id,
@@ -348,7 +497,7 @@ public sealed class WooProductCreationTests
             }
             Assert.Equal("outofstock", body.RootElement.GetProperty("stock_status").GetString());
             Assert.Equal("2026-12-01T02:38:00Z", body.RootElement.GetProperty("date_created_gmt").GetString());
-            return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = "outofstock", date_created_gmt = expected });
+            return Json(HttpStatusCode.OK, new { id = RemoteProductId, stock_status = "outofstock", date_created_gmt = expected, date_modified_gmt = Revision });
         });
         if (recovered)
             await scope.CreateService(handler).PushAsync(product);
@@ -409,6 +558,8 @@ public sealed class WooProductCreationTests
                 catalog_visibility = "visible", stock_status = "instock", regular_price = "12500000.00",
                 sale_price = stale ? "9000000" : "", price = stale ? "9000000" : "12500000",
                 short_description = stale ? "Cũ" : "", description = "<p>Acer\nLaptop</p>",
+                slug = "", sku = "", manage_stock = false, tags = Array.Empty<object>(),
+                categories = Array.Empty<object>(), date_created_gmt = Revision, date_modified_gmt = Revision,
                 brands = new[] { new { id = 21, name = "Acer" } },
                 images = stale ? new[] { new { id = 9 } } : []
             });
@@ -475,6 +626,8 @@ public sealed class WooProductCreationTests
             {
                 id = RemoteProductId, name = matched ? product.Name : "Dell 512GB", status = "draft",
                 date_modified_gmt = mode == "newer" ? revision.AddSeconds(1) : revision,
+                slug = "", sku = "", manage_stock = false, tags = Array.Empty<object>(), date_created_gmt = revision,
+                categories = Array.Empty<object>(), brands = Array.Empty<object>(), images = Array.Empty<object>(),
                 catalog_visibility = "visible", stock_status = "instock", regular_price = "12500000",
                 sale_price = "", price = "12500000", description = "<p>Bảo hành<br><img src='a'></p>",
                 short_description = matched ? product.ShortDescription : "SSD 512GB"
@@ -541,6 +694,8 @@ public sealed class WooProductCreationTests
             return Json(HttpStatusCode.OK, new
             {
                 id = RemoteProductId, name = product.Name, status = "draft", date_modified_gmt = revision,
+                slug = "", sku = "", manage_stock = false, tags = Array.Empty<object>(), date_created_gmt = revision,
+                categories = Array.Empty<object>(), brands = Array.Empty<object>(), images = Array.Empty<object>(),
                 catalog_visibility = "visible", stock_status = "instock", regular_price = "4990000",
                 sale_price = "", price = "4990000",
                 description = "<div class=\"img has-hover\" id=\"image_9030\" style=\"width: 100%\">\n" +
@@ -553,6 +708,15 @@ public sealed class WooProductCreationTests
         Assert.Equal(1, reads);
         Assert.Equal(ProductSyncState.Synced, product.SyncState);
         Assert.Equal(original, product.Description);
+    }
+
+    [Fact]
+    public void HtmlComparison_NormalizesOnlySimpleStyleSpacing()
+    {
+        const string html = "<span style='color: #ff0000; font-size: 16px;'>Tiếng Việt [ux_image id=5]</span>";
+        Assert.True(WooProductHtml.Equivalent(html,html.Replace(": ",":").Replace("; ",";")));
+        Assert.False(WooProductHtml.Equivalent(html,html.Replace("color: #ff0000; ","")));
+        Assert.False(WooProductHtml.Equivalent(html,html.Replace("id=5","id=6")));
     }
 
     [Theory]
@@ -655,7 +819,7 @@ public sealed class WooProductCreationTests
             remote["date_modified_gmt"] = revision.AddSeconds(writes > 0 || mode == "newer" ? 1 : 0);
             if (mode == "clear" && writes == 0) remote["description"] = original;
             if (mode is "different" or "newer") remote["description"] = "32 GB";
-            if (mode == "missing") remote.Remove("description");
+            if (mode == "missing" && writes > 0) remote.Remove("description");
             return Json(HttpStatusCode.OK, remote);
         });
         var service = scope.CreateService(handler);
@@ -677,7 +841,7 @@ public sealed class WooProductCreationTests
             Assert.NotEqual(ProductSyncState.Synced, product.SyncState);
         }
         Assert.Equal(mode == "newer" ? 0 : 1, writes);
-        Assert.Equal(mode == "clear" ? 2 : 1, reads);
+        Assert.Equal(mode == "newer" ? 1 : 2, reads);
     }
 
     [Theory]
@@ -818,38 +982,6 @@ public sealed class WooProductCreationTests
     }
 
     [Fact]
-    public async Task Pull_UsesEditableContentAndPreservesFailedAndIncompleteRows()
-    {
-        var fixture = await TestFixture.CreateAsync();
-        if (fixture is null) return;
-        await using var scope = fixture;
-        var product = scope.NewProduct("Bản MTL");
-        product.SyncState = ProductSyncState.Failed;
-        product.Description = "Giữ nguyên";
-        product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
-            Product = product, WooProductId = RemoteProductId };
-        scope.Db.Products.Add(product);
-        await scope.Db.SaveChangesAsync();
-        var handler = new StubHandler(request =>
-        {
-            Assert.Equal(HttpMethod.Get, request.Method);
-            if (request.RequestUri!.AbsolutePath.EndsWith("/categories")) return Json(HttpStatusCode.OK, Array.Empty<object>());
-            Assert.Contains("context=edit", request.RequestUri.Query);
-            return Json(HttpStatusCode.OK, new object[] {
-                new { id = RemoteProductId, name = "Khác", description = "Bản Woo", short_description = "" },
-                new { id = RemoteProductId + 1, name = "Bản đủ", description = "[ux_image id='5']", short_description = "" },
-                new { id = RemoteProductId + 2, name = "Bản thiếu", short_description = "" }
-            });
-        });
-        var result = await scope.CreateService(handler).PullAllAsync();
-        Assert.Equal(1, result.Processed);
-        Assert.Equal(2, result.Errors.Count);
-        scope.Db.ChangeTracker.Clear();
-        Assert.Equal("Giữ nguyên", (await scope.Db.Products.SingleAsync(x => x.Id == product.Id)).Description);
-        Assert.Equal("[ux_image id='5']", (await scope.Db.Products.SingleAsync(x => x.Name == "Bản đủ")).Description);
-    }
-
-    [Fact]
     public async Task PushLinkedProduct_WooErrorIncludesRemoteCodeAndMessage()
     {
         var fixture = await TestFixture.CreateAsync();
@@ -908,7 +1040,12 @@ public sealed class WooProductCreationTests
         short_description = product.ShortDescription ?? "",
         regular_price = "0",
         price = "0",
-        status = "draft",
+        sale_price = "",
+        slug = product.Slug ?? "",
+        sku = "",
+        date_modified_gmt = Revision,
+        brands = Array.Empty<object>(),
+        status = product.Status == ProductStatus.Active ? "publish" : "draft",
         catalog_visibility = product.CatalogVisibility switch
         {
             ProductCatalogVisibility.Catalog => "catalog",

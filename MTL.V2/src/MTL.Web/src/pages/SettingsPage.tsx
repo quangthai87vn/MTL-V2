@@ -1,3 +1,4 @@
+import { openWoo } from '../lib/useWooJobs'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { ZaloSettings } from '../components/ZaloSettings'
 import { PrintSettings } from '../components/StorePrint'
@@ -261,7 +262,7 @@ function WooSettingsForm({onSaved}: {onSaved: () => void}) {
   function submit(event: FormEvent) { event.preventDefault(); saveMutation.mutate() }
 
   return <form className="panel settings-form" onSubmit={submit}>
-    <div className="panel-heading"><div><span className="eyebrow">TÍCH HỢP WEBSITE</span><h2>WooCommerce</h2><p>Credential được mã hóa trước khi lưu vào PostgreSQL.</p></div>{query.data?.credentialsReadable ? <span className="status-badge success"><CheckCircle2 size={14} /> Đã cấu hình</span> : credentialsNeedReset ? <span className="status-badge warning"><AlertTriangle size={14} /> Cần nhập lại khóa</span> : null}</div>
+    <div className="panel-heading"><div><span className="eyebrow">TÍCH HỢP WEBSITE</span><h2>WooCommerce</h2><button type="button" className="secondary-button" onClick={()=>openWoo()}>Lịch sử đồng bộ</button><p>Credential được mã hóa trước khi lưu vào PostgreSQL.</p></div>{query.data?.credentialsReadable ? <span className="status-badge success"><CheckCircle2 size={14} /> Đã cấu hình</span> : credentialsNeedReset ? <span className="status-badge warning"><AlertTriangle size={14} /> Cần nhập lại khóa</span> : null}</div>
     {(saveMutation.isError || testMutation.isError) && <div className="form-alert">{(saveMutation.error ?? testMutation.error)?.message}</div>}
     {credentialsNeedReset && <div className="form-alert">Bộ khóa bảo mật trên máy chủ không khớp với database. Hãy nhập lại đầy đủ Consumer Key và Consumer Secret, hoặc khôi phục bộ khóa Data Protection đã dùng khi xuất database.</div>}
     {query.data?.hasWebhookSecret && !query.data.webhookSecretReadable && <div className="form-alert">Webhook Secret hiện tại cũng không thể giải mã. Hãy nhập lại nếu website đang dùng webhook thời gian thực.</div>}

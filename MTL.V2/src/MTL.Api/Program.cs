@@ -39,6 +39,9 @@ builder.Services.AddHttpClient("ZaloOA", client => client.Timeout = TimeSpan.Fro
 builder.Services.AddHttpClient("RecoveryAgent", client =>
     client.Timeout = TimeSpan.FromSeconds(30));
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSignalR();
+builder.Services.AddHttpClient("WooWorker").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddHostedService<MTL.Api.WooWorker>();
 
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(
@@ -160,6 +163,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+app.MapHub<MTL.Api.Controllers.WooProgressHub>("/api/woo-progress");
 
 if (args is ["import-marketing-preview"])
 {

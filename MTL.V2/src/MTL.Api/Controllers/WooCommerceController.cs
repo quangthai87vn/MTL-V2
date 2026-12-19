@@ -114,17 +114,12 @@ public sealed class WooCommerceController(
     }
 
     [HttpPost("sync/products")]
-    public async Task<ActionResult<WooSyncResult>> PullProducts(CancellationToken cancellationToken)
+    [WooSyncErrors]
+    public Task<IActionResult> PullProducts(CancellationToken cancellationToken, [FromQuery] string mode="full")
     {
-        try
-        {
-            var result = await syncService.PullAllAsync(cancellationToken);
-            return Ok(result);
-        }
-        catch (WooCommerceRequestException exception)
-        {
-            return StatusCode((int)exception.StatusCode, new { message = exception.Message, code = exception.ErrorCode });
-        }
+        if(mode is not ("full" or "quick")) return Task.FromResult<IActionResult>(
+            WooSyncErrorsAttribute.Response(new("WOO_INVALID_MODE","Chọn đồng bộ nhanh hoặc toàn bộ.",400)));
+        return WooJobs.Enqueue(db,currentUser,new WooBatch{Mode=mode},cancellationToken);
     }
 
     private static bool HasCredentials(WooCommerceConnection connection) =>
