@@ -1,0 +1,124 @@
+{
+  "type": "object",
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": [
+        "intake",
+        "supplement",
+        "other"
+      ]
+    },
+    "customerRef": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "modelSpoken": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modelCandidate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reportedIssue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestedWork": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "condition": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accessoriesState": {
+            "type": "string",
+            "enum": [
+              "not_mentioned",
+              "none",
+              "specified",
+              "unclear"
+            ]
+          },
+          "accessories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "excludedAccessories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "modelSpoken",
+          "modelCandidate",
+          "reportedIssue",
+          "requestedWork",
+          "condition",
+          "accessoriesState",
+          "accessories",
+          "excludedAccessories"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "appointmentPhrase": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "financialMention": {
+      "type": "boolean"
+    },
+    "moneyPhrase": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sensitive": {
+      "type": "boolean"
+    },
+    "clarify": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "intent",
+    "customerRef",
+    "devices",
+    "appointmentPhrase",
+    "financialMention",
+    "moneyPhrase",
+    "sensitive",
+    "clarify"
+  ],
+  "additionalProperties": false
+}

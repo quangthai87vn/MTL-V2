@@ -885,7 +885,7 @@ public sealed partial class SalesController(
             };
             db.Customers.Add(customer);
         }
-        else
+        else if (VoiceCommit == null)
         {
             customer.FullName = request.CustomerName.Trim();
             customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
@@ -1231,7 +1231,9 @@ public sealed partial class SalesController(
             await RecognizeSaleRevenueAsync(invoice, invoice.DeliveredAtUtc ?? invoiceDate, financialIdempotencyKey!, cancellationToken);
         if (documentClaim is not null)
             await financialPayments.CompleteDocumentRequestAsync(documentClaim.Id, invoice.Id, cancellationToken);
-        if (bot != null)
+        if (VoiceCommit != null && (!intake || !await VoiceCommit.Complete(db, invoice.Id, cancellationToken)))
+            return Conflict(new { message="Nháp đã thay đổi hoặc hết hạn." });
+        if (bot != null && VoiceCommit?.Zalo != true)
             await bot.Invoice(invoice, invoice.Type == SalesInvoiceType.Repair ? "Intake" : "Sale", cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 

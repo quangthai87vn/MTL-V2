@@ -6,6 +6,7 @@ import { needsSaleDebtApproval, settlementFor } from '../mobile/saleDraft'
 import { pickupNow, pickupUtc, receiptError, useCanBackdateReceipt } from '../lib/pickupTime'
 import { IntakeHistory, MobileLayout } from '../mobile/layout'
 import { accessoryFields, accessoryText, requestText, savedPhotos } from '../mobile/intakeDraft'
+import { useVoice } from './useVoice'
 import { RepairIntake } from '../mobile/RepairIntake'
 import { StoreChoices, type PrintMode } from './StorePrint'
 import { SaleScanner } from './SaleScanner'
@@ -118,7 +119,10 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const canBackdate = useCanBackdateReceipt()
   const access = salePermissions(user?.roles ?? [], hasPermission)
   const parentIntake = useContext(IntakeHistory)
-  const creatingIntake = mobile && !invoiceId && !copyFrom && initialType === 'Repair'
+  const [desktopVoice,setDesktopVoice]=useState(false)
+  const enableVoice=!invoiceId && !copyFrom && initialType==='Repair' && hasPermission('customers.read') && !preset
+  const voiceFeatures=useVoice(enableVoice)
+  const creatingIntake = (mobile||desktopVoice) && !invoiceId && !copyFrom && initialType === 'Repair'
   const [hydrated, setHydrated] = useState('')
   const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
@@ -1165,7 +1169,9 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       !!original.revenueRecognizedAtUtc || !!original.deliveredAtUtc || original.payments.some(pay => pay.isRefund || pay.isScheduled))
     return <>
     <IntakeHistory.Provider value={{Editor:SalesInvoiceDialog, openIds:[...(parentIntake?.openIds ?? []), ...(original ? [original.id] : [])]}}>
-    <RepairIntake
+    <RepairIntake voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText||voiceFeatures.data?.zaloVoice))}
+    startVoice={desktopVoice||new URLSearchParams(location.hash.split('?')[1]).has('voice')}
+    setDue={value=>setExpectedReturnAt(toDateTimeLocal(new Date(value)))}
     original={original} readOnly={readOnly} notesOnly={notesOnly} quoteLocked={quoteLocked}
     lockedMachines={adjusting ? [] : savedMachines.filter(m => deliveredIds.has(m.id) || m.status === 'Stopped' || m.status === 'Cancelled').map(m => m.id)}
     canAddMachine={!quoteLocked && !allHandedOver}
@@ -1289,6 +1295,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
         <div>
+          {enableVoice&&voiceFeatures.data?.pwa&&<button type="button" className="secondary-button" onClick={()=>{if(!dirty.current)setDesktopVoice(true);else window.alert("Đã có dữ liệu. Hãy hoàn tất phiếu đang nhập.")}}>Nhận máy bằng giọng nói</button>}
           {administrator&&saved&&<button type="button" className="secondary-button" disabled={progressBusy||createMutation.isPending} onClick={()=>{
             if(dirty.current){window.alert('Hãy lưu các thay đổi đang nhập trước khi điều chỉnh trạng thái.');return}
             showRevision(true)

@@ -98,6 +98,9 @@ public static class PrintForms
             handover ? "PHIẾU BÀN GIAO" :
             machines.Count == 0 || machines.All(m => m.Status == RepairStatus.Received) ? "PHIẾU TIẾP NHẬN" :
             machines.All(m => m.Status.ToString() is "Diagnosing" or "Quoted" or "AwaitingCustomerApproval" or "Repairing" or "InProgress" or "AwaitingParts") ? "PHIẾU BÁO GIÁ" : "PHIẾU SỬA CHỮA";
+        var intakeBill = kind == "bill" && title == "PHIẾU TIẾP NHẬN";
+        var noQuote = intakeBill && invoice.TotalAmount == 0 && invoice.PaidAmount == 0 &&
+            machines.All(m => m.Services.Count == 0 && m.EstimatedCost == 0) && invoice.Lines.All(l=>l.Sku=="DICH-VU-SUA-CHUA");
         var titleIndex = rows.Count;
         Add(title, "title");
         Add(handover ? invoice.Number : invoice.Number + " · " + Date(invoice.InvoiceDateUtc), "center");
@@ -123,7 +126,13 @@ public static class PrintForms
                 Add(handover ? $"Máy {i + 1} · {machine.DeviceModel}" : machine.DeviceModel, "bold");
                 if (handover)
                     foreach (var fact in HandoverFacts(machine)) Add(fact);
-                if (machine.Services.Count == 0) Add(ServiceName(machine), "body", Money(machine.EstimatedCost));
+                if (intakeBill)
+                {
+                    if (!string.IsNullOrWhiteSpace(machine.CustomerRequest)) Add("Khách báo: " + machine.CustomerRequest);
+                    Add("Phụ kiện: " + (string.IsNullOrWhiteSpace(machine.Accessories) ? "Chưa ghi nhận" : machine.Accessories));
+                    if (!string.IsNullOrWhiteSpace(machine.DeviceCondition)) Add("Ngoại trạng: " + machine.DeviceCondition);
+                }
+                if (!noQuote && machine.Services.Count == 0) Add(ServiceName(machine), "body", Money(machine.EstimatedCost));
                 foreach (var service in machine.Services)
                 {
                     Add(service.Name, "body", Money(service.Amount));
@@ -148,6 +157,7 @@ public static class PrintForms
             foreach (var amount in model.Amounts)
                 Add(amount.Label, amount.Style switch { "total" => "heading", "due" => "bold", _ => "body" }, amount.Value);
         }
+        else if (noQuote) Add("Chưa báo giá · Chưa thu", "bold");
         else
         {
             Add("Tổng cộng", "heading", Money(invoice.TotalAmount));

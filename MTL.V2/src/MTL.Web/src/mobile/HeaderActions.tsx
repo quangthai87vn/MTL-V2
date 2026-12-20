@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
+import { Mic, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
 import { ScanDialog } from '../components/SaleScanner'
 import { api } from '../lib/api'
+import { useVoice } from '../components/useVoice'
 import type { Launch } from './layout'
 
 const actions = [
@@ -21,6 +22,7 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const canScan = permissions.includes('sales.read') || permissions.includes('products.read')
+  const voice=useVoice(['sales.manage','sales.read','customers.read'].every(p=>permissions.includes(p)))
   const options = actions.filter(([area]) => permissions.includes(area+'.read') && permissions.includes(area+'.manage'))
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => {
@@ -62,6 +64,7 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
       onCancel={close} onClick={e=>{if(e.target === dialog.current) close()}}>
       <section>
         <header><h3>{panel === 'create' ? 'Tạo nhanh' : 'Quét mã'}</h3><button aria-label="Đóng" onClick={close}><X/></button></header>
+        {panel==='create' && voice.data?.pwa && <button onClick={()=>go('/sales?voice=new',{create:'Repair'})}><Mic size={21}/>Nhận máy bằng giọng nói</button>}
         {panel === 'create' ? options.map(([area,create,label,Icon])=>
           <button key={create} onClick={()=>go(area === 'tradeins' ? '/trade-ins' : '/'+area, {create})}><Icon size={21}/>{label}</button>)
         : panel === 'loading' ? <p role="status">Đang tra cứu…</p>

@@ -28,4 +28,9 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Voice/Contract/instructions.vi.txt" WithCulture="false" />
+    <EmbeddedResource Include="Voice/Contract/intake.schema.json" />
+    <Content Update="Voice/Contract/*.json" CopyToPublishDirectory="Never" />
+  </ItemGroup>
 </Project>

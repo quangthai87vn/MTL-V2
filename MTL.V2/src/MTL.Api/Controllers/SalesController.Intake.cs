@@ -13,6 +13,8 @@ public sealed partial class SalesController
 {
     // The core writer already claims this scope. For legacy installations only, record
     // the same document receipt inside the invoice transaction, without posting money.
+    internal MTL.Api.Voice.VoiceCommit? VoiceCommit { get; set; }
+
     private const string IntakeScope = "document:sales-create";
     private static bool IsIntake(string? key) => key?.StartsWith("intake-", StringComparison.Ordinal) == true
         && Guid.TryParseExact(key[7..], "D", out _);

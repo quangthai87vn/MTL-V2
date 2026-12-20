@@ -2530,6 +2530,34 @@ namespace MTL.Infrastructure.Persistence.Migrations
                     b.ToTable("StaffBots");
                 });
 
+            modelBuilder.Entity("MTL.Domain.Integrations.VoiceRecord", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("CompanyId").HasColumnType("uuid");
+                    b.Property<Guid>("Actor").HasColumnType("uuid");
+                    b.Property<Guid>("Destination").HasColumnType("uuid");
+                    b.Property<Guid>("LinkVersion").HasColumnType("uuid");
+                    b.Property<Guid>("Version").IsConcurrencyToken().HasColumnType("uuid");
+                    b.Property<Guid?>("InvoiceId").HasColumnType("uuid");
+                    b.Property<Guid?>("PrintId").HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("Created").HasColumnType("timestamp with time zone");
+                    b.Property<DateTimeOffset?>("Expires").HasColumnType("timestamp with time zone");
+                    b.Property<decimal>("Cost").HasPrecision(18,9).HasColumnType("numeric(18,9)");
+                    b.Property<long>("ElapsedMs").HasColumnType("bigint");
+                    b.Property<int>("Seconds").HasColumnType("integer");
+                    b.Property<int>("InputTokens").HasColumnType("integer");
+                    b.Property<int>("OutputTokens").HasColumnType("integer");
+                    b.Property<string>("Kind").IsRequired().HasColumnType("text");
+                    b.Property<string>("Key").IsRequired().HasColumnType("text");
+                    b.Property<string>("Channel").IsRequired().HasColumnType("text");
+                    b.Property<string>("State").IsRequired().HasColumnType("text");
+                    b.Property<string>("Payload").IsRequired().HasColumnType("text");
+                    b.Property<string>("Model").IsRequired().HasColumnType("text");
+                    b.HasKey("Id");
+                    b.HasIndex("CompanyId","Kind","Key").IsUnique();
+                    b.ToTable("VoiceRecords");
+                });
+
             modelBuilder.Entity("MTL.Domain.Integrations.BotMessage", b =>
                 {
                     b.Property<long>("Id").ValueGeneratedOnAdd().HasColumnType("bigint");

@@ -15,10 +15,12 @@ import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { IntakeCustomer, Initials, type Client, type Selected } from './IntakeCustomer'
 import { IntakePhotos } from './IntakePhotos'
 import { accessoryText, requestText, machineError, tokens, toggleToken, uploadsFor, type Photos, type Upload } from './intakeDraft'
+import { VoicePanel } from '../components/VoicePanel'
 import './repairIntake.css'
 
 type Device = RepairDeviceDraft
 type Props = {
+  voiceAllowed:boolean; startVoice:boolean; setDue:(value:string)=>void
   original?: SalesInvoiceDetails; initialPhotos: Photos
   quoteLocked: boolean; lockedMachines:string[]; canAddMachine:boolean
   canChangeCustomer:boolean; canSearch:boolean; readOnly:boolean; notesOnly:boolean
@@ -185,6 +187,8 @@ type Question = { text: string; detail: string; accept: string; action: () => vo
 
 export function RepairIntake(p: Props) {
   const updating = !!p.original
+  const [voiceInvoice,voiceSaved]=useState<SalesInvoiceDetails>()
+  const [voice,toggleVoice]=useState(!updating && p.startVoice)
   const [step, setStep] = useState(updating ? 5 : 1)
   const [review, setReview] = useState(updating)
   const [initial] = useState(() => groups(p,p.initialPhotos))
@@ -223,6 +227,9 @@ export function RepairIntake(p: Props) {
   const hasOffers = p.discounts.length > 0
   const voucherNotice = !updating && p.discounts.some(d => d.voucherCode)
     ? 'Khi đổi số tiền hoặc giỏ hàng, cần nhập lại voucher ở bước 4.' : ''
+  const voiceAvailable=!updating && p.voiceAllowed && step===1 && !hasItems && !files.length && p.devices.length===1 &&
+    !current.deviceModel && !current.serialNumber && !current.customerRequest && !current.deviceCondition &&
+    !accessoryText(current) && !requestText(current) && !current.services.length && !p.notes && !p.printNotes && !p.paid && !p.pendingLine && !p.pendingOffer
   const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
 
   function visit(value: number, key?: string) {
@@ -242,8 +249,9 @@ export function RepairIntake(p: Props) {
   }
   function close() {
     if (waiting) return
+    if (voiceInvoice) return p.onFinish(voiceInvoice,'close')
     if (saved) return finish('close')
-    if (changed || unknown) ask({
+    if (changed || unknown || voiceAvailable && voice) ask({
       text:updating ? 'Bỏ thay đổi?' : 'Bỏ phiếu đang nhập?', detail: unknown ? 'Chưa rõ kết quả lưu. Kiểm tra danh sách hóa đơn trước khi lập phiếu khác.' : 'Dữ liệu và ảnh chưa lưu sẽ bị bỏ.',
       accept:updating ? 'Bỏ thay đổi' : 'Bỏ phiếu', action:p.onClose,
     })
@@ -435,7 +443,7 @@ export function RepairIntake(p: Props) {
       <div className="ri-frame" inert={overlay}>
         <header className="ri-head">
           {!saved && <button aria-label="Quay lại" disabled={waiting} onClick={back}><ArrowLeft/></button>}
-          <h1>{saved ? 'Phiếu tiếp nhận' : titles[step-1]}</h1>
+          <h1>{saved ? 'Phiếu tiếp nhận' : voiceAvailable && voice ? 'Tiếp nhận nhanh' : titles[step-1]}</h1>
           {!saved && <span>Bước {step}/5</span>}
           <button aria-label="Đóng phiếu" disabled={waiting} onClick={close}><X/></button>
           {!saved && <progress max={5} value={step} aria-label="Tiến trình tiếp nhận"/>}
@@ -473,7 +481,19 @@ export function RepairIntake(p: Props) {
           {step === 1 && (!updating || changing) && p.customer.phone && phone !== p.customer.phone && <button className="ri-outline" onClick={() => {
             setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name); if (editing) summary(true); else visit(2)
           }}>Giữ khách hiện tại · {p.customer.name}</button>}
-          {step === 1 && (!updating || changing) && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
+          {voiceAvailable && <VoicePanel phone={phone} open={voice} toggle={toggleVoice}
+            saved={voiceSaved} finish={async id=>p.onFinish(await api.get<SalesInvoiceDetails>('/api/sales/'+id),'view')}
+            apply={async d=>{
+              const value:Selected=d.customerId?await api.get<CustomerLookup>('/api/customers/lookup?phone='+encodeURIComponent(d.phone)+'&customerId='+d.customerId):{phone:d.phone,fullName:d.name}
+              const devices=d.devices.map(m=>({...p.newDevice(),key:m.id,deviceModel:m.model,customerRequest:m.issue,
+                accessories:m.accessories,deviceCondition:m.condition,serialNumber:m.serial??''}))
+              await api.post('/api/voice/drafts/'+d.id+'/cancel',d.version)
+              setPhone(d.phone);setName(value.id?'':d.name);mark(true)
+              if(d.appointment)p.setDue(d.appointment)
+              if(devices.length)p.setDevices(devices)
+              if(value.fullName&&value.phone){p.selectCustomer(value);visit(2,devices[0]?.key)}
+            }}/>}
+          {step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
             setPhone={s => { setPhone(s); setError(''); if (p.customer.id) setName('') }}/>}
           {step === 2 && <>
             {p.devices.map((d,i) => d.key !== current.key

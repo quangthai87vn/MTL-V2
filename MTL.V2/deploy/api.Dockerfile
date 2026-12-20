@@ -25,7 +25,7 @@ RUN dotnet publish src/MTL.Api/MTL.Api.csproj -c Release -o /app/publish --no-re
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl fonts-liberation2 \
+    && apt-get install -y --no-install-recommends curl fonts-liberation2 ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /keys /app/repair-photos \
     && chown -R app:app /app /keys

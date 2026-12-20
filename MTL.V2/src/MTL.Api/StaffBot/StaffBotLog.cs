@@ -41,6 +41,7 @@ public sealed partial class StaffBotController
     {
         var m = await Messages.AsNoTracking().SingleOrDefaultAsync(j => j.Id == id, ct);
         if (m == null) return NotFound();
+        if(m.Kind=="Assistant")return Ok(new {text="Phản hồi trợ lý tiếp nhận. Nội dung tạm đã được ẩn.",canRetry=false});
         var b = await db.StaffBots.AsNoTracking().SingleAsync(ct);
         try
         {
@@ -55,6 +56,7 @@ public sealed partial class StaffBotController
     {
         var m = await Messages.SingleOrDefaultAsync(j => j.Id == id, ct);
         if (m == null) return NotFound();
+        if(m.Kind=="Assistant")return Conflict(new {message="Không gửi lại lệnh hoặc nháp đã xử lý."});
         if (m.Status is not ("Failed" or "Unverified" or "Pending" or "RetryScheduled"))
             return Conflict(new { message = "Bản tin đã xử lý hoặc đang gửi. Kiểm tra lại nhật ký." });
         if (operation == "cancel")

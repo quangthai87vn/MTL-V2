@@ -1,0 +1,49 @@
+# MTL AI Assistant · Nhận máy bằng giọng nói
+
+## Phạm vi
+
+Phiếu tiếp nhận mới trên Web/PWA và lệnh trong nhóm Zalo đã ghép dùng cùng một bản nháp trên API. Từng máy có ID riêng. Chỉ khi nhân viên xác nhận, API mới gọi luồng tạo phiếu sửa chữa hiện có. Trạng thái ban đầu là tiếp nhận, chưa báo giá, chưa thu. Nội dung đề cập đến tiền phải được kiểm tra trong phiếu 5 bước. Không thêm bút toán, dịch vụ, giá bán, tiền cọc hay thao tác kho từ đầu ra của AI.
+
+Các cờ tắt mặc định. Không cần thay Print Agent nếu trạm hiện tại đã hỗ trợ bill PNG do máy chủ dựng.
+
+## Chuẩn bị trên bản thử nghiệm
+
+1. Sao lưu PostgreSQL và bộ khóa ASP.NET Data Protection. Kiểm tra thư mục khóa tồn tại bền vững, chỉ tài khoản API đọc được. Migration `20261219152000_VoiceIntake` tạo bảng mới VoiceRecords. API dùng FFmpeg trong image. Khi chạy API trực tiếp, cài FFmpeg và kiểm tra trên PATH của tài khoản dịch vụ.
+2. Chủ cửa hàng tạo project riêng tại [OpenAI Platform](https://platform.openai.com/api-keys). Kiểm tra Billing và quyền đọc model, chép lời và Responses của project. Tạo khóa máy chủ, giới hạn quyền phù hợp. Không dán vào Zalo, chat, tệp Git, cấu hình frontend hoặc lệnh có lưu lịch sử.
+3. Trong secret store hoặc tệp .env riêng được bảo vệ của máy chạy Compose, đặt OPENAI_API_KEY. Trường VOICE_CDN_HOSTS chỉ cần cho thoại Zalo. Nhập tên máy chủ CDN đã xác minh, cách nhau bằng dấu phẩy, không dùng ký tự đại diện, giao thức, đường dẫn hoặc URL có chữ ký. Không lấy tên miền từ một tin nhắn do người dùng gửi. Hai biến chỉ truyền vào API. Tạo lại container API sau khi đổi biến. Không chạy lệnh hiển thị toàn bộ biến môi trường để kiểm tra.
+4. Đăng nhập quản trị viên, vào **Cấu hình → MTL AI Assistant** (đường dẫn `/settings?tab=ai`). Xác minh trạng thái khóa. Kiểm tra model chép và phân tích. Chỉ chọn model project đã được cấp. Đối chiếu giá thực tại [OpenAI Pricing](https://openai.com/api/pricing/) sau mỗi lần đổi model. Đơn giá trong ứng dụng là tham số dự toán, không tự cập nhật.
+5. Lưu rồi bấm **Kiểm tra kết nối** để tra khả năng truy cập hai model. Việc này chưa kiểm tra xử lý âm thanh. **Thử nhận dạng** cần quản trị viên chọn một tệp giả và xác nhận dùng API thật. Nút này không lưu phiếu hay gửi lệnh in. Đối chiếu với [Usage](https://platform.openai.com/usage). Không bật thanh toán hay mua tín dụng tự động từ MTL.
+6. Bật PWA trước. Kiểm tra bản xem trước, tên máy in bill, quyền người vận hành và trạng thái trạm. Chỉ bật **Cho phép in trực tiếp sau xác nhận** khi muốn bỏ bước xem trước. Bật riêng chữ hoặc thoại Zalo sau khi kiểm tra nhóm và quyền. Dùng trình duyệt HTTPS hoặc localhost để xin quyền micro.
+
+## Tại quầy
+
+Chọn **+ → Nhận máy bằng giọng nói** hoặc vào phiếu tiếp nhận mới. Nhập SĐT hoặc mã KH vào ô riêng. Chạm Ghi âm, nói rồi Dừng. Có thể dùng ô mô tả nếu không cấp quyền micro. Mẫu giả để thử với hồ sơ thử nghiệm đã có trong công ty
+
+> Nhận Asus A540L không lên nguồn có sạc. Máy thứ hai Lenovo G40-70 chạy chậm không đem sạc. Hẹn mai bốn giờ chiều. Chưa báo giá.
+
+Đối chiếu từng máy, phụ kiện, lỗi, ngoại trạng và hẹn trả theo giờ Việt Nam. Chọn Sửa thông tin để tra lại khách, sửa các trường hoặc xác nhận trường cần kiểm tra. Mã KH hoặc số điện thoại tra thêm sau khi nói không cần gọi AI lại. Khách mới cần quyền quản lý khách hàng và xác nhận. Không sửa tên hồ sơ đã có. Dùng **Bổ sung ảnh · Mở phiếu 5 bước** khi cần thêm ảnh, dịch vụ, điều chỉnh số máy, tiền hoặc thông tin thiếu. Sau khi chuyển, nháp nhanh không còn nhận lệnh lưu.
+
+**Lưu và in bill** chốt một phiếu và một ý định in cùng giao dịch. **Lưu không in** không tạo việc in. Khi tắt in trực tiếp, PWA mở xem trước sau khi lưu. Nếu mạng mất lúc lưu, giữ nguyên màn hình, dùng kiểm tra kết quả trước khi tạo phiếu khác. Khi trạm ngoại tuyến, phiếu vẫn tồn tại. Mở phiếu đã lưu để in lại có xác nhận. Nếu trạm đã nhận hoặc trạng thái không rõ, kiểm tra máy trước khi gửi lại. Spooled nghĩa là Windows đã nhận vào hàng đợi.
+
+## Zalo
+
+Dùng webhook Zalo Bot hiện có. Không thay URL và không bật getUpdates song song. Mỗi nhân viên cần tài khoản MTL còn hiệu lực có quyền xem khách, xem và quản lý bán hàng. Nhân viên mở phần liên kết Zalo trên màn hình nhận máy, lấy mã một lần và gửi trong nhóm đã ghép. Quản trị viên đối chiếu người gửi trong nhóm rồi duyệt tại Cấu hình. Có thể thu hồi tại đây. Không ghép bằng tên hiển thị.
+
+| Tin nhắn ví dụ | Kết quả |
+|---|---|
+| @Bot LIÊN KẾT mã-vừa-nhận | Yêu cầu duyệt trong 5 phút |
+| @Bot NHẬN KH004142 Dell Latitude 5490 mất nguồn, có sạc | Nháp từ chữ |
+| @Bot NHẬN | Mở phiên 100 giây. Dùng Trả lời tin của Bot bằng ghi âm |
+| SỬA 12345 máy thứ hai không mang sạc | Phân tích lại và đổi mã |
+| IN 12345 | Xác nhận và in trực tiếp nếu đủ điều kiện |
+| LƯU 12345 | Chỉ lưu |
+| HỦY 12345 | Hủy nháp |
+
+Thay @Bot bằng đề cập Bot thật và 12345 bằng mã đang hiển thị. Trả lời bằng chữ trong 5 phút, đúng nhân viên và nhóm. Tin thoại không được dùng làm lệnh chốt. Nếu thiếu dữ liệu, đăng nhập PWA và tiếp tục từ liên kết khi đã bật chia sẻ liên kết. Sau khi chuyển sang PWA, mã cũ mất hiệu lực. Nếu Zalo không chuyển sự kiện thoại, dùng micro bàn phím gửi chữ hoặc ghi trực tiếp trên PWA. Kiểm tra iPhone và Android với nhóm thử trước khi triển khai. Phiên đối chiếu người gửi, nhóm và thời gian, không dựa vào một trường reply ID chưa xác minh.
+
+## Bảo mật, ngân sách và khôi phục
+
+- Âm thanh gốc phải đi qua OpenAI để chép lời. Ưu tiên mã khách nhập riêng. Không đọc mật khẩu, số thẻ, số căn cước hoặc bí mật vào micro. Backend che các mẫu nhận diện được trước khi gửi chữ phân tích. Không có bộ lọc nào bảo đảm nhận ra toàn bộ tên riêng trong câu tự do.
+- Không lưu tệp audio trong kho ảnh. Tệp được giải mã trong bộ nhớ, nghe lại ở trình duyệt trong phiên. Giới hạn 8 MiB và tối đa 60 giây. URL tạm và nội dung sự kiện hợp lệ được bảo vệ bằng Data Protection. Dữ liệu nháp PWA hết hạn 30 phút, Zalo 5 phút. Hủy hoặc chốt xóa nội dung nháp. Số liệu sử dụng và ID giao dịch phục vụ đối soát. Không ghi API key vào cơ sở dữ liệu.
+- Ngân sách gợi ý 5 USD mỗi tháng theo giờ Việt Nam, cảnh báo từ 80%. Đặt 0 để ngừng yêu cầu tính phí. Dự toán chép theo thời lượng và phân tích theo token. Nếu không chắc nhà cung cấp đã xử lý, giữ phần dự toán để tránh vượt hạn mức. Mức này không đại diện số dư hay hóa đơn nhà cung cấp.
+- Khi có lỗi, tắt cờ từng kênh và dùng biểu mẫu thường. Đối soát phiếu và lệnh in đang chờ trước khi quay về image API/Web trước đó. Giữ bảng bổ sung và khóa bảo vệ để tránh mất lịch sử. Không hạ database hay khôi phục đè hóa đơn đã phát sinh. Nếu nghi lộ khóa, thu hồi khóa trên OpenAI, thay secret và tạo lại API.

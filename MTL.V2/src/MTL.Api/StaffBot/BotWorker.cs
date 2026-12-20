@@ -41,7 +41,11 @@ public sealed class BotSender(AppDbContext db, ZaloBotApi api, IDataProtectionPr
 
         var b = await db.StaffBots.IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(x => x.CompanyId == job.CompanyId, ct);
-        if (!CanSend(b, job))
+        if (!CanSend(b, job) || job.Kind=="Assistant" && (job.Created < DateTimeOffset.UtcNow.AddMinutes(-5) ||
+            !await db.VoiceRecords.IgnoreQueryFilters().AnyAsync(r=>r.CompanyId==job.CompanyId &&
+                r.Id==job.DocumentId && r.Destination==job.Destination &&
+                db.VoiceRecords.IgnoreQueryFilters().Any(l=>l.CompanyId==r.CompanyId && l.State=="Active" &&
+                    l.Kind=="Link" && l.Version==r.LinkVersion && l.Actor==r.Actor && l.Destination==r.Destination),ct)))
         {
             job.Status = "Cancelled";
             job.Detail = "Cấu hình đã tắt hoặc thay đổi nhóm.";
@@ -73,6 +77,7 @@ public sealed class BotSender(AppDbContext db, ZaloBotApi api, IDataProtectionPr
             job.Error = "ZALO_DELIVERY_UNVERIFIED";
             job.Detail = "Kiểm tra bộ khóa bảo vệ, nhật ký trạm và nhóm trước khi gửi lại.";
         }
+        if(job.Kind=="Assistant" && job.Status!="RetryScheduled")job.Payload="";
         await using var finish = await db.Database.BeginTransactionAsync(CancellationToken.None);
         if (job.Status == "Sent" && job.Kind == "Test")
             await db.StaffBots.IgnoreQueryFilters().Where(x => x.CompanyId == b.CompanyId && x.Destination == job.Destination)
@@ -90,13 +95,14 @@ public sealed class BotSender(AppDbContext db, ZaloBotApi api, IDataProtectionPr
 
     public static bool CanSend(Config b, BotMessage j) => b.CompanyId == j.CompanyId &&
         b.Destination == j.Destination && b.Connected && b.Groups && b.Chat != null &&
-        (j.Kind == "Test" || b.Enabled && b.Tested && b.Options.Allows(j.Kind));
+        (j.Kind == "Test" || b.Enabled && b.Tested && (j.Kind == "Assistant" || b.Options.Allows(j.Kind)));
 
     public static string Text(BotMessage job, Config b, IDataProtectionProvider keys)
     {
         if (job.Kind == "Test")
             return $"✅ KẾT NỐI THÀNH CÔNG\n\n🏢 {job.GroupName.ToUpperInvariant()}\n🤖 {b.Name}\n🔔 Hệ thống thông báo nội bộ đã sẵn sàng.";
         var raw = BotOutbox.PayloadKey(keys, b.CompanyId).Unprotect(job.Payload);
+        if (job.Kind == "Assistant") return raw;
         if (job.Kind == "Daily")
             return JsonSerializer.Deserialize<DailyReport>(raw)!.Render(b.Options.Money);
         var saved = JsonSerializer.Deserialize<BotPayload>(raw)!;

@@ -52,6 +52,7 @@ builder.Services.AddHttpClient<MTL.Api.StaffBot.ZaloBotApi>(client =>
 builder.Services.AddScoped<MTL.Api.StaffBot.BotOutbox>();
 builder.Services.AddScoped<MTL.Api.StaffBot.BotSender>();
 builder.Services.AddHostedService<MTL.Api.StaffBot.BotWorker>();
+MTL.Api.Voice.VoiceSetup.Add(builder.Services);
 
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(

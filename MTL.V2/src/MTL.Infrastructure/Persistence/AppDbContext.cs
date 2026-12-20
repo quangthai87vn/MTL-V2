@@ -25,6 +25,7 @@ public sealed class AppDbContext(
     public DbSet<MarketingEntry> MarketingEntries => Set<MarketingEntry>();
     public DbSet<Company> Companies => Set<Company>();
     public DbSet<ZaloConnection> ZaloConnections => Set<ZaloConnection>();
+    public DbSet<VoiceRecord> VoiceRecords => Set<VoiceRecord>();
     public DbSet<StaffBot> StaffBots => Set<StaffBot>();
     public DbSet<BotMessage> BotMessages => Set<BotMessage>();
     public DbSet<ZaloOrderNotification> ZaloOrderNotifications => Set<ZaloOrderNotification>();
@@ -87,6 +88,13 @@ public sealed class AppDbContext(
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<VoiceRecord>(e =>
+        {
+            e.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.Property(x => x.Cost).HasPrecision(18,9);
+            e.HasIndex(x => new { x.CompanyId, x.Kind, x.Key }).IsUnique();
+        });
         builder.Entity<StaffBot>(e =>
         {
             e.HasKey(x => x.CompanyId);

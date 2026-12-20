@@ -222,6 +222,11 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
         var b = await db.StaffBots.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Hook == hook, ct);
         if (b == null || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(header.ToString()),
             Encoding.UTF8.GetBytes(BotSecrets.Open(keys, b).Secret))) return Unauthorized();
+        if (b.Chat != null && b.Code == null && b.Enabled && HttpContext.RequestServices?.GetService<MTL.Api.Voice.Wake>() is {} signal)
+        {
+            await MTL.Api.Voice.VoiceService.Accept(db, keys, b, body, HttpContext.RequestServices, signal, ct);
+            return Ok();
+        }
         if (b.Code == null || b.Expires is null || b.Expires <= DateTimeOffset.UtcNow ||
             Field(body,"event_name") != "message.text.received" || !body.TryGetProperty("message", out var m) ||
             m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("chat", out var chat) ||

@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.43 · 20/12/2026
+
+- Thêm MTL AI Assistant để tạo nháp tiếp nhận nhiều máy từ ghi âm Web/PWA hoặc tin nhắn chữ, thoại của nhân viên trong nhóm Zalo. Nhân viên xác nhận trước khi lưu phiếu và in bill 80 mm.
+- Cấu hình model, kiểm tra kết nối, theo dõi chi phí và giới hạn ngân sách. Khóa OpenAI chỉ đặt trên máy chủ. Các kênh mặc định tắt.
+
 ## 0.1.42 · 19/12/2026
 
 - Thêm lịch tổng kết cuối ngày cho nhóm Zalo đã xác nhận. Quản trị viên có thể bật tắt, chọn giờ Việt Nam (mặc định 21:00), xem mẫu và kiểm tra nhật ký.

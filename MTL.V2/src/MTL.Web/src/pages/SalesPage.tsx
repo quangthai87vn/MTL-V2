@@ -205,7 +205,7 @@ export function SalesPage() {
     launch && 'invoice' in launch ? { id: launch.invoice } : linkedId ? { id: linkedId } : null)
   const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(
     launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')
-      ? launch.create : null)
+      ? launch.create : new URLSearchParams(reportLocation.search).has('voice') && hasPermission('sales.manage') ? 'Repair' : null)
   const [showManagement, setShowManagement] = useState(false)
   const [activeInvoice, setDocument] = useState<{
     id: string
