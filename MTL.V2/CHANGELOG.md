@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.44 · 20/12/2026
+
+- Quản trị viên có thể kiểm tra, thay và gỡ khóa OpenAI trong MTL AI Assistant. Khóa được mã hóa theo công ty và lưu trong volume riêng của API.
+- Thêm chế độ nhận chữ qua nhóm Zalo, hướng dẫn micro bàn phím và lệnh MẪU. Hỗ trợ dấu câu, mã khách tách nhóm và xác nhận in bill bằng mã nháp.
+
 ## 0.1.43 · 20/12/2026
 
 - Thêm MTL AI Assistant để tạo nháp tiếp nhận nhiều máy từ ghi âm Web/PWA hoặc tin nhắn chữ, thoại của nhân viên trong nhóm Zalo. Nhân viên xác nhận trước khi lưu phiếu và in bill 80 mm.

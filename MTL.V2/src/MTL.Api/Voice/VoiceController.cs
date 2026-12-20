@@ -36,7 +36,9 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
             select new{r.Id,r.Version,r.State,u.FullName,r.Created,tag=r.Key.Substring(0,6)}).ToListAsync(ct);
         var options=await voice.Options(ct);
         var spent=usage.Sum(r=>r.Cost);
-        return Ok(new {options,voice.HasKey,voice.HasCdn,links,spent,warning=spent>=options.Budget*0.8m,
+        var group=await db.StaffBots.AsNoTracking().Where(b=>b.Enabled && b.Connected && b.Tested &&
+            b.Groups && b.Chat!=null).Select(b=>b.GroupName??"Nhóm đã kết nối").SingleOrDefaultAsync(ct);
+        return Ok(new {options,group,voice.HasKey,voice.HasSavedKey,voice.HasServerKey,voice.HasCdn,links,spent,warning=spent>=options.Budget*0.8m,
             tests=usage.Where(u=>u.Channel=="Test").OrderByDescending(r=>r.Created).DistinctBy(r=>r.Model),
             usage=usage.GroupBy(r=>new{day=DateOnly.FromDateTime(r.Created.AddHours(7).Date),r.Channel,r.Model})
                 .OrderByDescending(g=>g.Key.day).Select(g=>new{g.Key.day,g.Key.Channel,g.Key.Model,calls=g.Count(),
@@ -55,6 +57,22 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         await db.SaveChangesAsync(ct);
         return Ok(options);
     }
+    public sealed class KeyInput { public string? ApiKey { get; init; } }
+
+    [HttpPut("key"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage),RequestSizeLimit(2048)]
+    public async Task<IActionResult> SetKey([FromBody] KeyInput input,CancellationToken ct)
+    {
+        await voice.SaveKey(input.ApiKey,ct);
+        return NoContent();
+    }
+
+    [HttpDelete("key"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage)]
+    public IActionResult RemoveKey()
+    {
+        voice.DeleteKey();
+        return NoContent();
+    }
+
     [HttpPost("check"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage)]
     public async Task<IActionResult> Check(CancellationToken ct)
     {

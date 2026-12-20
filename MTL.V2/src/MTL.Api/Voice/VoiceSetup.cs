@@ -87,7 +87,6 @@ public sealed partial class VoiceService(AppDbContext db, ICurrentUser user, IDa
 {
     public Guid Company => user.CompanyId ?? throw new UnauthorizedAccessException();
     public Guid Actor => user.UserId ?? throw new UnauthorizedAccessException();
-    public bool HasKey => !string.IsNullOrWhiteSpace(config["OPENAI_API_KEY"]);
     public bool HasCdn => !string.IsNullOrWhiteSpace(config["Voice:CdnHosts"]);
     public static DateTimeOffset Now => DateTimeOffset.UtcNow;
     public static DateTimeOffset Month => new DateTimeOffset(Now.ToOffset(TimeSpan.FromHours(7)).Date.AddDays(

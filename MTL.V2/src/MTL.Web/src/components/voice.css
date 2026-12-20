@@ -22,3 +22,9 @@
 .voice-box.voice-settings{gap:20px;padding:clamp(14px,3vw,28px)}
 [data-theme=dark] .voice-box,.dark .voice-box{--paper:#192231;--ink:#f4f6fa;--muted:#c6cdd9;--line:#404c60;--soft:#273447;color-scheme:dark}
 [data-theme=dark] .voice-box .voice-row b,.dark .voice-box .voice-row b{color:#ff98a6}
+
+.voice-box.voice-box .zalo-keyboard{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:14px;gap:8px}
+.voice-box .zalo-keyboard :is(summary,b){color:var(--brand);font-weight:650;font-size:14px}
+.voice-box .zalo-keyboard blockquote{margin:10px 0;padding:10px 12px;background:var(--paper);border-inline-start:3px solid var(--brand);font-size:15px}
+.voice-box .zalo-keyboard ul{padding-inline-start:20px;font-size:14px;line-height:1.6;margin:8px 0}
+.voice-box .zalo-keyboard details :is(p,small){display:block;margin-top:8px}

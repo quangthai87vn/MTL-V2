@@ -23,23 +23,23 @@ public sealed partial class VoiceService
 
     static VoiceError Failure(int status,string code) => (status,code) switch {
         (_, "insufficient_quota" or "credit_balance_exhausted" or "billing_hard_limit_reached")=>new("Hết tín dụng hoặc hạn mức OpenAI. Kiểm tra Billing.",429),
-        (401,_)=>new("OpenAI không chấp nhận khóa máy chủ."),
+        (401,_)=>new("OpenAI không chấp nhận khóa API."),
         (403 or 404,_) or (_,"model_not_found")=>new("Dự án chưa được cấp quyền hoặc model không khả dụng."),
         (429,_)=>new("OpenAI đang giới hạn tốc độ. Vui lòng thử sau.",429),
         (>=500,_)=>new("OpenAI tạm thời không phản hồi. Hãy nhập tay.",503),
         _=>new("Kiểm tra model, định dạng tệp và cấu hình OpenAI.")
     };
 
-    async Task<JsonElement> Call(string path,Func<bool,HttpContent>? body,bool hints,CancellationToken ct)
+    async Task<JsonElement> Call(string path,Func<bool,HttpContent>? body,bool hints,CancellationToken ct,string? candidate=null)
     {
-        if(!HasKey) throw new VoiceError("Chưa cấu hình OPENAI_API_KEY trên máy chủ.");
+        var token=candidate??CurrentKey();
         using var client=clients.CreateClient("Voice.OpenAI");
         try
         {
             for(var attempt=0;;attempt++)
             {
                 using var req=new HttpRequestMessage(body==null?HttpMethod.Get:HttpMethod.Post,path);
-                req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",config["OPENAI_API_KEY"]);
+                req.Headers.Authorization=new AuthenticationHeaderValue("Bearer",token);
                 req.Content=body?.Invoke(hints);
                 using var res=await client.SendAsync(req,ct);
                 var doc=await res.Content.ReadFromJsonAsync<JsonElement>(ct);
@@ -70,7 +70,7 @@ public sealed partial class VoiceService
     }
     async Task<VoiceRecord> Reserve(VoiceOptions o,string channel,Guid request,string step,decimal max,int seconds,CancellationToken ct)
     {
-        if(!HasKey) throw new VoiceError("Chưa cấu hình khóa máy chủ. Hãy dùng biểu mẫu nhập tay.");
+        if(!HasKey) throw new VoiceError("Chưa cấu hình khóa OpenAI. Hãy dùng biểu mẫu nhập tay.");
         await using var tx=await db.Database.BeginTransactionAsync(ct);
         var lockKey="voice-budget:"+Company;
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({lockKey},0))",ct);

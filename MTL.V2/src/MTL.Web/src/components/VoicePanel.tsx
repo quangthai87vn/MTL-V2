@@ -4,6 +4,7 @@ import { Mic, Printer, Square, X, Laptop, ChevronRight } from 'lucide-react'
 import { api, apiFetch } from '../lib/api'
 import type { SalesInvoiceDetails } from '../types'
 import { StoreInvoice } from './StorePrint'
+import { ZaloKeyboardGuide } from './ZaloKeyboardGuide'
 import './voice.css'
 
 import { useVoice } from './useVoice'
@@ -156,9 +157,15 @@ export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props)
         :<button className="accent record" disabled={!!busy} onClick={()=>void run(start,'Đang mở micro…')}><Mic size={22}/> Ghi âm · {f.maxSeconds} giây</button>}
         <label>Hoặc nhập mô tả<textarea rows={4} disabled={!!busy||recording} value={text} maxLength={3500} placeholder="Dell 5490 mất nguồn, có sạc, vỏ xước. Hẹn mai 16 giờ." onChange={e=>write(e.target.value)}/></label>
         <button disabled={!text.trim()||!!busy||recording} onClick={()=>void run(()=>analyze(text))}>Điền phiếu <ChevronRight size={17}/></button>
-      </>:<p>Chưa bật nhận máy trên PWA hoặc chưa cấu hình khóa máy chủ.</p>}
+      </>:!f.hasKey?<p>Quản trị viên cần cấu hình khóa OpenAI.</p>:null}
+      {f.zaloText&&<article className="zalo-keyboard">
+        <strong>Nhận máy qua nhóm Zalo</strong>
+        <p>{f.linked==='Active'?'Đã liên kết. Dùng micro bàn phím để gửi tin chữ.':
+          f.linked==='Pending'?'Đang chờ quản trị viên duyệt liên kết.':'Liên kết tài khoản nhân viên bên dưới trước khi gửi.'}</p>
+        <ZaloKeyboardGuide directPrint={f.directPrint}/>
+      </article>}
       {(f.zaloText||f.zaloVoice)&&<details><summary>Liên kết nhân viên Zalo</summary>
-        {f.linked==='Active'?'Đã liên kết':pair?<p>Gửi @Bot LIÊN KẾT {pair} trong nhóm trong 5 phút rồi nhờ quản trị viên duyệt.</p>:<button disabled={!!busy||recording} onClick={()=>void run(async()=>code((await api.post<{code:string}>('/api/voice/link',{})).code))}>Lấy mã liên kết</button>}</details>}
+        {f.linked==='Active'?'Đã liên kết':f.linked==='Pending'?'Chờ quản trị viên duyệt':pair?<p>Gửi @Bot LIÊN KẾT {pair} trong nhóm trong 5 phút rồi nhờ quản trị viên duyệt.</p>:<button disabled={!!busy||recording} onClick={()=>void run(async()=>code((await api.post<{code:string}>('/api/voice/link',{})).code))}>Lấy mã liên kết</button>}</details>}
       <button disabled={!!busy||recording} onClick={()=>toggle(false)}>Nhập tay</button>
     </>:<>
       <p className="voice-note">{draft.questions.length?'Cần kiểm tra · '+draft.questions.join(' '):'Đã điền '+draft.devices.length+' máy · Chưa báo giá · Chưa thu'}</p>

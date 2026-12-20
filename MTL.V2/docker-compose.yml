@@ -26,6 +26,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:8080
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      Voice__SecretsPath: /app/voice-secrets
       Voice__CdnHosts: ${VOICE_CDN_HOSTS:-}
       ConnectionStrings__Database: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
       DataProtection__KeysPath: /keys
@@ -35,6 +36,7 @@ services:
       Seed__AdminPassword: ${MTL_ADMIN_PASSWORD:?Set MTL_ADMIN_PASSWORD in .env}
     volumes:
       - data-protection-keys:/keys
+      - voice-secrets:/app/voice-secrets
       - repair-photos:/app/repair-photos
     depends_on:
       postgres:
@@ -66,5 +68,6 @@ services:
 volumes:
   repair-photos:
   postgres-data:
+  voice-secrets:
   data-protection-keys:
 

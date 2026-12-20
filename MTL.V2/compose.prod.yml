@@ -22,6 +22,7 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      Voice__SecretsPath: /app/voice-secrets
       Voice__CdnHosts: ${VOICE_CDN_HOSTS:-}
       Security__RequireHttps: ${MTL_REQUIRE_HTTPS:-false}
       ConnectionStrings__Database: Host=postgres;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
@@ -40,6 +41,7 @@ services:
       FinancialCore__ReconciliationTolerance: ${MTL_FINANCIAL_CORE_RECONCILIATION_TOLERANCE:-0.01}
     volumes:
       - data-protection-keys:/keys
+      - voice-secrets:/app/voice-secrets
       - repair-photos:/app/repair-photos
     depends_on:
       postgres:
@@ -94,4 +96,5 @@ services:
 volumes:
   repair-photos:
   postgres-data:
+  voice-secrets:
   data-protection-keys:

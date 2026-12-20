@@ -49,28 +49,25 @@ public sealed partial class VoiceService
         var audio=type=="message.voice.received";
         var raw=Field(m,audio?"voice_url":"text");
         if(raw.Length is 0 or >3500)return;
-        var text=Regex.Replace(raw,@"^@\S+\s+","").Trim();
-        var cmd=Regex.Match(text,@"^(?:(LIÊN KẾT) ([A-F0-9]{12})|(NHẬN)(?:\s+(.+))?|(IN|LƯU|HỦY|SỬA) (\d{5})(?:\s+(.+))?)$",
-            RegexOptions.IgnoreCase|RegexOptions.Singleline|RegexOptions.CultureInvariant);
-        if(!audio && !cmd.Success)return;
-        var verb=audio?"VOICE":(cmd.Groups[1].Value+cmd.Groups[3].Value+cmd.Groups[5].Value).ToUpperInvariant();
-        var data=audio?raw:cmd.Groups[4].Value+cmd.Groups[7].Value;
-        if(!audio && (verb=="SỬA")!=cmd.Groups[7].Success || !audio && VoiceParser.Sensitive(data))return;
+        var command=audio?new ZaloIntakeCommand("VOICE","",raw):ZaloIntakeCommand.Parse(raw,bot.Name);
+        if(command==null)return;
+        var (verb,code,data)=command;
         var rows=context.VoiceRecords.IgnoreQueryFilters().Where(r=>r.CompanyId==bot.CompanyId);
         var settings=await rows.AsNoTracking().SingleOrDefaultAsync(r=>r.Kind=="Settings",ct);
         if(settings==null)return;
         var o=JsonSerializer.Deserialize<VoiceOptions>(settings.Payload)!;
-        var start=verb=="NHẬN" && data=="";
-        if(!o.ZaloText&&!o.ZaloVoice || (start||audio)&&!o.ZaloVoice || verb=="NHẬN"&&!start&&!o.ZaloText)return;
+        var channel=command.Channel(o);
+        if(channel==null)return;
+        if(verb=="NHẬN" && data=="" && channel=="ZaloText")verb="MẪU";
         var hash=VoiceSetup.Hash(bot.Destination+":"+Field(from,"id"));
         var key=VoiceSetup.Hash(bot.BotId+":"+bot.Chat+":"+Field(m,"message_id"));
         if(await rows.AnyAsync(r=>r.Kind=="Event" && r.Key==key,ct))return;
         var link=await rows.SingleOrDefaultAsync(r=>r.Kind=="Link"&&r.Key==hash,ct);
         var ev=new VoiceRecord {CompanyId=bot.CompanyId,Kind="Event",Key=key,Destination=bot.Destination,
-            Channel=audio||start||!o.ZaloText?"ZaloVoice":"ZaloText",Created=at,Expires=at.AddMinutes(5)};
+            Channel=channel,Created=at,Expires=at.AddMinutes(5)};
         if(verb=="LIÊN KẾT")
         {
-            var token=VoiceSetup.Hash(cmd.Groups[2].Value.ToUpperInvariant());
+            var token=VoiceSetup.Hash(code);
             var pair=await rows.SingleOrDefaultAsync(r=>r.Kind=="Pair" && r.Key==token &&
                 r.Destination==bot.Destination && r.Expires>Now,ct);
             if(pair==null || link!=null && link.State!="Revoked" || await VoiceSetup.Principal(sp,bot.CompanyId,pair.Actor,ct)==null)return;
@@ -89,7 +86,7 @@ public sealed partial class VoiceService
                 context.Remove(session);
             }
             ev.Actor=link.Actor;ev.State="Ready";ev.LinkVersion=link.Version;
-            ev.Payload=Protector(secrets,ev).Protect(JsonSerializer.Serialize(new Incoming(verb,cmd.Groups[6].Value,data,link.Version)));
+            ev.Payload=Protector(secrets,ev).Protect(JsonSerializer.Serialize(new Incoming(verb,code,data,link.Version)));
         }
         context.Add(ev);
         try{await context.SaveChangesAsync(ct);signal.Pulse();}
@@ -104,6 +101,12 @@ public sealed partial class VoiceService
             Kind="Assistant",EventKey="voice:"+ev.Id,GroupName=b.GroupName??"",Actor="MTL AI",
             Payload=BotOutbox.PayloadKey(keys,Company).Protect(message)});
     }
+    static string KeyboardHelp(VoiceOptions o) =>
+        "Nhắc Bot và gửi tin CHỮ theo mẫu bên dưới.\n"+
+        "NHẬN [mã KH] Dell 5490 mất nguồn, có sạc. Hẹn mai 16 giờ.\n"+
+        "Gõ mã khách thật rồi dùng micro trên bàn phím để đọc phần còn lại. Kiểm tra chữ trước khi gửi.\n"+
+        "Xem nháp, trả lời trong 5 phút bằng mã Bot cấp. "+
+        (o.DirectPrint?"IN để lưu và in bill 80 mm, ":"")+"LƯU để lưu, SỬA để đính chính, HỦY để bỏ nháp.";
     const string Alternate="Dùng micro bàn phím với NHẬN … hoặc mở https://admin.mtl.vn/mobile/#/sales?voice=new";
     static string ShortField(string text)
     {
@@ -116,6 +119,7 @@ public sealed partial class VoiceService
         var dest=ev.Destination;
         if(!await Linked(dest,ct,msg.Link))return null;
         var o=await Require(ev.Channel,ct);
+        if(msg.Command=="MẪU")return KeyboardHelp(o);
         string text=msg.Body;
         VoiceRecord? old=null;
         string? phone=null;
@@ -124,7 +128,8 @@ public sealed partial class VoiceService
             var session=await db.VoiceRecords.SingleOrDefaultAsync(x=>x.Kind=="Session"&&x.Key==msg.Link.ToString(),ct);
             if(session==null){session=New("Session",msg.Link.ToString());db.Add(session);}
             session.Created=Now;session.Version=Guid.NewGuid();session.Expires=Now.AddSeconds(100);
-            return "Trong 100 giây, Trả lời tin này bằng ghi âm. Tránh nêu thông tin riêng tư. "+Alternate;
+            return "Trong 100 giây, trả lời tin này bằng ghi âm. Tránh nêu thông tin riêng tư."+
+                (o.ZaloText?" Gửi MẪU để xem cách dùng micro bàn phím.":"");
         }
         if(msg.Command=="VOICE")
         {
@@ -140,10 +145,13 @@ public sealed partial class VoiceService
             if(msg.Command=="HỦY"){old.State="Cancelled";old.Version=Guid.NewGuid();old.Payload="";return "Đã hủy nháp "+msg.Code;}
             if(msg.Command is "IN" or "LƯU")
             {
+                if(msg.Command=="IN"&&!o.DirectPrint)
+                    return $"Chưa bật in trực tiếp. Nháp {msg.Code} chưa lưu. Gửi LƯU {msg.Code} nếu chỉ muốn lưu.";
                 var result=await Confirm(new(old.Id,old.Version,msg.Command=="IN"),http,true,ct);
                 return result.PrintId==null?"Đã lưu "+result.Number+" · Chưa in":null;
             }
             var prior=Read<Draft>(old);
+            if(prior.State=="finance_review")return "Mở nháp trên MTL để kiểm tra giá hoặc khoản thu.";
             text=prior.Text.Replace("[KH_1]","")+". Đính chính: "+text;
             phone=prior.Phone;
         }

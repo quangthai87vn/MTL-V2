@@ -97,7 +97,7 @@ export function SettingsPage() {
   return <>
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
     {dirty && <p className="settings-unsaved" role="status">Có thay đổi chưa lưu</p>}
-    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery' && tab!=='bot')setDirty(true)}}>
+    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery' && tab!=='bot' && tab!=='ai')setDirty(true)}}>
       <section className="panel settings-nav">
         <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>

@@ -64,7 +64,7 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
       onCancel={close} onClick={e=>{if(e.target === dialog.current) close()}}>
       <section>
         <header><h3>{panel === 'create' ? 'Tạo nhanh' : 'Quét mã'}</h3><button aria-label="Đóng" onClick={close}><X/></button></header>
-        {panel==='create' && voice.data?.pwa && <button onClick={()=>go('/sales?voice=new',{create:'Repair'})}><Mic size={21}/>Nhận máy bằng giọng nói</button>}
+        {panel==='create' && (voice.data?.pwa||voice.data?.zaloText||voice.data?.zaloVoice) && <button onClick={()=>go('/sales?voice=new',{create:'Repair'})}><Mic size={21}/>{voice.data?.pwa?'Nhận máy bằng giọng nói':'Nhận máy qua Zalo'}</button>}
         {panel === 'create' ? options.map(([area,create,label,Icon])=>
           <button key={create} onClick={()=>go(area === 'tradeins' ? '/trade-ins' : '/'+area, {create})}><Icon size={21}/>{label}</button>)
         : panel === 'loading' ? <p role="status">Đang tra cứu…</p>

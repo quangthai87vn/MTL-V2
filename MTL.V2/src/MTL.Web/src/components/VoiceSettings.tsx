@@ -1,18 +1,25 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Mic } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { KeyRound, Mic } from 'lucide-react'
 import { api, apiFetch } from '../lib/api'
+import { ZaloKeyboardGuide } from './ZaloKeyboardGuide'
 import './voice.css'
 
 type Options={pwa:boolean;zaloText:boolean;zaloVoice:boolean;directPrint:boolean;hints:boolean;speech:string;extract:string;
   maxSeconds:number;budget:number;perMinute:number;perMillionIn:number;perMillionOut:number}
-type Config={options:Options;hasKey:boolean;hasCdn:boolean;spent:number;warning:boolean;
+type Config={options:Options;group?:string|null;hasKey:boolean;hasSavedKey:boolean;hasServerKey:boolean;hasCdn:boolean;spent:number;warning:boolean;
   tests:{state:string;model:string;elapsedMs:number}[]
   links:{id:string;version:string;tag:string;fullName:string;state:string}[]
   usage:{day:string;channel:string;model:string;calls:number;cost:number;seconds:number;input:number;output:number;held:number}[]}
 type Test={totalMs:number;speechMs:number;cost:number;devices:{model:string;issue:string}[]}
 export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
   const q=useQuery({queryKey:['voice-settings'],queryFn:()=>api.get<Config>('/api/voice/settings'),retry:false,gcTime:0})
+  const client=useQueryClient()
+  const key=useRef<HTMLInputElement>(null)
+  const [entered,setEntered]=useState(false)
+  const [keyBusy,setKeyBusy]=useState(false)
+  const [keyMessage,setKeyMessage]=useState('')
+  const [keyError,setKeyError]=useState('')
   const [form,change]=useState<Options>()
   const [file,pick]=useState<File>()
   const [busy,wait]=useState(false)
@@ -27,15 +34,66 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
     try{tell(await fn())}catch(e){warn(e instanceof Error?e.message:'Không thể kiểm tra.')}
     finally{await q.refetch();wait(false)}
   }
+  async function updateKey(remove=false){
+    if(!data||!key.current||keyBusy)return
+    const apiKey=key.current.value.trim()
+    if(!remove&&!apiKey)return
+    if(remove&&!window.confirm(data.hasServerKey
+      ?'Gỡ khóa của công ty và chuyển về khóa máy chủ?'
+      :'Gỡ khóa của công ty? Các kênh AI sẽ không xử lý được yêu cầu cho đến khi có khóa mới.'))return
+    if(!remove&&data.hasKey&&!window.confirm('Dùng khóa mới cho Web, PWA và Zalo của công ty này?'))return
+    key.current.value=''
+    dirty(!!form);setEntered(false);setKeyBusy(true);setKeyMessage('');setKeyError('');tell('');warn('')
+    try{
+      if(remove)await api.delete('/api/voice/key')
+      else await api.put('/api/voice/key',{apiKey})
+      setKeyMessage(remove?'Đã gỡ khóa khỏi MTL. Để thu hồi khóa, hãy vào OpenAI.':
+        'Đã xác thực và lưu khóa. Nhấn Kiểm tra kết nối để kiểm tra hai model.')
+      await Promise.all([q.refetch(),client.invalidateQueries({queryKey:['voice-features']})])
+    }catch(e){setKeyError(e instanceof Error?e.message:'Không cập nhật được khóa.')}
+    finally{setKeyBusy(false)}
+  }
   return <section className="voice-box voice-settings">
     <h2><Mic size={22}/> Nhận máy bằng giọng nói</h2>
-    <p>OpenAI · {data.hasKey?'Đã cấu hình khóa trên máy chủ':'Chưa có OPENAI_API_KEY trên máy chủ'}. {data.hasCdn?'Đã cấu hình nguồn thoại Zalo.':'Cần VOICE_CDN_HOSTS để nhận tệp Zalo.'}</p>
-    <fieldset disabled={busy}>
+    <fieldset disabled={busy||keyBusy}>
+      <article className="voice-key">
+        <div className="voice-row">
+          <strong><KeyRound size={18}/> OpenAI API Key</strong>
+          <small>{data.hasSavedKey?'Đang dùng khóa công ty':data.hasServerKey?'Đang dùng khóa máy chủ':'Chưa có khóa'}</small>
+        </div>
+        <label>{data.hasKey?'Thay khóa API':'Nhập khóa API'}
+          <input ref={key} type="password" autoComplete="new-password" spellCheck={false} autoCapitalize="none"
+            maxLength={512} placeholder="sk-…" onChange={e=>{dirty(!!form||!!e.target.value.trim());setEntered(!!e.target.value.trim());setKeyError('');setKeyMessage('')}}/>
+        </label>
+        <p>Khóa được mã hóa trên máy chủ và dùng chung cho nhận máy trên Web, PWA và Zalo. MTL không hiển thị lại khóa.</p>
+        <div className="voice-row">
+          <button type="button" className="accent" disabled={!entered} onClick={()=>void updateKey()}>Kiểm tra và lưu khóa</button>
+          {data.hasSavedKey&&<button type="button" onClick={()=>void updateKey(true)}>Gỡ khóa</button>}
+          <a target="_blank" rel="noreferrer" href="https://platform.openai.com/api-keys">Tạo khóa tại OpenAI ↗</a>
+        </div>
+        {keyBusy&&<p role="status">Đang cập nhật khóa…</p>}
+        {keyMessage&&<p role="status">{keyMessage}</p>}
+        {keyError&&<p role="alert">{keyError}</p>}
+      </article>
+    </fieldset>
+    <fieldset disabled={busy||keyBusy||entered}>
+      <strong>Kênh tiếp nhận</strong>
       <div className="voice-grid">
         {(['pwa','zaloText','zaloVoice','directPrint','hints'] as const).map((k,i)=><label key={k} className="voice-row">
           <input type="checkbox" checked={o[k]} onChange={e=>update({[k]:e.target.checked})}/>
           {['Ghi âm và nhập chữ trên PWA/Web','Nhận chữ Zalo','Nhận thoại Zalo','Cho phép in trực tiếp sau xác nhận','Gợi ý tiếng Việt và thuật ngữ'][i]}</label>)}
       </div>
+      <article className="zalo-keyboard">
+        <strong>Micro bàn phím Zalo</strong>
+        <p>{data.group?'Nhóm nhận tin · '+data.group:'Kiểm tra kết nối nhóm và bật thông báo trong Cấu hình → Zalo Bot.'}</p>
+        <p>Nhân viên đọc vào bàn phím và gửi chữ. OpenAI chỉ phân tích phiếu, không tính phí chép lời.</p>
+        {o.zaloText&&!o.zaloVoice
+          ?<b>{form?'Đã chọn nhận chữ, không nhận tệp thoại':'Đang nhận chữ, không nhận tệp thoại'}</b>
+          :<button type="button" onClick={()=>update({zaloText:true,zaloVoice:false})}>Chọn chỉ nhận chữ trên Zalo</button>}
+        {form&&<small>Nhấn Lưu cấu hình để áp dụng. Quyền in trực tiếp được chọn riêng.</small>}
+        {o.zaloVoice&&!data.hasCdn&&<p role="alert">Muốn nhận tệp thoại, cần cấu hình VOICE_CDN_HOSTS trên máy chủ.</p>}
+        <ZaloKeyboardGuide directPrint={o.directPrint}/>
+      </article>
       <div className="voice-grid">
         {(['speech','extract'] as const).map((k,i)=>{
           const test=data.tests.find(t=>t.model===o[k])

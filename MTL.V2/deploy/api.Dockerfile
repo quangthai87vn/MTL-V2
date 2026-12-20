@@ -27,7 +27,8 @@ WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl fonts-liberation2 ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /keys /app/repair-photos \
+    && mkdir -p /keys /app/repair-photos /app/voice-secrets \
+    && chmod 700 /app/voice-secrets \
     && chown -R app:app /app /keys
 
 COPY --from=build --chown=app:app /app/publish .
