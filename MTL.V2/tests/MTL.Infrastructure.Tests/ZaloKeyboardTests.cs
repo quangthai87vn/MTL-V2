@@ -8,6 +8,28 @@ public class ZaloKeyboardTests
     static readonly VoiceOptions TextOnly = new(ZaloText:true);
 
     [Theory]
+    [InlineData("@Bot Ây Ai MTL  LIÊN KẾT 12AB34CD56EF","LIÊN KẾT","12AB34CD56EF")]
+    [InlineData("@Bot\u00A0Ây Ai MTL\u200b LIÊN KẾT\n12ab34cd56ef","LIÊN KẾT","12AB34CD56EF")]
+    [InlineData("LIÊN KẾT 12AB34CD56EF","LIÊN KẾT","12AB34CD56EF")]
+    [InlineData("@Bot Ây Ai MTL NHẬN","NHẬN","")]
+    [InlineData("@Bot Ây Ai MTL IN 12345","IN","12345")]
+    [InlineData("@Bot Ây Ai MTL LƯU 12345","LƯU","12345")]
+    public void Group_display_name_matches_exact_command(string text,string verb,string code)
+    {
+        var cmd=ZaloIntakeCommand.Parse(text.Normalize(System.Text.NormalizationForm.FormD),"Bot Ây Ai MTL");
+        Assert.Equal(new ZaloIntakeCommand(verb,code,""),cmd);
+        Assert.Equal(verb=="NHẬN"?"ZaloVoice":"ZaloText",cmd!.Channel(new(ZaloText:true,ZaloVoice:true)));
+    }
+
+    [Theory]
+    [InlineData("@Bot Ây Ai MTL nhờ bạn IN 12345")]
+    [InlineData("@Bot Ây Ai MTL LIÊN KẾT 12AB34CD56EF IN 12345")]
+    [InlineData("@Bot Ây Ai MTL LIÊN KẾT 12345")]
+    [InlineData("@Bot Ây Ai MTL IN 12345.")]
+    public void Group_mention_never_promotes_extra_text_to_a_confirmation(string text) =>
+        Assert.Null(ZaloIntakeCommand.Parse(text,"Bot Ây Ai MTL"));
+
+    [Theory]
     [InlineData("@Mỹ Tho Laptop Nhận: KH 004 142 Dell mất nguồn, có sạc.")]
     [InlineData("  @Bot NHẬN, KH004142 Dell mất nguồn, có sạc.  ")]
     [InlineData("Nhận\nKH 004-142 Dell mất nguồn, có sạc.")]

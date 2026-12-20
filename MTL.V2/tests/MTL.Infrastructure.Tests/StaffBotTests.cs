@@ -40,7 +40,7 @@ public sealed partial class FinancialServicesPostgresTests
             switch (request.RequestUri!.Segments.Last())
             {
                 case "getMe":
-                    reply = JsonSerializer.Serialize(new { ok=true, result=new { id="900", account_name="Demo", account_type="BASIC", can_join_groups=Groups } });
+                    reply = JsonSerializer.Serialize(new { ok=true, result=new { id="900", account_name="bot.test", display_name="Bot Mỹ Tho", account_type="BASIC", can_join_groups=Groups } });
                     break;
                 case "getWebhookInfo":
                     Reads++;
@@ -212,6 +212,7 @@ public sealed partial class FinancialServicesPostgresTests
             await Act("pair",new())).Value).GetProperty("pairing").GetString()!;
         var code=await Pair();
         var config=await db.StaffBots.SingleAsync();
+        Assert.Equal("Bot Mỹ Tho",config.Name);
         Assert.DoesNotContain(token,config.Credentials);
         var secret=BotSecrets.Open(keys,config).Secret;
         async Task<IActionResult> Hook(string value,string type="GROUP",string id="chat")

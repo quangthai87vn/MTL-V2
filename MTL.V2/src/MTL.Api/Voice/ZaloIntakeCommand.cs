@@ -10,8 +10,12 @@ public sealed record ZaloIntakeCommand(string Verb,string Code,string Body)
     public static ZaloIntakeCommand? Parse(string raw,string botName)
     {
         if(raw.Length is 0 or >3500)return null;
-        var text=raw.Normalize(NormalizationForm.FormC).Trim();
-        var mention="@"+botName.Trim().TrimStart('@');
+        // Zalo and iOS can insert non-breaking spaces or an invisible boundary around a mention.
+        // Match the verified display name first. Never scan free text for an embedded command.
+        static string Normalize(string s)=>Regex.Replace(s.Normalize(NormalizationForm.FormC),
+            @"[\p{Zs}\t\u200B\uFEFF]+"," ").Trim();
+        var text=Normalize(raw);
+        var mention="@"+Normalize(botName).TrimStart('@');
         if(mention.Length>1 && text.StartsWith(mention,StringComparison.OrdinalIgnoreCase) &&
             text.Length>mention.Length && char.IsWhiteSpace(text[mention.Length]))
             text=text[mention.Length..].TrimStart();

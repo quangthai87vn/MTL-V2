@@ -96,7 +96,8 @@ public sealed partial class StaffBotController(AppDbContext db, ICurrentUser use
                     }
                     b.Credentials = new BotSecrets(token, secret).Seal(keys, Company);
                     b.BotId = id;
-                    b.Name = Field(me, "account_name");
+                    // Group mentions contain the display name, which can have multiple words.
+                    b.Name = Short(Field(me, "display_name")) ?? Field(me, "account_name");
                     b.Plan = Field(me, "account_type");
                     b.Groups = Flag(me, "can_join_groups");
                     b.Connected = true;

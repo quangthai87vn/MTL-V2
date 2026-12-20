@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.46 · 20/12/2026
+
+- Dùng tên hiển thị Zalo khi đọc lệnh nhóm, kể cả tên nhiều từ và khoảng trắng trên điện thoại. Giữ yêu cầu duyệt nhân viên và xác nhận bằng mã trước khi in.
+- Phân biệt mã đang chờ Bot nhận với liên kết chờ duyệt. Hiển thị hạn dùng mã và trạng thái nhận thoại sau khi lưu.
+
 ## 0.1.45 · 20/12/2026
 
 - Sửa phần ghi độ dài dữ liệu WAV để OpenAI nhận đúng âm thanh khi tiếp nhận sửa chữa. Kiểm thử giải mã lại và giữ nguyên mẫu âm thanh cùng thời lượng.

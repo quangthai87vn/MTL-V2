@@ -22,7 +22,7 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         var destination=group?.Destination;
         var linked=await db.VoiceRecords.Where(r=>r.Actor==voice.Actor && r.Kind=="Link" && r.Destination==destination)
             .OrderByDescending(x=>x.State=="Active").ThenByDescending(x=>x.Created).Select(x=>x.State).FirstOrDefaultAsync(ct);
-        return Ok(new {o.Pwa,o.ZaloText,o.ZaloVoice,o.MaxSeconds,o.DirectPrint,linked,voice.HasKey});
+        return Ok(new {o.Pwa,o.ZaloText,o.ZaloVoice,o.MaxSeconds,o.DirectPrint,linked,voice.HasKey,botName=group?.Name});
     }
 
     [HttpGet("settings"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage)]
@@ -34,11 +34,13 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         var links=await (from r in db.VoiceRecords join u in db.Users on r.Actor equals u.Id
             where r.Kind=="Link" && r.State!="Revoked" && u.CompanyId==voice.Company
             select new{r.Id,r.Version,r.State,u.FullName,r.Created,tag=r.Key.Substring(0,6)}).ToListAsync(ct);
+        var now=VoiceService.Now;
+        var awaiting=await db.VoiceRecords.CountAsync(r=>r.Kind=="Pair" && r.Expires>now,ct);
         var options=await voice.Options(ct);
         var spent=usage.Sum(r=>r.Cost);
         var group=await db.StaffBots.AsNoTracking().Where(b=>b.Enabled && b.Connected && b.Tested &&
             b.Groups && b.Chat!=null).Select(b=>b.GroupName??"Nhóm đã kết nối").SingleOrDefaultAsync(ct);
-        return Ok(new {options,group,voice.HasKey,voice.HasSavedKey,voice.HasServerKey,voice.HasCdn,links,spent,warning=spent>=options.Budget*0.8m,
+        return Ok(new {options,group,voice.HasKey,voice.HasSavedKey,voice.HasServerKey,voice.HasCdn,links,awaiting,spent,warning=spent>=options.Budget*0.8m,
             tests=usage.Where(u=>u.Channel=="Test").OrderByDescending(r=>r.Created).DistinctBy(r=>r.Model),
             usage=usage.GroupBy(r=>new{day=DateOnly.FromDateTime(r.Created.AddHours(7).Date),r.Channel,r.Model})
                 .OrderByDescending(g=>g.Key.day).Select(g=>new{g.Key.day,g.Key.Channel,g.Key.Model,calls=g.Count(),

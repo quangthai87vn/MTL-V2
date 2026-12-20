@@ -7,13 +7,14 @@ import './voice.css'
 
 type Options={pwa:boolean;zaloText:boolean;zaloVoice:boolean;directPrint:boolean;hints:boolean;speech:string;extract:string;
   maxSeconds:number;budget:number;perMinute:number;perMillionIn:number;perMillionOut:number}
-type Config={options:Options;group?:string|null;hasKey:boolean;hasSavedKey:boolean;hasServerKey:boolean;hasCdn:boolean;spent:number;warning:boolean;
+type Config={options:Options;awaiting:number;group?:string|null;hasKey:boolean;hasSavedKey:boolean;hasServerKey:boolean;hasCdn:boolean;spent:number;warning:boolean;
   tests:{state:string;model:string;elapsedMs:number}[]
   links:{id:string;version:string;tag:string;fullName:string;state:string}[]
   usage:{day:string;channel:string;model:string;calls:number;cost:number;seconds:number;input:number;output:number;held:number}[]}
 type Test={totalMs:number;speechMs:number;cost:number;devices:{model:string;issue:string}[]}
 export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
-  const q=useQuery({queryKey:['voice-settings'],queryFn:()=>api.get<Config>('/api/voice/settings'),retry:false,gcTime:0})
+  const q=useQuery({queryKey:['voice-settings'],queryFn:()=>api.get<Config>('/api/voice/settings'),retry:false,gcTime:0,
+    refetchInterval:q=>q.state.data?.awaiting&&!q.state.error?5000:false})
   const client=useQueryClient()
   const key=useRef<HTMLInputElement>(null)
   const [entered,setEntered]=useState(false)
@@ -89,7 +90,7 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
         <p>Nhân viên đọc vào bàn phím và gửi chữ. OpenAI chỉ phân tích phiếu, không tính phí chép lời.</p>
         {o.zaloText&&!o.zaloVoice
           ?<b>{form?'Đã chọn nhận chữ, không nhận tệp thoại':'Đang nhận chữ, không nhận tệp thoại'}</b>
-          :<button type="button" onClick={()=>update({zaloText:true,zaloVoice:false})}>Chọn chỉ nhận chữ trên Zalo</button>}
+          :<button type="button" onClick={()=>update({zaloText:true,zaloVoice:false})}>{o.zaloVoice?'Tắt nhận thoại, chỉ nhận chữ':'Bật nhận chữ trên Zalo'}</button>}
         {form&&<small>Nhấn Lưu cấu hình để áp dụng. Quyền in trực tiếp được chọn riêng.</small>}
         {o.zaloVoice&&!data.hasCdn&&<p role="alert">Muốn nhận tệp thoại, cần cấu hình VOICE_CDN_HOSTS trên máy chủ.</p>}
         <ZaloKeyboardGuide directPrint={o.directPrint}/>
@@ -112,7 +113,9 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
       <p>Kiểm tra đơn giá theo model trước khi bật. Mức 0 USD khóa yêu cầu có phí. Tắt in trực tiếp để xem trước bill.</p>
       <div className="voice-row">
         <button className="accent" disabled={!form} onClick={()=>void run(async()=>{
-          await api.put('/api/voice/settings',o);change(undefined);dirty(false);return 'Đã lưu cấu hình.'
+          await api.put('/api/voice/settings',o);change(undefined);dirty(false)
+          await client.invalidateQueries({queryKey:['voice-features']})
+          return 'Đã lưu cấu hình. Nhận thoại Zalo '+(o.zaloVoice?'đang bật.':'đang tắt.')
         })}>Lưu cấu hình</button>
         <button disabled={!!form||!data.hasKey} onClick={()=>void run(async()=>{
           const r=await api.post<{speech:string;extract:string}>('/api/voice/check',{})
@@ -134,7 +137,9 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
       </article>
       {busy&&<p role="status">Đang xử lý…</p>}{message&&<p className="voice-note" role="status">{message}</p>}{error&&<p role="alert">{error}</p>}
       <article><strong>Nhân viên Zalo</strong>
-        <p>Nhân viên lấy mã trong màn hình nhận máy rồi gửi @Bot LIÊN KẾT kèm mã trong nhóm. Đối chiếu người vừa gửi trước khi duyệt.</p>
+        <p>Nhân viên lấy mã ở màn hình nhận máy. Trong nhóm, gõ @, chọn đúng Bot để tên hiện màu xanh rồi nhập LIÊN KẾT kèm mã. Đối chiếu người gửi trước khi duyệt.</p>
+        {data.awaiting>0?<p role="status">Có {data.awaiting} mã đang chờ Bot nhận lệnh. Mã hết hạn sau 5 phút.</p>
+          :!data.links.length&&<p>Chưa có yêu cầu liên kết. Nếu mã đã hết hạn, hãy lấy mã mới và gửi lại.</p>}
         {data.links.map(l=><div key={l.id} className="voice-row"><span>{l.fullName} · {l.tag} · {l.state==='Pending'?'Chờ duyệt':'Đã duyệt'}</span>
           {['approve','revoke'].map((action,i)=>!i&&l.state!=='Pending'?null:<button key={action} onClick={()=>{
             if(window.confirm((i?'Thu hồi ':'Xác nhận đã đối chiếu và duyệt ')+l.fullName+'?'))void run(async()=>{

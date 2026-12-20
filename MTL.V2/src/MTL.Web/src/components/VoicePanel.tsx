@@ -19,7 +19,13 @@ const status:Record<string,string>={Saved:'Chưa in',PrintPending:'Đang chờ t
 function localTime(value?:string){return value?new Date(Date.parse(value)+7*3600000).toISOString().slice(0,16):''}
 function printActive(s:string){return ['PrintPending','Printing','queued','claimed'].includes(s)}
 export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props) {
-  const {data:f}=useVoice(true)
+  const [pair,code]=useState<{code:string;expires:string}>()
+  const {data:f,refetch:refreshLink}=useVoice(true,open&&!!pair)
+  useEffect(()=>{
+    if(!pair)return
+    const id=window.setTimeout(()=>code(undefined),Math.max(0,Date.parse(pair.expires)-Date.now()))
+    return ()=>window.clearTimeout(id)
+  },[pair])
   const [reference,ref]=useState(phone)
   const [lookup,find]=useState('')
   const [text,write]=useState('')
@@ -36,7 +42,6 @@ export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props)
   },[saved,onSaved])
   const [reviewed,check]=useState(false)
   const [preview,show]=useState(false)
-  const [pair,code]=useState('')
   const [uncertain,lock]=useState(false)
   const recorder=useRef<MediaRecorder|null>(null)
   const generation=useRef(0)
@@ -158,14 +163,21 @@ export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props)
         <label>Hoặc nhập mô tả<textarea rows={4} disabled={!!busy||recording} value={text} maxLength={3500} placeholder="Dell 5490 mất nguồn, có sạc, vỏ xước. Hẹn mai 16 giờ." onChange={e=>write(e.target.value)}/></label>
         <button disabled={!text.trim()||!!busy||recording} onClick={()=>void run(()=>analyze(text))}>Điền phiếu <ChevronRight size={17}/></button>
       </>:!f.hasKey?<p>Quản trị viên cần cấu hình khóa OpenAI.</p>:null}
-      {f.zaloText&&<article className="zalo-keyboard">
+      {(f.zaloText||f.zaloVoice)&&<article className="zalo-keyboard">
         <strong>Nhận máy qua nhóm Zalo</strong>
-        <p>{f.linked==='Active'?'Đã liên kết. Dùng micro bàn phím để gửi tin chữ.':
+        <p>{f.linked==='Active'?'Đã liên kết.':
           f.linked==='Pending'?'Đang chờ quản trị viên duyệt liên kết.':'Liên kết tài khoản nhân viên bên dưới trước khi gửi.'}</p>
-        <ZaloKeyboardGuide directPrint={f.directPrint}/>
+        {f.zaloVoice&&<p>Chọn Bot trong danh sách @ và gửi <b>NHẬN</b>. Trong 100 giây, trả lời tin của Bot bằng ghi âm tối đa {f.maxSeconds} giây. Kiểm tra nháp rồi trả lời bằng chữ {f.directPrint?'IN kèm mã để lưu và in bill, hoặc ':''}LƯU kèm mã để chỉ lưu.</p>}
+        {f.zaloText&&<ZaloKeyboardGuide directPrint={f.directPrint}/>}
       </article>}
       {(f.zaloText||f.zaloVoice)&&<details><summary>Liên kết nhân viên Zalo</summary>
-        {f.linked==='Active'?'Đã liên kết':f.linked==='Pending'?'Chờ quản trị viên duyệt':pair?<p>Gửi @Bot LIÊN KẾT {pair} trong nhóm trong 5 phút rồi nhờ quản trị viên duyệt.</p>:<button disabled={!!busy||recording} onClick={()=>void run(async()=>code((await api.post<{code:string}>('/api/voice/link',{})).code))}>Lấy mã liên kết</button>}</details>}
+        {f.linked==='Active'?'Đã liên kết':f.linked==='Pending'?'Chờ quản trị viên duyệt':pair?<div>
+          <p>Gõ @ và chọn <b>{f.botName||'Bot'}</b> trong danh sách Zalo để tên hiện màu xanh. Sau đó gửi kèm lệnh sau.</p>
+          <strong>LIÊN KẾT {pair.code}</strong>
+          <p>Mã chỉ dùng một lần, hết hạn lúc {new Date(pair.expires).toLocaleTimeString('vi-VN')}. Đang chờ Bot nhận lệnh.</p>
+        </div>:<button disabled={!!busy||recording} onClick={()=>void run(async()=>code(await api.post<{code:string;expires:string}>('/api/voice/link',{})))}>Lấy mã liên kết</button>}
+        {f.linked!=='Active'&&<button type="button" onClick={()=>void refreshLink()}>Kiểm tra liên kết</button>}
+      </details>}
       <button disabled={!!busy||recording} onClick={()=>toggle(false)}>Nhập tay</button>
     </>:<>
       <p className="voice-note">{draft.questions.length?'Cần kiểm tra · '+draft.questions.join(' '):'Đã điền '+draft.devices.length+' máy · Chưa báo giá · Chưa thu'}</p>
