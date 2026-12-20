@@ -41,8 +41,8 @@ jobs:
           cache: npm
           cache-dependency-path: MTL.V2/src/MTL.Web/package-lock.json
 
-      - name: Install invoice PDF fonts
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-liberation2
+      - name: Install invoice PDF fonts and voice codec tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-liberation2 ffmpeg
 
       - name: Restore backend
         run: dotnet restore MTL.V2/MTL.V2.slnx

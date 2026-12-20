@@ -65,7 +65,7 @@ public static class VoiceAudio
             using var w=new BinaryWriter(wav);
             w.Write("RIFF"u8);w.Write(36+data.Length);w.Write("WAVEfmt "u8);w.Write(16);
             w.Write((short)1);w.Write((short)1);w.Write(16000);w.Write(32000);w.Write((short)2);
-            w.Write((short)16);w.Write("data"u8);w.Write(data);
+            w.Write((short)16);w.Write("data"u8);w.Write(data.Length);w.Write(data);
             return (wav.ToArray(),(data.Length+31999)/32000);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested) {throw Invalid();}

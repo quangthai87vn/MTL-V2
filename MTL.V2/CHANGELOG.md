@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.45 · 20/12/2026
+
+- Sửa phần ghi độ dài dữ liệu WAV để OpenAI nhận đúng âm thanh khi tiếp nhận sửa chữa. Kiểm thử giải mã lại và giữ nguyên mẫu âm thanh cùng thời lượng.
+- Phân biệt kiểm tra quyền truy cập model với thử chép lời trong cài đặt MTL AI Assistant.
+
 ## 0.1.44 · 20/12/2026
 
 - Quản trị viên có thể kiểm tra, thay và gỡ khóa OpenAI trong MTL AI Assistant. Khóa được mã hóa theo công ty và lưu trong volume riêng của API.

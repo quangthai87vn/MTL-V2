@@ -116,7 +116,7 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
         })}>Lưu cấu hình</button>
         <button disabled={!!form||!data.hasKey} onClick={()=>void run(async()=>{
           const r=await api.post<{speech:string;extract:string}>('/api/voice/check',{})
-          return 'Chép lời · '+r.speech+' / Phân tích · '+r.extract
+          return 'Quyền truy cập model chép lời · '+r.speech+' / Phân tích · '+r.extract+'. Chưa thử chép âm thanh.'
         })}>Kiểm tra kết nối</button>
       </div>
       <article><strong>Thử nhận dạng có tính phí</strong>

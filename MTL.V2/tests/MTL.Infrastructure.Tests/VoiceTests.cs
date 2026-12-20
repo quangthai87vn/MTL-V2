@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Text.Json;
 using MTL.Api.Voice;
@@ -7,6 +8,37 @@ namespace MTL.Infrastructure.Tests;
 
 public class VoiceTests
 {
+    [Fact]
+    public async Task Normalized_wav_declares_the_actual_pcm_size_and_round_trips()
+    {
+        // One second of mono audio starting at zero, as with a quiet mic at startup.
+        var fixture=new byte[44+32000];
+        "RIFF"u8.CopyTo(fixture);
+        "WAVEfmt "u8.CopyTo(fixture.AsSpan(8));
+        "data"u8.CopyTo(fixture.AsSpan(36));
+        void Field(int offset,int value) =>
+            BinaryPrimitives.WriteInt32LittleEndian(fixture.AsSpan(offset),value);
+        Field(4,fixture.Length-8);
+        Field(16,16);
+        Field(20,1 | (1<<16)); // PCM, one channel
+        Field(24,16000);
+        Field(28,32000);
+        Field(32,2 | (16<<16)); // block alignment and bits per sample
+        Field(40,32000);
+        for(int i=1600;i<16000;i++)
+            BinaryPrimitives.WriteInt16LittleEndian(fixture.AsSpan(44+2*i),
+                (short)(8000*Math.Sin(2*Math.PI*440*i/16000)));
+
+        var (wav,seconds)=await VoiceAudio.Decode(fixture,1,default);
+        Assert.Equal(1,seconds);
+        Assert.Equal(32000,BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(40)));
+        Assert.Equal(fixture,wav);
+        Assert.Equal(wav,(await VoiceAudio.Decode(wav,1,default)).Wav);
+
+        Array.Clear(fixture,44,32000);
+        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Decode(fixture,1,default));
+    }
+
     [Fact]
     public void Offline_contract_examples_cover_all_decisions()
     {

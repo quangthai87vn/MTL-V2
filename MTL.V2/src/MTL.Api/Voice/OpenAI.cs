@@ -23,6 +23,7 @@ public sealed partial class VoiceService
 
     static VoiceError Failure(int status,string code) => (status,code) switch {
         (_, "insufficient_quota" or "credit_balance_exhausted" or "billing_hard_limit_reached")=>new("Hết tín dụng hoặc hạn mức OpenAI. Kiểm tra Billing.",429),
+        (400,"unsupported_format")=>new("OpenAI từ chối định dạng âm thanh. Hãy nhập bằng chữ và kiểm tra model chép lời."),
         (401,_)=>new("OpenAI không chấp nhận khóa API."),
         (403 or 404,_) or (_,"model_not_found")=>new("Dự án chưa được cấp quyền hoặc model không khả dụng."),
         (429,_)=>new("OpenAI đang giới hạn tốc độ. Vui lòng thử sau.",429),
