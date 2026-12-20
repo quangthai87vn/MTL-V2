@@ -11,7 +11,7 @@ namespace MTL.Api.Voice;
 
 public sealed record Analysis(Guid RequestId,string Text,string? Customer=null);
 public sealed record Approval(Guid Id,Guid Version,bool Print,Machine[]? Devices=null,string? Name=null,
-    string? Phone=null,DateTimeOffset? Appointment=null,bool Reviewed=false);
+    string? Phone=null,DateTimeOffset? Appointment=null,bool Reviewed=false,string? PrintCommand=null,bool Spoken=false);
 public sealed record Receipt(Guid InvoiceId,string Number,Guid? PrintId,string Status);
 public sealed partial class VoiceService
 {
@@ -29,24 +29,31 @@ public sealed partial class VoiceService
             return Read<Draft>(duplicate);
         }
         var masked=VoiceParser.Mask(input.Text,input.Customer);
-        var result=await Extract(masked.Safe,settings,channel,input.RequestId,ct);
+        var catalog=await db.ServiceTypes.AsNoTracking().Where(x=>x.CompanyId==Company && x.IsActive).ToListAsync(ct);
+        var parsed=RepairDictation.Parse(masked.Safe,catalog);
+        var result=await Extract(parsed.Text,settings,channel,input.RequestId,ct);
         var code=masked.Reference;
         bool byCode=code.StartsWith("KH",StringComparison.Ordinal);
         var customers=await db.Customers.AsNoTracking()
             .Where(x=>x.CompanyId==Company && code!="" && (byCode ? x.Code==code : x.Phone==code))
             .Select(x=>new{x.Id,x.FullName,x.Phone}).Take(2).ToListAsync(ct);
         var name=masked.Name;
+        if(previous!=null && name=="" && !masked.Conflict)name=Read<Draft>(previous).Name;
         var phone=byCode?"":code;
         Guid? customer=null;
         if(!masked.Conflict && customers.Count==1 && (byCode || VoiceParser.GoodPhone(phone)) &&
-            (name=="" || string.Equals(name,customers[0].FullName,StringComparison.OrdinalIgnoreCase)) &&
-            (result.CustomerRef=="[KH_1]" || !string.IsNullOrEmpty(input.Customer)))
+            (name=="" || string.Equals(name,customers[0].FullName,StringComparison.OrdinalIgnoreCase)))
         {
             customer=customers[0].Id; name=customers[0].FullName;phone=customers[0].Phone??"";
             if(!VoiceParser.GoodPhone(VoiceParser.Phone(phone))) customer=null;
         }
         var days=await db.Companies.Where(c=>c.Id==Company).Select(c=>c.DefaultRepairTurnaroundDays).SingleAsync(ct);
-        var draft=VoiceParser.Review(result,masked.Safe,at,days,customer,name,phone);
+        // Only the local directory and the authenticated employee can authorize customer creation.
+        var create=!masked.Conflict && customers.Count==0 && !byCode && VoiceParser.GoodPhone(phone)
+            && name.Length is >=2 and <=100 && !VoiceParser.Sensitive(name) && channel!="Test"
+            && (await VoiceSetup.Principal(services,Company,Actor,ct))?.HasClaim("permission",Permissions.CustomersManage)==true;
+        var draft=VoiceParser.Review(result,parsed.Text,at,days,customer,name,phone,create);
+        draft=RepairDictation.Apply(draft,parsed) with {Text=masked.Safe};
         if(masked.Conflict) draft=draft with {Phone="",Name="",Questions=["Có nhiều mã hoặc số khác nhau. Chọn lại khách trong PWA.",..draft.Questions]};
         if(channel=="Test") return draft;
         if(previous?.Expires<=Now)throw new VoiceError("Nháp đã hết hạn.");
@@ -62,12 +69,12 @@ public sealed partial class VoiceService
         var row=New("Draft",key,channel);
         row.Id=draft.Id;row.Version=draft.Version;row.State="Review";row.Destination=destination;row.LinkVersion=linkVersion;
         row.Expires=channel=="PWA"?Now.AddMinutes(30):draft.Expires;
+        row.Model=await Code(destination,ct);
         if(channel!="PWA")
         {
-            row.Model=await Code(destination,ct);
             if(!await Linked(destination,ct,linkVersion))throw new VoiceError("Liên kết đã thay đổi.");
         }
-        draft=draft with {Expires=row.Expires.Value};
+        draft=draft with {Expires=row.Expires.Value,PrintCode=row.Model};
         Seal(row,draft);db.Add(row);await db.SaveChangesAsync(ct);
         return draft;
     }
@@ -90,6 +97,11 @@ public sealed partial class VoiceService
         var o=await Require(row.Channel,ct);
         if(approval.Print&&!o.DirectPrint)throw new VoiceError("Chưa bật in trực tiếp. Chọn Lưu và xem trước trên MTL.");
         var d=Read<Draft>(row);
+        if((approval.Spoken || approval.PrintCommand!=null) &&
+           (zalo || !approval.Print || string.IsNullOrEmpty(d.PrintCode) || approval.PrintCommand is not string command ||
+            !(approval.Spoken ? RepairDictation.PrintCommand(command,d.PrintCode) :
+              string.Equals(command.Trim(),"IN "+d.PrintCode,StringComparison.OrdinalIgnoreCase))))
+            throw new VoiceError("Chưa lưu. Hãy nói “Xác nhận in” và đọc đúng từng chữ số trên nháp.");
         if(d.State=="finance_review" || d.State!="review" && (zalo||!approval.Reviewed))
             throw new VoiceError("Kiểm tra thông tin trong PWA trước khi lưu.");
         var machines=zalo?d.Devices:approval.Devices??d.Devices;
@@ -107,16 +119,26 @@ public sealed partial class VoiceService
             throw new VoiceError("Kiểm tra tên và số điện thoại.");
         var matches=await db.Customers.AsNoTracking().Where(c=>c.CompanyId==Company && c.Phone==phone).Select(c=>new{c.Id,c.FullName}).Take(2).ToListAsync(ct);
         if(matches.Count>1 || matches.Count==1 && (matches[0].Id!=d.CustomerId || matches[0].FullName!=name)
-            || matches.Count==0 && (d.CustomerId!=null||zalo||!approval.Reviewed ||
+            || matches.Count==0 && (d.CustomerId!=null || (zalo ? !d.NewCustomer : !approval.Reviewed && !d.NewCustomer) ||
                 !http.User.HasClaim("permission",Permissions.CustomersManage)))
             throw new VoiceError("Chọn đúng hồ sơ trong phiếu 5 bước hoặc xác nhận khách mới.");
-        if(zalo && !await Linked(row.Destination,ct,row.LinkVersion))throw new VoiceError("Nhân viên đã bị thu hồi.");
+        if(zalo)
+        {
+            if(!await Linked(row.Destination,ct,row.LinkVersion))throw new VoiceError("Nhân viên đã bị thu hồi.");
+            var privacy=(await Group(row.Destination,ct))!.Options;
+            if(d.NewCustomer && !(privacy.Customer&&privacy.Phone) ||
+                d.Devices.Any(m=>m.Services?.Length>0) && !(privacy.Money&&privacy.Services))
+                throw new VoiceError("Kiểm tra khách và giá trong PWA.");
+        }
+        var lines=machines.Select((machine,i)=>RepairDictation.ValidateLines(d.Devices[i].Services,machine.Services,
+            !zalo && approval.Reviewed)).ToArray();
         var request=new CreateSalesInvoiceRequest(SalesInvoiceType.Repair,name,phone,null,null,null,null,[],null,null,0,null,
             [],false,null,null,null,null,null){
             CustomerId=d.CustomerId,ExpectedReturnAtUtc=due,SettlementMode=SalesSettlementMode.PayLater,
             RepairStatus=RepairStatus.Received,
-            Repairs=machines.Select(m=>new CreateRepairOrderRequest(m.Model,m.Serial,m.Accessories,m.Condition,m.Issue,null,0,due,null)
-                { Id=m.Id,Status=RepairStatus.Received,Services=[] }).ToArray()
+            Repairs=machines.Select((m,i)=>new CreateRepairOrderRequest(m.Model,m.Serial,m.Accessories,m.Condition,m.Issue,null,
+                lines[i].Sum(s=>s.Amount),due,null)
+                { Id=m.Id,Status=RepairStatus.Received,Services=lines[i] }).ToArray()
         };
         if(await VoiceSetup.Principal(services,Company,Actor,ct)==null)throw new VoiceError("Tài khoản không còn quyền tạo phiếu.",403);
         var controller=ActivatorUtilities.CreateInstance<SalesController>(services);

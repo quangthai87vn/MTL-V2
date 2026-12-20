@@ -486,7 +486,8 @@ export function RepairIntake(p: Props) {
             apply={async d=>{
               const value:Selected=d.customerId?await api.get<CustomerLookup>('/api/customers/lookup?phone='+encodeURIComponent(d.phone)+'&customerId='+d.customerId):{phone:d.phone,fullName:d.name}
               const devices=d.devices.map(m=>({...p.newDevice(),key:m.id,deviceModel:m.model,customerRequest:m.issue,
-                accessories:m.accessories,deviceCondition:m.condition,serialNumber:m.serial??''}))
+                accessories:m.accessories,deviceCondition:m.condition,serialNumber:m.serial??'',
+                services:(m.services??[]).map(s=>({serviceTypeId:s.serviceTypeId,notes:'',warrantyPeriod:'3 tháng',amount:s.amount??0}))}))
               await api.post('/api/voice/drafts/'+d.id+'/cancel',d.version)
               setPhone(d.phone);setName(value.id?'':d.name);mark(true)
               if(d.appointment)p.setDue(d.appointment)

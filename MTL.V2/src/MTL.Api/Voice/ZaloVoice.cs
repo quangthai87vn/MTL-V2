@@ -21,7 +21,7 @@ public sealed partial class VoiceService
         await Group(destination,ct)!=null && await db.VoiceRecords.AnyAsync(x=>x.Kind=="Link" &&
             x.Destination==destination && x.Actor==Actor && x.State=="Active" && (version==null||x.Version==version),ct);
 
-    async Task<string> Code(Guid destination,CancellationToken ct)
+    internal async Task<string> Code(Guid destination,CancellationToken ct)
     {
         var threshold=Now.AddHours(-1);
         var recent=await db.VoiceRecords.Where(r=>r.Actor==Actor && r.Destination==destination &&
@@ -83,6 +83,18 @@ public sealed partial class VoiceService
             {
                 var session=await rows.SingleOrDefaultAsync(x=>x.Kind=="Session"&&x.Key==link.Version.ToString(),ct);
                 if(session==null || session.Expires<=Now || at<session.Created.AddSeconds(-1))return;
+                if(session.Model!="")
+                {
+                    // A second voice note is a confirmation only after the matching preview was sent.
+                    var draft=await rows.AsNoTracking().SingleOrDefaultAsync(x=>x.Kind=="Draft" && x.Actor==link.Actor &&
+                        x.Destination==bot.Destination && x.State=="Review" && x.LinkVersion==link.Version &&
+                        x.Model==session.Model && x.Expires>Now,ct);
+                    if(draft==null || !Guid.TryParseExact(draft.Key,"N",out var preview) ||
+                        !await context.BotMessages.IgnoreQueryFilters().AnyAsync(x=>x.CompanyId==bot.CompanyId &&
+                            x.Destination==bot.Destination && x.Kind=="Assistant" && x.DocumentId==preview &&
+                            x.Status=="Sent" && x.Sent!=null && x.Sent<=at,ct))return;
+                    code=session.Model;
+                }
                 context.Remove(session);
             }
             ev.Actor=link.Actor;ev.State="Ready";ev.LinkVersion=link.Version;
@@ -123,11 +135,16 @@ public sealed partial class VoiceService
         string text=msg.Body;
         VoiceRecord? old=null;
         string? phone=null;
-        if(msg.Command=="NHẬN" && text=="")
+        async Task Listen(string confirmation)
         {
             var session=await db.VoiceRecords.SingleOrDefaultAsync(x=>x.Kind=="Session"&&x.Key==msg.Link.ToString(),ct);
             if(session==null){session=New("Session",msg.Link.ToString());db.Add(session);}
             session.Created=Now;session.Version=Guid.NewGuid();session.Expires=Now.AddSeconds(100);
+            session.Model=confirmation;
+        }
+        if(msg.Command=="NHẬN" && text=="")
+        {
+            await Listen("");
             return "Trong 100 giây, trả lời tin này bằng ghi âm. Tránh nêu thông tin riêng tư."+
                 (o.ZaloText?" Gửi MẪU để xem cách dùng micro bàn phím.":"");
         }
@@ -135,8 +152,14 @@ public sealed partial class VoiceService
         {
             var bytes=await VoiceAudio.Download(text,config["Voice:CdnHosts"],ct);
             text=await Transcribe(bytes,o,ev.Channel,ev.Id,ct);
+            if(msg.Code!="")
+            {
+                if(!RepairDictation.PrintCommand(text,msg.Code))
+                    return $"Chưa lưu. Nếu muốn lưu và in, trả lời bằng chữ IN {msg.Code}.";
+                msg=msg with {Command="IN"};
+            }
         }
-        else if(msg.Command!="NHẬN")
+        if(msg.Command is not ("NHẬN" or "VOICE"))
         {
             var earliest=ev.Created.AddMinutes(-5);
             old=await db.VoiceRecords.SingleOrDefaultAsync(r=>r.Kind=="Draft"&&r.Actor==Actor&&r.Destination==dest &&
@@ -147,25 +170,59 @@ public sealed partial class VoiceService
             {
                 if(msg.Command=="IN"&&!o.DirectPrint)
                     return $"Chưa bật in trực tiếp. Nháp {msg.Code} chưa lưu. Gửi LƯU {msg.Code} nếu chỉ muốn lưu.";
+                if(Read<Draft>(old).State!="review")return "Chưa đủ thông tin. Bổ sung giá dịch vụ hoặc kiểm tra nháp trên MTL.";
                 var result=await Confirm(new(old.Id,old.Version,msg.Command=="IN"),http,true,ct);
                 return result.PrintId==null?"Đã lưu "+result.Number+" · Chưa in":null;
             }
             var prior=Read<Draft>(old);
             if(prior.State=="finance_review")return "Mở nháp trên MTL để kiểm tra giá hoặc khoản thu.";
+            if(prior.Devices.Any(d=>d.Services?.Any(s=>s.Amount==null)==true))
+            {
+                var updated=RepairDictation.CompletePrice(prior,text);
+                if(updated==null)return $"Chưa đổi giá. Dùng SỬA {msg.Code} máy 1 vệ sinh 150 nghìn, thay đúng máy, dịch vụ và giá.";
+                var next=await Code(dest,ct);
+                old.Version=Guid.NewGuid();old.Model=next;old.Key=ev.Id.ToString("N");
+                old.Created=Now;old.Expires=Now.AddMinutes(5);
+                updated=updated with {Version=old.Version,PrintCode=next,Expires=old.Expires.Value};
+                Seal(old,updated);
+                return await Preview(updated);
+            }
             text=prior.Text.Replace("[KH_1]","")+". Đính chính: "+text;
             phone=prior.Phone;
         }
         var draft=await Analyze(new(ev.Id,text,phone),ev.Channel,ev.Created,ct,dest,old,msg.Link);
-        var code=(await Owned(draft.Id,ct)).Model;
-        var options=(await Group(dest,ct))!.Options;
-        var last=options.Phone&&draft.Phone.Length>=4?" · khách …"+draft.Phone[^4..]:"";
-        var list=string.Join("\n",draft.Devices.Select((m,i)=>$"{i+1}. {ShortField(m.Model)}"+
-            (options.Services?" · "+ShortField(m.Issue):"")+(options.Products?" · "+ShortField(m.Accessories):"")));
-        var due=draft.Appointment?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM HH:mm")??"cần kiểm tra";
-        var link=options.Link?$"\nhttps://admin.mtl.vn/mobile/#/sales?voice={draft.Id}":"";
-        var action=draft.State=="review"?(o.DirectPrint?$"IN {code} · ":"")+$"LƯU {code}":"Kiểm tra trên PWA";
-        return $"NHÁP {code}{last} · 5 phút\n{list}\nHẹn {(draft.DefaultDate?"mặc định ":"")}{due} · "+
-            (draft.State=="finance_review"?"Kiểm tra giá":"Chưa báo giá")+$"\n{action} · SỬA {code} … · HỦY {code}"+link;
+        return await Preview(draft);
+
+        async Task<string> Preview(Draft draft)
+        {
+            var code=draft.PrintCode!;
+            var options=(await Group(dest,ct))!.Options;
+            var last=options.Phone&&draft.Phone.Length>=4?" · khách …"+draft.Phone[^4..]:"";
+            var prices=draft.Devices.SelectMany(m=>m.Services??[]).ToArray();
+            var showPrices=options.Money&&options.Services;
+            string Costs(Machine machine)=>!showPrices?"":string.Concat((machine.Services??[]).Select(p=>
+                "\n   "+p.Name+" · "+(p.Amount is decimal a?Price(a):"bao nhiêu tiền?")));
+            var list=string.Join("\n",draft.Devices.Select((m,i)=>$"{i+1}. {ShortField(m.Model)}"+
+                (options.Services?" · "+ShortField(m.Issue):"")+(options.Products?" · "+ShortField(m.Accessories):"")+Costs(m)));
+            var due=draft.Appointment?.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM HH:mm")??"cần kiểm tra";
+            var link=options.Link?$"\nhttps://admin.mtl.vn/mobile/#/sales?voice={draft.Id}":"";
+            static string Price(decimal n)=>n.ToString("N0",System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))+" đ";
+            var show=draft.State=="review"&&(prices.Length==0||showPrices)&&(!draft.NewCustomer||options.Customer&&options.Phone);
+            var missing=prices.Any(p=>p.Amount==null);
+            var action=show?(o.DirectPrint?$"IN {code} · ":"")+$"LƯU {code}":
+                missing&&showPrices?$"Bổ sung bằng SỬA {code} máy [số] [dịch vụ] [giá]":"Kiểm tra trên PWA";
+            var total=draft.State=="finance_review"?"Kiểm tra giá":prices.Length==0?"Chưa báo giá":
+                missing?"Thiếu giá":showPrices?"Dự kiến "+Price(prices.Sum(p=>p.Amount!.Value))+" · Chưa thu":"Kiểm tra trên PWA";
+            var customer=(draft.NewCustomer?"Khách mới":draft.CustomerId!=null?"Khách cũ":"Kiểm tra khách")+
+                (options.Customer&&draft.Name!=""?" · "+ShortField(draft.Name):"");
+            if(show&&o.DirectPrint&&o.ZaloVoice)
+            {
+                await Listen(code);
+                action+=$"\nHoặc trả lời bằng thoại trong 100 giây “Xác nhận in {code}”";
+            }
+            return $"NHÁP {code} · 5 phút\n{customer}{last}\n{list}\nHẹn {(draft.DefaultDate?"mặc định ":"")}{due} · "+
+                total+$"\n{action}\nSỬA {code} … · HỦY {code}"+link;
+        }
     }
     public async Task Dispatch(VoiceRecord ev,HttpContext http,CancellationToken ct)
     {

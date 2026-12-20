@@ -129,7 +129,8 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         var d=voice.Read<Draft>(row);
         var questions=d.Questions.Where(q=>!q.StartsWith("Chọn đúng hồ sơ")&&!q.StartsWith("Có nhiều mã")).ToList();
         if(customer==null)questions.Add("Khách mới. Kiểm tra họ tên và xác nhận trước khi lưu.");
-        d=d with {Version=row.Version,Name=customer?.FullName??"",Phone=customer?.Phone??key,CustomerId=customer?.Id,
+        row.Model=await voice.Code(row.Destination,ct);
+        d=d with {Version=row.Version,Name=customer?.FullName??"",Phone=customer?.Phone??key,CustomerId=customer?.Id,NewCustomer=false,PrintCode=row.Model,
             Questions=questions.ToArray(),State=d.State=="finance_review"?d.State:questions.Count==0?"review":"clarify"};
         voice.Seal(row,d);
         await db.SaveChangesAsync(ct);
@@ -164,8 +165,9 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         {
             await voice.Require("PWA",ct);
             if(r.Channel!="PWA" && !await voice.Linked(r.Destination,ct,r.LinkVersion))return Forbid();
-            var d=voice.Read<Draft>(r) with {Version=r.Version,Expires=VoiceService.Now.AddMinutes(30)};
-            r.Expires=d.Expires;r.Channel="PWA";r.LinkVersion=Guid.Empty;r.Destination=Guid.Empty;r.Model="";voice.Seal(r,d);
+            r.Model=await voice.Code(Guid.Empty,ct);
+            var d=voice.Read<Draft>(r) with {Version=r.Version,PrintCode=r.Model,Expires=VoiceService.Now.AddMinutes(30)};
+            r.Expires=d.Expires;r.Channel="PWA";r.LinkVersion=Guid.Empty;r.Destination=Guid.Empty;voice.Seal(r,d);
             await db.SaveChangesAsync(ct);
             return Ok(d);
         }

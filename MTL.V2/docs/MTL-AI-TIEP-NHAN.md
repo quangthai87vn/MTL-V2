@@ -2,7 +2,9 @@
 
 ## Phạm vi
 
-Phiếu tiếp nhận mới trên Web/PWA và lệnh trong nhóm Zalo đã ghép dùng cùng một bản nháp trên API. Từng máy có ID riêng. Chỉ khi nhân viên xác nhận, API mới gọi luồng tạo phiếu sửa chữa hiện có. Trạng thái ban đầu là tiếp nhận, chưa báo giá, chưa thu. Nội dung đề cập đến tiền phải được kiểm tra trong phiếu 5 bước. Không thêm bút toán, dịch vụ, giá bán, tiền cọc hay thao tác kho từ đầu ra của AI.
+Web/PWA và nhóm Zalo dùng cùng quy trình tạo nháp. Mỗi máy có ID và danh sách dịch vụ riêng. MTL tra số điện thoại trong công ty và dùng hồ sơ khớp duy nhất. Nếu chưa có, đọc thêm tên khách. Nhân viên có quyền quản lý khách hàng có thể tạo khách cùng lúc xác nhận phiếu. Không tự ghi đè tên khách cũ. Trường hợp trùng số hoặc sai tên, kiểm tra trên PWA.
+
+Đọc dịch vụ có trong danh mục đang dùng rồi đọc ngay giá của dịch vụ đó. Không có giá mặc định. Nếu thiếu giá, điền trên PWA hoặc trả lời bằng lệnh SỬA. Kiểm tra từng máy, tên dịch vụ và số tiền trên nháp. Khi xác nhận, MTL tạo phiếu ở trạng thái tiếp nhận, chưa thu tiền. Tiền cọc, khoản đã thu và điều chỉnh phức tạp cần kiểm tra trong phiếu 5 bước.
 
 Các cờ tắt mặc định. Không cần thay Print Agent nếu trạm hiện tại đã hỗ trợ bill PNG do máy chủ dựng.
 
@@ -24,9 +26,11 @@ Các cờ tắt mặc định. Không cần thay Print Agent nếu trạm hiện
 
 ## Tại quầy
 
-Chọn **+ → Nhận máy bằng giọng nói** hoặc vào phiếu tiếp nhận mới. Nhập SĐT hoặc mã KH vào ô riêng. Chạm Ghi âm, nói rồi Dừng. Có thể dùng ô mô tả nếu không cấp quyền micro. Mẫu giả để thử với hồ sơ thử nghiệm đã có trong công ty
+Chọn **+ → Nhận máy bằng giọng nói** hoặc vào phiếu tiếp nhận mới. Nhập SĐT hoặc mã KH vào ô riêng hoặc đọc từng chữ số khi ghi âm. Âm thanh được gửi tới OpenAI. Chạm Ghi âm, nói rồi Dừng. Có thể dùng ô mô tả nếu không cấp quyền micro. Mẫu giả để thử với hồ sơ thử nghiệm đã có trong công ty
 
-> Nhận Asus A540L không lên nguồn có sạc. Máy thứ hai Lenovo G40-70 chạy chậm không đem sạc. Hẹn mai bốn giờ chiều. Chưa báo giá.
+> Nhận khách tên Bảo An, số điện thoại [đọc từng chữ số]. Asus A540L chạy chậm, vệ sinh 150 nghìn, có sạc. Máy thứ hai Lenovo G40-70 loa rè, thay loa 350 nghìn. Hẹn mai 16 giờ.
+
+Nếu bật in trực tiếp, xem lại nháp, bấm **Nói lệnh in** rồi nói “Xác nhận in” và đọc từng chữ số của mã. Hoặc nhập **IN** kèm mã rồi bấm **Gửi**. Lệnh trong lần ghi âm nhận máy không tự chốt phiếu.
 
 Đối chiếu từng máy, phụ kiện, lỗi, ngoại trạng và hẹn trả theo giờ Việt Nam. Chọn Sửa thông tin để tra lại khách, sửa các trường hoặc xác nhận trường cần kiểm tra. Mã KH hoặc số điện thoại tra thêm sau khi nói không cần gọi AI lại. Khách mới cần quyền quản lý khách hàng và xác nhận. Không sửa tên hồ sơ đã có. Dùng **Bổ sung ảnh · Mở phiếu 5 bước** khi cần thêm ảnh, dịch vụ, điều chỉnh số máy, tiền hoặc thông tin thiếu. Sau khi chuyển, nháp nhanh không còn nhận lệnh lưu.
 
@@ -43,13 +47,14 @@ Dùng webhook Zalo Bot hiện có. Không thay URL và không bật getUpdates s
 | @Bot NHẬN KH004142 Dell Latitude 5490 mất nguồn, có sạc | Nháp từ chữ |
 | @Bot NHẬN | Khi chỉ bật nhận chữ, Bot gửi hướng dẫn. Khi bật nhận thoại, mở phiên 100 giây để trả lời bằng ghi âm |
 | SỬA 12345 máy thứ hai không mang sạc | Phân tích lại và đổi mã |
+| SỬA 12345 máy 1 vệ sinh 150 nghìn | Điền giá còn thiếu rồi kiểm tra nháp mới và dùng mã mới |
 | IN 12345 | Xác nhận và in trực tiếp nếu đủ điều kiện |
 | LƯU 12345 | Chỉ lưu |
 | HỦY 12345 | Hủy nháp |
 
 Chấp nhận dấu phẩy, dấu hai chấm hoặc xuống dòng sau NHẬN, ví dụ “Nhận: khách mã KH 004 142, Dell 5490 mất nguồn, có sạc”. Kiểm tra các chữ số trước khi gửi. Khi lưu, in hoặc hủy, gõ đúng lệnh và mã 5 số, không kèm dấu câu.
 
-Thay @Bot bằng đề cập Bot thật và 12345 bằng mã đang hiển thị. Trả lời bằng chữ trong 5 phút, đúng nhân viên và nhóm. Tin thoại không được dùng làm lệnh chốt. Nếu thiếu dữ liệu, đăng nhập PWA và tiếp tục từ liên kết khi đã bật chia sẻ liên kết. Sau khi chuyển sang PWA, mã cũ mất hiệu lực. Nếu Zalo không chuyển sự kiện thoại, dùng micro bàn phím gửi chữ hoặc ghi trực tiếp trên PWA. Kiểm tra iPhone và Android với nhóm thử trước khi triển khai. Phiên đối chiếu người gửi, nhóm và thời gian, không dựa vào một trường reply ID chưa xác minh.
+Thay @Bot bằng đề cập Bot thật và 12345 bằng mã đang hiển thị. Trả lời bằng chữ trong 5 phút, đúng nhân viên và nhóm. Nếu nháp có hướng dẫn xác nhận bằng thoại, trả lời bằng một ghi âm riêng trong 100 giây, nói “Xác nhận in” rồi đọc từng chữ số của mã. Nếu đã hết phiên thoại, gõ IN kèm mã khi nháp còn hạn. Nếu thiếu dữ liệu, đăng nhập PWA và tiếp tục từ liên kết khi đã bật chia sẻ liên kết. Sau khi chuyển sang PWA, mã cũ mất hiệu lực. Nếu Zalo không chuyển sự kiện thoại, dùng micro bàn phím gửi chữ hoặc ghi trực tiếp trên PWA. Kiểm tra iPhone và Android với nhóm thử trước khi triển khai. Phiên đối chiếu người gửi, nhóm và thời gian, không dựa vào một trường reply ID chưa xác minh.
 
 ## Bảo mật, ngân sách và khôi phục
 

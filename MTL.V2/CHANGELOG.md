@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.47 · 20/12/2026
+
+- Tra số điện thoại khi nhận máy trên Zalo và PWA. Tạo khách mới cùng phiếu sau xác nhận, điền dịch vụ và giá theo từng máy, hỏi lại nếu thiếu giá.
+- Xem nháp rồi nói “Xác nhận in” hoặc gõ IN kèm mã để lưu và in bill 80 mm. Không tự thu tiền.
+
 ## 0.1.46 · 20/12/2026
 
 - Dùng tên hiển thị Zalo khi đọc lệnh nhóm, kể cả tên nhiều từ và khoảng trắng trên điện thoại. Giữ yêu cầu duyệt nhân viên và xác nhận bằng mã trước khi in.
