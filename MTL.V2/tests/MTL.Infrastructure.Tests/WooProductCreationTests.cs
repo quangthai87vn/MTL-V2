@@ -711,6 +711,94 @@ public sealed partial class WooProductCreationTests
     }
 
     [Fact]
+    public void PastedEditorColors_SurviveWooWithoutHidingContentLoss()
+    {
+        const string html = """
+            <h2 style="color: rgb(34, 34, 34); font-family: arial, verdana, sans-serif;">Máy</h2>
+            <a title="A > B" href="/may" style='color: rgb(51, 102, 255); text-decoration: none; cursor: pointer !important;'>Xem</a>
+            <img src="a.jpg" style="border-width: medium; border-style: none; border-color: currentcolor; border-image: none; display: block; margin-left: auto; margin-right: auto;">
+            """;
+        const string stored = """
+            <h2 style="color: #222222;font-family: arial, verdana, sans-serif">Máy</h2>
+            <a title="A > B" href="/may" style="color: #3366ff;text-decoration: none;cursor: pointer !important">Xem</a>
+            <img src="a.jpg" style="border-width: medium;border-style: none;border-color: currentcolor;display: block;margin-left: auto;margin-right: auto">
+            """;
+        var payload = WooProductHtml.Prepare(html);
+        Assert.Equal(html, payload);
+        var filtered = stored.Replace("color: #3366ff;", "").Replace("color: #222222;", "");
+        Assert.False(WooProductHtml.Equivalent(filtered, payload));
+        Assert.True(WooProductHtml.MatchesWrite(filtered, payload));
+        Assert.True(WooProductHtml.MatchesSaved(filtered, html));
+        Assert.Contains("RGB", WooProductHtml.CompareForReview(html, filtered).Reason);
+        Assert.False(WooProductHtml.MatchesSaved(filtered.Replace("a.jpg", "b.jpg"), html));
+        Assert.False(WooProductHtml.MatchesSaved(filtered.Replace("/may", "/khac"), html));
+        Assert.False(WooProductHtml.MatchesSaved(filtered.Replace("Máy", "Khác"), html));
+        Assert.False(WooProductHtml.MatchesSaved(filtered, stored));
+        Assert.Equal(payload, WooProductHtml.Prepare(payload));
+        Assert.True(WooProductHtml.Equivalent(stored, payload));
+        Assert.True(WooProductHtml.MatchesSaved(stored, html));
+        Assert.True(WooProductHtml.CompareForReview(html, stored).Matches);
+        foreach (var changed in new[] { stored.Replace("color: #3366ff;", ""), stored.Replace("222222", "222223"),
+            stored.Replace("a.jpg", "b.jpg"), stored.Replace("/may", "/khac"), stored.Replace("Máy", "Khác") })
+            Assert.False(WooProductHtml.MatchesSaved(changed, html));
+    }
+
+    [Theory]
+    [InlineData("<p data-style='color: rgb(1,2,3)'>rgb(1,2,3)</p>")]
+    [InlineData("<p style='color: rgb(256,2,3)'>Test</p>")]
+    [InlineData("<span style='--brand: rgb(1,2,3)'>Test</span>")]
+    [InlineData("<img style='border-image: url(a.jpg); border-style: none'>")]
+    [InlineData("<p style='color: rgba(0,0,0,0.4)'>Test</p>")]
+    public void Prepare_LeavesUnrelatedCssUntouched(string html)
+    {
+        Assert.Equal(html, WooProductHtml.Prepare(html));
+        Assert.False(WooProductHtml.MatchesSaved("<span>Test</span>", html));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PastedColor_CreateAndEdit_VerifyPersistedDescription(bool linked)
+    {
+        var fixture = await TestFixture.CreateAsync();
+        if (fixture is null) return;
+        await using var scope = fixture;
+        var product = scope.NewProduct("Pasted color");
+        product.Description = "<span style=\"color: rgb(51, 102, 255);\">Máy</span>";
+        product.ShortDescription = "<b style='color: rgb(1, 2, 3);'>Mới</b>";
+        if (linked) product.WooLink = new WooProductLink { CompanyId = product.CompanyId, ProductId = product.Id,
+            Product = product, WooProductId = RemoteProductId };
+        scope.Db.Products.Add(product);
+        await scope.Db.SaveChangesAsync();
+        int writes = 0, reads = 0;
+        var stored = JsonSerializer.SerializeToNode(WooProduct(product))!.AsObject();
+        var handler = new AsyncStubHandler(async (request, ct) =>
+        {
+            if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.EndsWith("/products"))
+                return Json(HttpStatusCode.OK, Array.Empty<object>());
+            if (request.Method != HttpMethod.Get)
+            {
+                Assert.Equal(linked ? HttpMethod.Put : HttpMethod.Post, request.Method);
+                writes++;
+                using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                foreach (var field in new[] { "description", "short_description" })
+                {
+                    var content = body.RootElement.GetProperty(field).GetString()!;
+                    Assert.Contains("color: rgb(", content);
+                    stored[field] = field == "description" ? "<span>Máy</span>" : "<b>Mới</b>";
+                }
+            }
+            else reads++;
+            return Json(HttpStatusCode.OK, stored);
+        });
+        await scope.CreateService(handler).PushAsync(product, beforeEdit: linked ? new WooContentBeforeEdit("", "") : null);
+        Assert.Equal(1, writes);
+        Assert.Equal(1, reads);
+        Assert.Equal(ProductSyncState.Synced, product.SyncState);
+        Assert.Contains("rgb(", product.Description);
+    }
+
+    [Fact]
     public void HtmlComparison_NormalizesOnlySimpleStyleSpacing()
     {
         const string html = "<span style='color: #ff0000; font-size: 16px;'>Tiếng Việt [ux_image id=5]</span>";

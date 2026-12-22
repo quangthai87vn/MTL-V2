@@ -162,9 +162,9 @@ public sealed partial class WooProductSyncService(
             if (payload.manage_stock && woo.StockQuantity != payload.stock_quantity) differences.Add("số lượng tồn");
             // Omission suppresses writes, never verification. An untouched field can already
             // be stored as raw HTML or as the prepared Flatsome representation.
-            if (!(sendDescription ? WooProductHtml.Equivalent(woo.Description, payload.description)
+            if (!(sendDescription ? WooProductHtml.MatchesWrite(woo.Description, payload.description)
                 : WooProductHtml.MatchesSaved(woo.Description, product.Description))) differences.Add("mô tả sản phẩm");
-            if (!(sendShort ? WooProductHtml.Equivalent(woo.ShortDescription, payload.short_description)
+            if (!(sendShort ? WooProductHtml.MatchesWrite(woo.ShortDescription, payload.short_description)
                 : WooProductHtml.MatchesSaved(woo.ShortDescription, product.ShortDescription))) differences.Add("mô tả ngắn");
             if (!woo.Categories.Select(x => x.Id).ToHashSet().SetEquals(payload.categories.Select(x => x.id)))
                 differences.Add("danh mục");
@@ -263,8 +263,8 @@ public sealed partial class WooProductSyncService(
             {
                 var changes = new Dictionary<string, string>();
                 if (NormalizeText(current.Name) != NormalizeText(payload.name)) changes["name"] = payload.name;
-                if (sendDescription && !WooProductHtml.Equivalent(current.Description, payload.description)) changes["description"] = payload.description;
-                if (sendShort && !WooProductHtml.Equivalent(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
+                if (sendDescription && !WooProductHtml.MatchesWrite(current.Description, payload.description)) changes["description"] = payload.description;
+                if (sendShort && !WooProductHtml.MatchesWrite(current.ShortDescription, payload.short_description)) changes["short_description"] = payload.short_description;
                 return changes;
             }
 

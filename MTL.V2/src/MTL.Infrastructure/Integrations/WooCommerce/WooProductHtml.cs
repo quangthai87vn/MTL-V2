@@ -49,6 +49,50 @@ internal static partial class WooProductHtml
         return result.ToString();
     }
 
+    // Pasted browser HTML contains integer RGB text colors. Woo may keep
+    // them, serialize them as hex, or strip all of them on this store.
+    [GeneratedRegex(@"^color\s*:\s*rgb\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*\)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex RgbColor();
+
+    private static string? NormalizeStyle(string value, bool image, bool filtered)
+    {
+        value = value.Trim();
+        if (value.EndsWith(';')) value = value[..^1].TrimEnd();
+        var fields = value.Split(';', StringSplitOptions.TrimEntries);
+        var normalized = new List<string>();
+        foreach (var field in fields)
+        {
+            if (SimpleDeclaration().IsMatch(field))
+            {
+                normalized.Add(string.Join(":", field.Split(':', StringSplitOptions.TrimEntries)));
+                continue;
+            }
+            var rgb = RgbColor().Match(field);
+            if (!rgb.Success || !byte.TryParse(rgb.Groups[1].Value, out var r) ||
+                !byte.TryParse(rgb.Groups[2].Value, out var g) || !byte.TryParse(rgb.Groups[3].Value, out var b))
+                return value;
+            if (!filtered) normalized.Add($"color:#{r:x2}{g:x2}{b:x2}");
+        }
+        // The editor expands border:none to four declarations. Only discard
+        // the default image reset on this specific borderless image pattern.
+        if (image && normalized.Count(f => f.StartsWith("border", StringComparison.OrdinalIgnoreCase)) == 4 &&
+            normalized.Contains("border-style:none") && normalized.Contains("border-width:medium") &&
+            normalized.Contains("border-color:currentcolor"))
+            normalized.Remove("border-image:none");
+        return normalized.Count == 0 ? null : string.Join(";", normalized);
+    }
+
+    // One-way check only. Never strip anything on the remote side or match
+    // changed colors, partial losses, missing text, links or image changes.
+    private static bool FilteredMatch(string expected, string actual) =>
+        expected.Contains("rgb(", StringComparison.OrdinalIgnoreCase) &&
+        Canonical(expected, filtered: true) == actual;
+
+    public static bool MatchesWrite(string? stored, string expected) =>
+        Equivalent(stored, expected) || (expected.Contains("rgb(", StringComparison.OrdinalIgnoreCase) &&
+            FilteredMatch(expected, Canonical(stored)));
+
     public static bool Equivalent(string? stored, string? expected)
     {
         if (stored == expected) return true;
@@ -56,7 +100,7 @@ internal static partial class WooProductHtml
     }
 
     public static bool MatchesSaved(string? stored, string? local) =>
-        Equivalent(stored, local) || Equivalent(stored, Prepare(local));
+        Equivalent(stored, local) || MatchesWrite(stored, Prepare(local));
 
     public static WooDescriptionCheck CompareForReview(string? local, string remote)
     {
@@ -64,6 +108,8 @@ internal static partial class WooProductHtml
         var actual = Canonical(remote);
         if (original == actual) return new(true);
         var prepared = Prepare(local);
+        if (FilteredMatch(prepared, actual))
+            return new(true, "WordPress đã bỏ màu chữ RGB. Nội dung, ảnh và liên kết khớp với MTL.");
         if (prepared == local) return Compare(original, actual);
 
         var expected = Canonical(prepared);
@@ -116,10 +162,10 @@ internal static partial class WooProductHtml
 
     // Only trim declaration separators in simple inline styles. Preserve order,
     // quoted strings, CSS functions, custom properties and whitespace inside values.
-    [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9-]*\s*:\s*[a-zA-Z0-9#.%! +\-]+$")]
+    [GeneratedRegex(@"^[a-zA-Z][a-zA-Z0-9-]*\s*:\s*[a-zA-Z0-9#.%!, +\-]+$")]
     private static partial Regex SimpleDeclaration();
 
-    private static string Canonical(string? html)
+    private static string Canonical(string? html, bool filtered = false)
     {
         // Parse before decoding entities so literal text like &lt;br&gt; is not
         // confused with markup. No scripts, external resources or CSS are loaded.
@@ -135,12 +181,9 @@ internal static partial class WooProductHtml
 
         foreach (var element in root.QuerySelectorAll("[style]"))
         {
-            var value = element.GetAttribute("style")!.Trim();
-            if (value.EndsWith(';')) value = value[..^1].TrimEnd();
-            var fields = value.Split(';', StringSplitOptions.TrimEntries);
-            if (fields.All(x => SimpleDeclaration().IsMatch(x)))
-                value = string.Join(";", fields.Select(x => string.Join(":", x.Split(':', StringSplitOptions.TrimEntries))));
-            element.SetAttribute("style", value);
+            var value = NormalizeStyle(element.GetAttribute("style")!, element.LocalName == "img", filtered);
+            if (value == null) element.RemoveAttribute("style");
+            else element.SetAttribute("style", value);
         }
         foreach (var image in root.QuerySelectorAll("img[src]"))
         {

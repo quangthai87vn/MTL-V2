@@ -24,7 +24,8 @@ type Comparison = {
 
 function Finding({ name, diff }: { name: string; diff: Difference }) {
   return <section>
-    <strong>{name} · {diff.matches ? 'Khớp' : 'Khác nhau'}</strong>
+    <strong>{name} · {diff.matches ? diff.reason ? 'Khớp nội dung' : 'Khớp' : 'Khác nhau'}</strong>
+    {diff.matches && diff.reason && <p>{diff.reason}</p>}
     {diff.preparation && <details>
       <summary>So sánh bản gốc và bản chuẩn bị gửi</summary>
       <p>Khác từ ký tự {diff.preparation.firstDifference} trong HTML đã chuẩn hóa.</p>

@@ -1,5 +1,9 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.48 · 22/12/2026
+
+- Phân biệt WordPress lọc màu chữ RGB và viền mặc định của ảnh với sai lệch nội dung khi tạo, sửa và xác minh sản phẩm. Giữ mô tả gốc tại MTL và giải thích màu bị lọc khi đối chiếu.
+
 ## 0.1.47 · 20/12/2026
 
 - Tra số điện thoại khi nhận máy trên Zalo và PWA. Tạo khách mới cùng phiếu sau xác nhận, điền dịch vụ và giá theo từng máy, hỏi lại nếu thiếu giá.
