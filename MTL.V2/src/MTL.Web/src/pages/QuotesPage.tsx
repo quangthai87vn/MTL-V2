@@ -3,11 +3,10 @@ import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
-  Plus,
-  ScanBarcode,
+
   Search,
   X,
-  Package,
+  Plus,
   CheckCircle,
   FileText,
   Send,
@@ -20,40 +19,12 @@ import { api } from '../lib/api'
 import { useQuoteOptions, type QuoteOptions } from '../lib/quoteOptions'
 import { useAuth } from '../auth/AuthProvider'
 import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
-import { ScanDialog } from '../components/SaleScanner'
+import { QuoteWizard as Editor } from './QuoteWizard'
 import { QuotePdf } from '../components/QuotePdf'
-import type { Product, Customer, Promotion, PaymentAccount } from '../types'
+import type { Customer, PaymentAccount } from '../types'
 import './quotes.css'
 
-type Line = {
-  productId?: string
-  name: string
-  sku: string
-  price: number
-  unit: string
-  quantity: number
-  discount: number
-  configuration?: string
-  note?: string
-  warranty: string
-  service: boolean
-}
-type Form = {
-  customerId?: string
-  customer: string
-  phone: string
-  address?: string
-  contact?: string
-  taxCode?: string
-  until: string
-  lines: Line[]
-  terms?: string
-  discount: number
-  voucher?: string
-  promotion?: string
-  originId?: string
-  reason?: string
-}
+import type { Form } from './QuoteWizard'
 type Row = {
   id: string
   number: string
@@ -73,7 +44,7 @@ type Listing = {
   agents: { owner: string; agent: string }[]
 }
 type Price = { subtotal: number; offers: { name: string; amount: number }[]; total: number }
-type Detail = {
+export type Detail = {
   id: string
   originId?: string
   number: string
@@ -89,6 +60,7 @@ type Detail = {
   history: { action: string; at: string; reason?: string; agent: string; revisionId: string }[]
 }
 type Review = {
+  needsBuyer: boolean
   profile?: { fullName: string; code: string }
   priceReview?: string
   serial: boolean
@@ -122,28 +94,6 @@ const url = '/api/quotes'
 const money = (n: number) => n.toLocaleString('vi-VN') + ' đ'
 const date = (s: string) => s.split('-').reverse().join('/')
 const ver = (v: number) => 'Bản ' + String(v).padStart(2, '0')
-const net = (l: Line) => l.quantity * l.price - l.discount
-const productLine = (p: Product): Line => ({
-  productId: p.id,
-  sku: p.sku,
-  name: p.name,
-  price: p.salePrice,
-  unit: p.unit || 'cái',
-  quantity: 1,
-  discount: 0,
-  warranty: '',
-  service: false,
-})
-const service: Line = {
-  name: '',
-  sku: '',
-  unit: 'lần',
-  price: 0,
-  quantity: 1,
-  discount: 0,
-  warranty: '',
-  service: true,
-}
 const err = (e: unknown) => (e instanceof Error ? e.message : 'Không kết nối được. Vui lòng thử lại.')
 const step = (d: Detail) => ({ revisionId: d.revisionId, token: d.token })
 const pill = (s: string) => <span className={'q-status ' + s}>{labels[s]}</span>
@@ -389,349 +339,6 @@ function List({ o, customer }: { o: QuoteOptions; customer: string }) {
   )
 }
 
-function Editor({
-  o,
-  d,
-  mode,
-  products = [],
-  cancel,
-}: {
-  o: QuoteOptions
-  d?: Detail
-  mode?: string
-  products?: Product[]
-  cancel?: () => void
-}) {
-  const { hasPermission } = useAuth()
-  const scope = useScope()
-  useLayoutEffect(() => {
-    window.scrollTo(0, 0)
-    document.querySelector('.pwa-workspace')?.scrollTo(0, 0)
-  }, [])
-  const [form, set] = useState<Form>(() =>
-    d
-      ? {
-          ...d.data.form,
-          originId: mode === 'copy' ? d.id : undefined,
-          until: mode === 'edit' ? d.data.form.until : o.until,
-          reason: '',
-        }
-      : { customer: '', phone: '', discount: 0, until: o.until, lines: products.map(productLine) },
-  )
-  const patch = (v: Partial<Form>) => set((prev) => ({ ...prev, ...v }))
-  const [search, find] = useState(''),
-    [scan, scanning] = useState(false),
-    [busy, wait] = useState(false),
-    [error, fail] = useState('')
-  const term = useDeferredValue(search.trim())
-  const list = useQuery({
-    queryKey: ['qproduct', term, ...scope],
-    enabled: !!term && hasPermission('products.read'),
-    queryFn: ({ signal }) =>
-      api.get<{ items: Product[] }>('/api/products?pageSize=12&search=' + encodeURIComponent(term), signal),
-  })
-  const promos = useQuery({
-    queryKey: ['sales-promotions', ...scope],
-    enabled: hasPermission('sales.read'),
-    queryFn: () => api.get<Promotion[]>('/api/sales/promotions'),
-  })
-  const subtotal = form.lines.reduce((n, l) => n + net(l), 0)
-  const calculate = !!(form.promotion || form.voucher)
-  const price = useQuery({
-    queryKey: ['qprice', ...scope, form.lines, form.discount, form.voucher, form.promotion],
-    enabled: calculate && form.lines.length > 0,
-    retry: false,
-    queryFn: () => api.post<Price>(url + '/calculate', form),
-  })
-  const navigate = useNavigate()
-  const client = useQueryClient()
-  function add(line: Line) {
-    patch({ lines: [...form.lines, line] })
-    find('')
-  }
-  function change(i: number, v: Partial<Line>) {
-    patch({ lines: form.lines.map((l, j) => (j === i ? { ...l, ...v } : l)) })
-  }
-  async function save(preview: boolean) {
-    if (busy) return
-    wait(true)
-    fail('')
-    try {
-      const body = { ...form, token: mode === 'copy' ? null : d?.token }
-      const result =
-        mode === 'edit'
-          ? await api.put<{ id: string }>(url + '/' + d?.id, body)
-          : await api.post<{ id: string }>(mode === 'revise' ? url + '/' + d?.id + '/revisions' : url, body)
-      await client.invalidateQueries({ queryKey: ['quote', result.id] })
-      await client.invalidateQueries({ queryKey: ['quotes'] })
-      navigate(preview ? root + '?id=' + result.id : root, { replace: true })
-    } catch (e) {
-      fail(err(e))
-      wait(false)
-    }
-  }
-  return (
-    <>
-      <div className="q-head">
-        <button aria-label="Quay lại" onClick={() => (cancel ? cancel() : navigate(root))}>
-          <ArrowLeft />
-        </button>
-        <h2>{mode === 'revise' ? 'Lập phiên bản mới' : mode === 'edit' ? 'Sửa bản nháp' : 'Tạo báo giá'}</h2>
-        {mode !== 'copy' && d?.number}
-      </div>
-      <div className="q-split">
-        <div>
-          <section className="q-card">
-            <h3>Khách hàng và hiệu lực</h3>
-            {hasPermission('customers.read') && (
-              <Customers
-                pick={(c) =>
-                  patch({ customerId: c.id, customer: c.fullName, phone: c.phone || '', address: c.address })
-                }
-              />
-            )}
-            <div className="q-fields">
-              <label>
-                Khách hàng / Công ty *
-                <input
-                  value={form.customer}
-                  onChange={(e) => patch({ customer: e.target.value, customerId: undefined })}
-                />
-              </label>
-              <label>
-                Điện thoại
-                <input
-                  type="tel"
-                  value={form.phone}
-                  onChange={(e) => patch({ phone: e.target.value, customerId: undefined })}
-                />
-              </label>
-              <label>
-                Ngày lập
-                <input type="date" readOnly value={o.today} />
-              </label>
-              <label>
-                Hiệu lực đến hết ngày
-                <input
-                  type="date"
-                  value={form.until}
-                  min={o.today}
-                  onChange={(e) => patch({ until: e.target.value })}
-                />
-              </label>
-            </div>
-            <details>
-              <summary>Người liên hệ, MST và địa chỉ</summary>
-              <div className="q-fields">
-                <label>
-                  Người liên hệ
-                  <input value={form.contact || ''} onChange={(e) => patch({ contact: e.target.value })} />
-                </label>
-                <label>
-                  Mã số thuế
-                  <input value={form.taxCode || ''} onChange={(e) => patch({ taxCode: e.target.value })} />
-                </label>
-              </div>
-              <label>
-                Địa chỉ
-                <input value={form.address || ''} onChange={(e) => patch({ address: e.target.value })} />
-              </label>
-            </details>
-            {mode === 'revise' && (
-              <label>
-                Lý do tạo phiên bản mới
-                <input value={form.reason || ''} onChange={(e) => patch({ reason: e.target.value })} />
-              </label>
-            )}
-          </section>
-          <section className="q-card">
-            <h3>
-              <Package /> Sản phẩm và dịch vụ
-            </h3>
-            {hasPermission('products.read') && (
-              <>
-                <div className="q-row">
-                  <input
-                    placeholder="Tìm tên sản phẩm, SKU…"
-                    value={search}
-                    onChange={(e) => find(e.target.value)}
-                  />
-                  <button aria-label="Quét mã" onClick={() => scanning(true)}>
-                    <ScanBarcode />
-                  </button>
-                </div>
-                {list.data?.items.map((p) => (
-                  <button className="q-match" key={p.id} onClick={() => add(productLine(p))}>
-                    {p.sku} · {p.name} · {money(p.salePrice)}{' '}
-                    {p.availability !== 'InStock' ? '· Cần xác nhận hàng' : ''}
-                  </button>
-                ))}
-                {list.data?.items.length === 0 && <small>Không tìm thấy hàng.</small>}
-                {scan && (
-                  <ScanDialog
-                    onClose={() => scanning(false)}
-                    onMatch={(p) => {
-                      add(productLine(p))
-                      scanning(false)
-                    }}
-                  />
-                )}
-              </>
-            )}
-            {form.lines.map((l, i) => (
-              <div className="q-line" key={i}>
-                <div className="q-row">
-                  <strong>
-                    {i + 1}. {l.service ? 'Dịch vụ' : l.name}
-                  </strong>
-                  <b>{money(net(l))}</b>
-                  <button
-                    aria-label="Xóa dòng"
-                    onClick={() => patch({ lines: form.lines.filter((_, j) => i !== j) })}
-                  >
-                    <X />
-                  </button>
-                </div>
-                {l.service && (
-                  <label>
-                    Tên dịch vụ
-                    <input value={l.name} onChange={(e) => change(i, { name: e.target.value })} />
-                  </label>
-                )}
-                <div className="q-fields">
-                  <label>
-                    Số lượng
-                    <input
-                      type="number"
-                      min="0.01"
-                      step="0.01"
-                      inputMode="decimal"
-                      value={l.quantity || ''}
-                      onChange={(e) => change(i, { quantity: +e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Đơn giá
-                    <Amount value={l.price} change={(price) => change(i, { price })} />
-                  </label>
-                  <label>
-                    Bảo hành *
-                    <input
-                      list="warranties"
-                      placeholder="Chọn hoặc nhập"
-                      value={l.warranty}
-                      onChange={(e) => change(i, { warranty: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Giảm dòng
-                    <Amount value={l.discount} change={(discount) => change(i, { discount })} />
-                  </label>
-                </div>
-                <details>
-                  <summary>Cấu hình, đơn vị và ghi chú in</summary>
-                  <label>
-                    Cấu hình
-                    <input
-                      value={l.configuration || ''}
-                      onChange={(e) => change(i, { configuration: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Đơn vị
-                    <input
-                      readOnly={!l.service}
-                      value={l.unit}
-                      onChange={(e) => change(i, { unit: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    Ghi chú in
-                    <input value={l.note || ''} onChange={(e) => change(i, { note: e.target.value })} />
-                  </label>
-                </details>
-              </div>
-            ))}
-            <datalist id="warranties">
-              {['Không bảo hành', 'Đổi lỗi 7 ngày', '3 tháng', '6 tháng', '12 tháng', '24 tháng'].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </datalist>
-            <button onClick={() => add(service)}>
-              <Plus />
-              Thêm dịch vụ
-            </button>
-            <label>
-              Điều kiện giao hàng
-              <textarea value={form.terms || ''} onChange={(e) => patch({ terms: e.target.value })} />
-            </label>
-          </section>
-        </div>
-        <aside className="q-card">
-          <h3>Tổng cộng</h3>
-          <div className="q-row">
-            Tiền hàng<strong>{money(subtotal)}</strong>
-          </div>
-          <label>
-            Giảm giá đơn hàng
-            <Amount value={form.discount} change={(discount) => patch({ discount })} />
-          </label>
-          <label>
-            Khuyến mãi
-            <select
-              value={form.promotion || ''}
-              onChange={(e) => patch({ promotion: e.target.value || undefined })}
-            >
-              <option value="">Không áp dụng</option>
-              {promos.data
-                ?.filter((p) => p.isActive)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label>
-            Voucher
-            <input value={form.voucher || ''} onChange={(e) => patch({ voucher: e.target.value })} />
-          </label>
-          {price.data?.offers.map((a) => (
-            <p key={a.name}>
-              {a.name} · −{money(a.amount)}
-            </p>
-          ))}
-          {price.error && <p role="alert">{err(price.error)}</p>}
-          <small>Xem trước sẽ lưu nháp. Chưa giữ hàng, chưa thu tiền.</small>
-          <button disabled={busy} onClick={() => save(false)}>
-            Lưu nháp
-          </button>
-          <div className="q-dock">
-            {error && <p role="alert">{error}</p>}
-            <strong>
-              Tổng báo giá
-              <b>
-                {calculate
-                  ? price.data
-                    ? money(price.data.total)
-                    : 'Chờ kiểm tra'
-                  : money(subtotal - form.discount)}
-              </b>
-            </strong>
-            <button
-              className="q-primary"
-              disabled={busy || (calculate && !price.data)}
-              onClick={() => save(true)}
-            >
-              {busy ? 'Đang lưu…' : 'Xem trước A4'}
-            </button>
-          </div>
-        </aside>
-      </div>
-    </>
-  )
-}
-
 function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
   const scope = useScope()
   const [mode, set] = useState(''),
@@ -973,6 +580,7 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
     !!r.error ||
     r.lines.some((l) => l.error) ||
     !customerId ||
+    (r.needsBuyer && (!selected?.fullName.trim() || (selected.phone || '').replace(/\D/g,'').length < 8)) ||
     !delivery ||
     (r.changed && (!o.price || !priceReason.trim())) ||
     (delivery === 'now' && (!o.deliver || r.serial)) ||
@@ -988,6 +596,7 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
     const body = {
       ...step(d),
       customerId,
+      buyer: r?.needsBuyer && selected ? { fullName: selected.fullName, phone: selected.phone, updatedAtUtc: selected.updatedAtUtc } : undefined,
       total: d.data.total,
       accepted,
       deliver: delivery === 'now',
@@ -1049,20 +658,22 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
         {review.error && <p role="alert">{err(review.error)}</p>}
         {r && (
           <fieldset disabled={busy}>
-            <strong>Khách hàng · {f.phone}</strong>
+            <strong>{r.needsBuyer ? 'Chọn người mua để lập hóa đơn' : 'Khách hàng · ' + f.phone}</strong>
             {f.customerId ? (
               <small>
                 {r.profile?.fullName} · {r.profile?.code}
               </small>
             ) : (
               <>
-                <Customers initial={f.phone} pick={choose} />
+                {!selected && <Customers initial={f.phone} pick={choose} />}
                 {selected && (
                   <p>
                     Đã chọn {selected.fullName} · {selected.code} · {selected.phone}
+                    <button onClick={()=>{choose(undefined); agree(false)}}>Đổi khách</button>
+                    {(selected.phone || '').replace(/\D/g,'').length < 8 && <small>Chọn khách có số điện thoại hợp lệ.</small>}
                   </p>
                 )}
-                {hasPermission('customers.manage') && (
+                {!selected && hasPermission('customers.manage') && (
                   <button onClick={() => newCustomer(true)}>Thêm khách hàng</button>
                 )}
               </>
@@ -1196,7 +807,7 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
       </section>
       {create && (
         <CustomerEditorDialog
-          initialValues={{ fullName: f.customer, phone: f.phone, address: f.address || '', taxCode: f.taxCode || '' }}
+          initialValues={{ fullName: f.isWalkIn ? '' : f.customer, phone: f.phone, address: f.address || '', taxCode: f.taxCode || '' }}
           onClose={() => newCustomer(false)}
           onSaved={(c) => {
             choose(c)

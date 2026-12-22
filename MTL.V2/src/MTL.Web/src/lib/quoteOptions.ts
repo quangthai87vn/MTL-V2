@@ -11,6 +11,8 @@ export type QuoteOptions = {
   debt: boolean
   deliver: boolean
   later: boolean
+  goodsWarranty: string
+  serviceWarranty: string
   today: string
   until: string
 }
@@ -23,4 +25,18 @@ export function useQuoteOptions() {
     queryFn: () => api.get<QuoteOptions>('/api/quotes/options'),
     staleTime: 30000,
   })
+}
+
+export function quoteAvailability(
+  item: { availability: string; trackInventory?: boolean; availableQuantity?: number },
+  quantity: number,
+  allowed: boolean,
+) {
+  return allowed &&
+    item.availability === 'InStock' &&
+    item.trackInventory &&
+    item.availableQuantity != null &&
+    item.availableQuantity >= Math.max(quantity, 1)
+    ? 'Khả dụng ' + item.availableQuantity
+    : 'Cần xác nhận hàng'
 }

@@ -33,7 +33,7 @@ export function SaleScanner({ onAdd, cart }: { onAdd: (product: Product) => void
 type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
   | { onCode: (code: string) => void; onMatch?: never }
 
-export function ScanDialog({ onClose, onMatch, onCode, sale = false, cart, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; cart?: CartLine[]; title?: string }) {
+export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = false, cart, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; quote?: boolean; cart?: CartLine[]; title?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
@@ -88,11 +88,13 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, cart, title
       setMessage('Đang tìm sản phẩm…')
       try {
         const params = scanSearch(code)
-        if (sale) params.set('sort','repair')
+        if (sale || quote) params.set('sort','repair')
+        if (quote) params.set('stock', 'all')
         const { items } = await api.get<{ items: Product[] }>('/api/products?' + params, signal)
         if (signal.aborted) return
-        const product = matchSaleProduct(items, code)
-        const issue = checkStock(product)
+        const product = quote ? items.find(p => p.sku === code && p.status === 'Active') : matchSaleProduct(items, code)
+        if (!product || (quote && items.length !== 1)) return fail('Không xác định được một sản phẩm đang kinh doanh. Hãy thử tìm theo tên.')
+        const issue = quote ? undefined : checkStock(product)
         if (issue) return fail(issue)
         // A photo can contain several labels. Live scans use the centre guide.
         if (file) {
@@ -151,7 +153,7 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, cart, title
       stop()
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [attempt, file, choosing, sale, manual])
+  }, [attempt, file, choosing, sale, quote, manual])
 
   function restart(image?: File, sku: string | null = null) {
     setLooking(false)

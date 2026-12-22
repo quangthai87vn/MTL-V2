@@ -16,22 +16,6 @@ internal sealed class SaleRenderer(SaleA4 sale) : A4Canvas
     private string Help => sale.Handover ? "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã phiếu."
         : "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.";
     private float End => Small ? 267 : 259;
-    private void Code()
-    {
-        if (canvas == null || sale.Bars is not { Length: > 0 and < 130 } pattern ||
-            pattern.Any(c => c is < '1' or > '4')) return;
-        int length = pattern.Sum(c => c - '0') * 3;
-        if (length + 60 > 60 * Dots) return;
-        float x = MathF.Round(169 * Dots - length / 2f);
-        paint.Color = SKColors.Black;
-        for (int i = 0; i < pattern.Length; i++)
-        {
-            int width = (pattern[i] - '0') * 3;
-            if (i % 2 == 0) canvas.DrawRect(x, MathF.Round(15.5f * Dots), width, 132, paint);
-            x += width;
-        }
-    }
-
     private float Start(bool first)
     {
         if (!first)
@@ -52,7 +36,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : A4Canvas
         y = Text(sale.Address, companyX, y, companyWidth, 9.6f, leading: 5.3f);
         y = Text(sale.Phone, companyX, y, companyWidth, 9.6f, leading: 5.3f);
         y = Text(SaleA4.ContactLine(sale.Website, sale.Email), companyX, y, companyWidth, 9, 1, Red);
-        Code();
+        DrawCode(sale.Bars);
         var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 11, 1, Ink, SKTextAlign.Center);
         y = Math.Max(40, Math.Max(y, codeBottom) + 2);
         Accent(y);
@@ -96,7 +80,7 @@ internal sealed class SaleRenderer(SaleA4 sale) : A4Canvas
         y = Text(sale.Address, x, y, width, 9, leading: 4.3f);
         y = Text(sale.Phone, x, y, width, 9, leading: 4.3f);
         y = Text(SaleA4.ContactLine(sale.Website, sale.Email), x, y, width, 9, 1, Red, leading: 4);
-        Code();
+        DrawCode(sale.Bars);
         var codeBottom = Text(sale.Number, 142, sale.Bars == null ? 24 : 32.3f, 54, 10, 1, Ink, SKTextAlign.Center);
         // Text returns the next baseline, not the ink's bottom edge.
         y = Math.Max(35, Math.Max(y, codeBottom - 1.5f));

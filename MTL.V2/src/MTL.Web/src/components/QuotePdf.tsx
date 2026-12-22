@@ -5,6 +5,7 @@ import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 export function QuotePdf({ blob }: { blob: Blob }) {
   const ref = useRef<HTMLDivElement>(null)
   const [zoom, scale] = useState(100)
+  const [pages, setPages] = useState(0)
   const [error, fail] = useState(false)
   useEffect(() => {
     let dispose: (() => void) | undefined,
@@ -20,6 +21,8 @@ export function QuotePdf({ blob }: { blob: Blob }) {
         void task.destroy()
       }
       const doc = await task.promise
+      if (closed) return
+      setPages(doc.numPages)
       for (let i = 1; i <= doc.numPages && !closed; i++) {
         const page = await doc.getPage(i)
         if (closed) return
@@ -43,7 +46,7 @@ export function QuotePdf({ blob }: { blob: Blob }) {
   return (
     <div className="q-paper">
       <div className="q-row">
-        <b>A4 · PDF</b>
+        <b>A4 · {pages ? pages + ' trang' : 'PDF'}</b>
         <button aria-label="Thu nhỏ" onClick={() => scale(Math.max(50, zoom - 25))}>
           <Minus />
         </button>

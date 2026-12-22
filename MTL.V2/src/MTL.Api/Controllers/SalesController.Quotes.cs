@@ -11,22 +11,39 @@ using System.Text.Json;
 
 namespace MTL.Api.Controllers;
 
-public record QuoteItem(Guid? ProductId, string Name, string Sku, string Unit, string Warranty,
+public record QuoteItem(Guid? ProductId, string Name, string Sku, string Unit, string? Warranty,
     decimal Quantity, decimal Price, decimal Discount, string? Configuration, string? Note, bool Service = false);
-public record QuoteForm(Guid? CustomerId, string Customer, string Phone, string? Contact, string? TaxCode, string? Address,
+public record QuoteForm(Guid? CustomerId, string? Customer, string? Phone, string? Contact, string? TaxCode, string? Address,
     DateOnly Until, string? Terms, QuoteItem[] Lines, decimal Discount, string? Voucher, Guid? Promotion,
-    Guid? Token = null, Guid? OriginId = null, string? Reason = null);
+    Guid? Token = null, Guid? OriginId = null, string? Reason = null, bool IsWalkIn = false);
 public record QuoteOffer(string Name, decimal Amount, Guid Id, string? Code, DiscountType Type,
     decimal Value, decimal Minimum, decimal? Maximum, DateTimeOffset? Starts, DateTimeOffset? Ends);
 public record Quoted(QuoteForm Form, decimal Subtotal, QuoteOffer[] Offers, decimal Total,
-    string Company, string? Website, string? Hotline, string? Logo);
+    string Company, string? Website, string? Hotline, string? Logo, string? Address = null, string? Email = null, string? Author = null);
 public record QuoteStep(Guid RevisionId, Guid Token, string? Reason = null);
 public record CloseQuote(Guid RevisionId, Guid Token, Guid CustomerId, decimal Total, bool Accepted,
     bool? Deliver, decimal Paid, PaymentMethod? Method, Guid? AccountId, DateTimeOffset? Due, string? DebtReason,
-    string? PriceReason, bool Received = false, string? PriceReview = null);
+    string? PriceReason, bool Received = false, string? PriceReview = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    QuoteBuyer? Buyer = null);
+public record QuoteBuyer(string FullName, string Phone, DateTimeOffset? UpdatedAtUtc);
 
 public sealed partial class SalesController
 {
+    private const string GoodsWarranty = "3 tháng", ServiceWarranty = "Không BH";
+
+    private static QuoteForm NormalizeQuote(QuoteForm form)
+    {
+        if (form.IsWalkIn)
+            form = form with { CustomerId = null, Customer = "Khách lẻ", Phone = "", Contact = null, TaxCode = null, Address = null };
+        return form with {
+            Phone = form.Phone ?? "",
+            Lines = (form.Lines ?? []).Select(l => l == null ? null! : l with {
+                Warranty = Clean(l.Warranty) ?? (l.Service ? ServiceWarranty : GoodsWarranty)
+            }).ToArray()
+        };
+    }
+
     private IConfiguration QuoteSettings => HttpContext.RequestServices.GetRequiredService<IConfiguration>();
     private bool QuotesOn => QuoteSettings.GetValue<bool>("Quotes:Enabled") && Has(Permissions.QuotesRead);
     private bool Has(string permission) => User.HasClaim("permission", permission);
@@ -72,6 +89,7 @@ public sealed partial class SalesController
         later = CanConvert && financialPayments.IsFinancialCoreWriter, price = CanConvert && Has(Permissions.QuotesPrice),
         deliver = CanConvert && CanPerform(Permissions.SalesDeliver, Permissions.InventoryManage),
         debt = CanConvert && CanDeliverWithDebt(), pay = CanConvert && Has(Permissions.PaymentsPost),
+        goodsWarranty = GoodsWarranty, serviceWarranty = ServiceWarranty,
         today = Today, until = Today.AddDays(Math.Clamp(QuoteSettings.GetValue("Quotes:Days", 7), 1, 365) - 1)
     });
 
@@ -126,14 +144,24 @@ public sealed partial class SalesController
         if (lines is not { Length: > 0 and <= 100 } || !Money(form.Discount))
             throw new InvalidDataException("Cần 1–100 dòng và khoản giảm hợp lệ.");
         var subtotal = 0m;
-        foreach (var l in lines)
+        for (int index = 0; index < lines.Length; index++)
         {
-            if (l == null || l.Service == l.ProductId.HasValue || Clean(l.Warranty) == null || Clean(l.Name) == null ||
-                Clean(l.Unit) == null || l.Name.Length > 300 || l.Warranty.Length > 80 || l.Configuration?.Length > 500 ||
-                l.Note?.Length > 200 || l.Unit.Length > 30 || l.Quantity is <= 0 or > 99999 ||
-                decimal.Round(l.Quantity, 2) != l.Quantity || !Money(l.Price) || !Money(l.Discount) ||
-                !Money(SalePricing.LineNet(l.Quantity, l.Price, l.Discount)))
-                throw new InvalidDataException("Kiểm tra loại hàng, tên, đơn vị, số lượng, giá, giảm và bảo hành từng dòng (ghi Không bảo hành nếu áp dụng).");
+            var l = lines[index] ?? throw new InvalidDataException($"Dòng {index + 1} · Thiếu dữ liệu.");
+            string? problem = l switch {
+                _ when l.Service == l.ProductId.HasValue => "Kiểm tra loại sản phẩm hoặc dịch vụ.",
+                _ when Clean(l.Name) == null || l.Name.Length > 300 => "Nhập tên, tối đa 300 ký tự.",
+                _ when Clean(l.Unit) == null || l.Unit.Length > 30 => "Nhập đơn vị, tối đa 30 ký tự.",
+                _ when Clean(l.Warranty) == null || l.Warranty!.Length > 80 => "Kiểm tra bảo hành, tối đa 80 ký tự.",
+                _ when l.Configuration?.Length > 500 => "Cấu hình tối đa 500 ký tự.",
+                _ when l.Note?.Length > 200 => "Ghi chú tối đa 200 ký tự.",
+                _ when l.Quantity <= 0 => "Số lượng phải lớn hơn 0.",
+                _ when l.Quantity > 99999 || decimal.Round(l.Quantity, 2) != l.Quantity => "Số lượng tối đa 99.999 và 2 số thập phân.",
+                _ when !Money(l.Price) => "Đơn giá phải là số nguyên từ 0 đến 999.999.999.999 đ.",
+                _ when !Money(l.Discount) || l.Discount > l.Quantity * l.Price => "Giảm dòng không hợp lệ hoặc vượt tiền hàng.",
+                _ when !Money(SalePricing.LineNet(l.Quantity, l.Price, l.Discount)) => "Thành tiền vượt giới hạn hoặc lẻ dưới 1 đồng.",
+                _ => null
+            };
+            if (problem != null) throw new InvalidDataException($"Dòng {index+1} · {l.Name} · {problem}");
             subtotal += SalePricing.LineNet(l.Quantity, l.Price, l.Discount);
         }
         if (!Money(subtotal) || form.Discount > subtotal) throw new InvalidDataException("Kiểm tra tổng và giảm giá đơn.");
@@ -160,15 +188,27 @@ public sealed partial class SalesController
             left -= value;
         }
         var seller = await db.Companies.AsNoTracking().Where(c => c.Id == Tenant)
-            .Select(c => new { c.Name, c.Website, c.Phone, c.LogoDataUrl }).SingleAsync(ct);
-        return new(form, subtotal, offers.ToArray(), left, seller.Name, seller.Website, seller.Phone, Printing.SalePrintModel.Logo(seller.LogoDataUrl));
+            .Select(c => new { c.Name, c.Website, c.Phone, c.LogoDataUrl, c.Address, c.Email }).SingleAsync(ct);
+        var author = await db.Users.AsNoTracking().Where(u => u.CompanyId == Tenant && u.Id == Actor)
+            .Select(u => u.FullName).SingleOrDefaultAsync(ct);
+        return new(form, subtotal, offers.ToArray(), left, seller.Name, seller.Website, seller.Phone, Printing.SalePrintModel.Logo(seller.LogoDataUrl),
+            seller.Address, seller.Email, author);
+    }
+
+    [Authorize(Policy = Permissions.ProductsRead), HttpPost("/api/quotes/product-images")]
+    public async Task<IActionResult> QuoteImages(Guid[] ids, CancellationToken ct)
+    {
+        if (!QuotesOn) return Forbid();
+        if (ids.Length > 100) return BadRequest();
+        return Ok(await db.Products.AsNoTracking().Where(p => ids.Contains(p.Id))
+            .Select(p => new { p.Id, p.PrimaryImageUrl }).ToListAsync(ct));
     }
 
     [Authorize(Policy = Permissions.QuotesManage), HttpPost("/api/quotes/calculate")]
     public async Task<IActionResult> CalculateQuote(QuoteForm form, CancellationToken ct)
     {
         if (!QuotesOn) return Forbid();
-        try { var p = await Price(form, ct); return Ok(new { p.Subtotal, p.Total, p.Offers }); }
+        try { var p = await Price(NormalizeQuote(form), ct); return Ok(new { p.Subtotal, p.Total, p.Offers }); }
         catch (InvalidDataException e) { return BadRequest(new { message = e.Message }); }
     }
 
@@ -177,10 +217,12 @@ public sealed partial class SalesController
     public async Task<IActionResult> SaveQuote([FromRoute] Guid? id, QuoteForm form, CancellationToken ct)
     {
         if (!QuotesOn) return Forbid();
+        form = NormalizeQuote(form);
         var day = Today;
-        if (form.Phone == null || Clean(form.Customer) == null || form.Customer.Length > 200 || form.Phone.Length > 30 ||
+        if (form.Until < day) return BadRequest(new { message = "Hạn báo giá không được trước ngày lập." });
+        if (form.Phone == null || string.IsNullOrWhiteSpace(form.Customer) || form.Customer.Length > 200 || form.Phone.Length > 30 ||
             form.Address?.Length > 250 || form.Contact?.Length > 100 || form.TaxCode?.Length > 30 ||
-            form.Terms?.Length > 600 || form.Until < day || form.Reason?.Length > 300)
+            form.Terms?.Length > 600 || form.Reason?.Length > 300)
             return BadRequest(new { message = "Kiểm tra thông tin khách và hạn báo giá." });
         if (form.CustomerId is Guid customer)
         {
@@ -359,8 +401,8 @@ public sealed partial class SalesController
             .Select(c => new { c.Code, c.FullName, c.Phone }).SingleOrDefaultAsync(ct);
         if (data.Form.CustomerId.HasValue && (customer == null || NormalizePhone(customer.Phone ?? "") != v.Phone))
             error = "Hồ sơ khách đã thay đổi. Chọn lại khách trên phiên bản mới.";
-        if (v.Phone.Length < 8) error = "Cần bổ sung số điện thoại trên báo giá.";
-        return Ok(new { lines, error, v.Total, v.Customer, v.Phone, data.Form.CustomerId, profile = customer, priceReview = PriceDiff(lines),
+        if (!data.Form.IsWalkIn && v.Phone.Length < 8) error ??= "Bổ sung số điện thoại trên bản nháp hoặc lập phiên bản mới.";
+        return Ok(new { needsBuyer = data.Form.IsWalkIn, lines, error, v.Total, v.Customer, v.Phone, data.Form.CustomerId, profile = customer, priceReview = PriceDiff(lines),
             serial = lines.Any(l => l.Serial), changed = lines.Any(l => l.Price != l.Current) });
     }
 
@@ -408,8 +450,16 @@ public sealed partial class SalesController
         var f = data.Form;
         var customer = await db.Customers.FromSqlInterpolated($"SELECT * FROM \"Customers\" WHERE \"Id\"={cmd.CustomerId} AND \"CompanyId\"={Tenant} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
-        if (customer == null || f.CustomerId != null && customer.Id != f.CustomerId ||
-            v.Phone.Length < 8 || NormalizePhone(customer.Phone ?? "") != v.Phone)
+        var phone = NormalizePhone(customer?.Phone ?? "");
+        if (customer == null || phone.Length < 8 || string.IsNullOrWhiteSpace(customer.FullName))
+            return Conflict(new { message = "Chọn hồ sơ khách hàng có tên và số điện thoại hợp lệ." });
+        if (f.IsWalkIn)
+        {
+            if (cmd.Buyer == null || NormalizePhone(cmd.Buyer.Phone) != phone ||
+                cmd.Buyer.FullName != customer.FullName || cmd.Buyer.UpdatedAtUtc != customer.UpdatedAtUtc)
+                return Conflict(new { message = "Hồ sơ khách đã thay đổi. Tìm và chọn lại khách trước khi lập hóa đơn." });
+        }
+        else if (f.CustomerId != null && customer.Id != f.CustomerId || phone != v.Phone)
             return Conflict(new { message = "Xác minh lại khách hàng và số điện thoại." });
         foreach (var pid in f.Lines.Select(l => l.ProductId).OfType<Guid>().Distinct().Order())
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Products\" WHERE \"CompanyId\"={Tenant} AND \"Id\"={pid} FOR UPDATE", ct);
@@ -441,9 +491,9 @@ public sealed partial class SalesController
             discounts.Add(offer.Code == null ? new(SalesDiscountSource.Promotion, offer.Id, null, null, 0, null) :
                 new(SalesDiscountSource.Voucher, null, offer.Code, null, 0, null));
         var reference = $"Từ báo giá {q.Number} / bản {v.Version:00}";
-        var request = new CreateSalesInvoiceRequest(SalesInvoiceType.Sale, customer.FullName, v.Phone, null, null, null, null,
+        var request = new CreateSalesInvoiceRequest(SalesInvoiceType.Sale, customer.FullName, phone, null, null, null, null,
             f.Lines.Select(l => new CreateSalesInvoiceLineRequest(l.ProductId, l.Name, l.Quantity, l.Unit, l.Price, l.Discount,
-                string.Join(" · ", new[] { l.Configuration, l.Note }.Where(n => Clean(n) != null))) { WarrantyPeriod = l.Warranty }).ToArray(),
+                string.Join(" · ", new[] { l.Configuration, l.Note }.Where(n => Clean(n) != null))) { WarrantyPeriod = l.Warranty! }).ToArray(),
             null, null, 0, null, cmd.Paid == 0 ? [] : [new(cmd.Method!.Value, cmd.Method == PaymentMethod.Cash ? null : cmd.AccountId, cmd.Paid, null, null, null)],
             false, null, null, cmd.Due, null, reference)
         {

@@ -448,8 +448,218 @@ def t21():
         product("SalePrice", "180000")
 
 
+def t22():
+    # Stale private details from a previously selected contact must not survive.
+    before = counts()
+    blank = line()
+    del blank["warranty"]
+    service = dict(
+        name="Cài đặt",
+        service=True,
+        unit="lần",
+        sku="",
+        price=50000,
+        quantity=1,
+        discount=0,
+    )
+    cart = [
+        blank,
+        dict(line("MOUSE"), warranty=None),
+        dict(line(), warranty="  ", discount=25000),
+        service,
+    ]
+    f = dict(
+        form,
+        isWalkIn=True,
+        address="Địa chỉ cũ",
+        taxCode="MST-TEST",
+        lines=cart,
+        discount=0,
+    )
+    calc = api("quotes/calculate", f)
+    v = save(f)
+    data = rewind(v)["data"]
+    assert calc["total"] == data["total"] == 1045000
+    a = data["form"]
+    assert (
+        a["isWalkIn"]
+        and a["customer"] == "Khách lẻ"
+        and not any(
+            a.get(k) for k in ["customerId", "phone", "contact", "taxCode", "address"]
+        )
+    )
+    assert [l["warranty"] for l in a["lines"]] == ["3 tháng"] * 3 + ["Không BH"]
+    assert not sql(f"""select "CustomerId" from "Quotes" where "Id"='{v["id"]}'""")
+    assert counts() == before
+    api("quotes", dict(f, lines=[dict(blank, quantity=0)]), want=400)
+    limited("quotes", f, want=403)
+    named = simple(customerId=None, customer="Công ty chưa có số", phone="")
+    assert not rewind(named)["data"]["form"]["isWalkIn"]
+    assert api(route(named) + "/conversion-preview", named)["error"]
+    # Backward compatibility for a snapshot without new fields.
+    sql(
+        f"""update "QuoteVersions" set "Snapshot"=("Snapshot" #- '{{Form,IsWalkIn}}')-'Author'-'Email'-'Address' where "Id"='{named["revisionId"]}'"""
+    )
+    assert not rewind(named)["data"]["form"]["isWalkIn"] and pdf(named).startswith(
+        b"%PDF"
+    )
+
+
+def t23():
+    v = simple(
+        isWalkIn=True,
+        lines=[
+            dict(line(), warranty="Không BH"),
+            dict(line("MOUSE"), warranty="18 tháng"),
+        ],
+    )
+    v.update(token=step(v, "Issued")["token"])
+    orig = pdf(v)
+    review = api(route(v) + "/conversion-preview", v)
+    assert review["needsBuyer"] and not review.get("error")
+    buyer = next(
+        x for x in api("customers?search=0900000101")["items"] if x["code"] == "TEST-B"
+    )
+    info = {k: buyer[k] for k in ["fullName", "phone", "updatedAtUtc"]}
+    foreign = sql(
+        """select c."Id" from "Customers" c join "Companies" co on co."Id"=c."CompanyId" where co."Code"='QOTHER' limit 1"""
+    )
+    conv(v, customerId=foreign, buyer=info, want=409)
+    conv(v, customerId=buyer["id"], want=409)
+    conv(v, customerId=buyer["id"], buyer=dict(info, phone="0900000009"), want=409)
+    conv(v, customerId=buyer["id"], buyer=dict(info, fullName="Sai tên"), want=409)
+    conv(
+        v,
+        customerId=buyer["id"],
+        buyer=dict(info, updatedAtUtc="2000-01-01T00:00:00Z"),
+        want=409,
+    )
+    args = dict(customerId=buyer["id"], buyer=info, key=uid())
+    inv = conv(v, **args)["invoiceId"]
+    assert conv(v, **args)["invoiceId"] == inv
+    assert pdf(v) == orig and rewind(v)["data"]["form"]["isWalkIn"]
+    doc = api("sales/" + inv)
+    assert doc["customerId"] == buyer["id"] and doc["customerPhone"] == buyer["phone"]
+    assert sorted(l["warrantyPeriod"] for l in doc["lines"]) == ["18 tháng", "Không BH"]
+
+
+def t24():
+    # Generate real test-only product records from the layout scenarios.
+    import base64
+
+    icon = (
+        Path(__file__).resolve().parents[2] / "src/MTL.Web/public/mobile/icon-180.png"
+    )
+    logo = base64.b64encode(icon.read_bytes()).decode()
+    sql(
+        f"""update "Companies" set "LogoDataUrl"='data:image/png;base64,{logo}', "Address"='Mỹ Tho, Đồng Tháp', "Phone"='0900 000 000', "Email"='sales@example.test' where "Code"='MTL' """
+    )
+    catalog = [
+        (
+            "Dell Inspiron 5559 | Core i5-6200U | RAM 8 GB | SSD 128 GB | 15.6″ HD",
+            4990000,
+            3,
+        ),
+        (
+            "Dell Vostro 3400 | Core i5-1135G7 | RAM 8 GB | SSD 512 GB | 14″ FHD",
+            8990000,
+            6,
+        ),
+        (
+            "Dell Inspiron 14 Plus 7430 | Core i7-13620H | RAM 16 GB | SSD 1 TB | 14″ 2.5K",
+            22990000,
+            12,
+        ),
+        (
+            "Dell Inspiron 5510 | Core i5-11320H | RAM 16 GB | SSD 512 GB | 15.6″ FHD",
+            14990000,
+            6,
+        ),
+        (
+            "Dell Inspiron 5510 MX450 | Core i5-11320H | RAM 16 GB | SSD 512 GB | MX450",
+            15490000,
+            6,
+        ),
+        (
+            "Dell Latitude 3480 | Core i3-6006U | RAM 8 GB | SSD 256 GB | 14″ HD",
+            4490000,
+            3,
+        ),
+        (
+            "Dell Latitude E7470 | Core i7-6600U | RAM 16 GB | SSD 256 GB | 14″ FHD",
+            5990000,
+            3,
+        ),
+        ("HP 245 G8 | Ryzen 3 3250U | RAM 8 GB | SSD 256 GB | 14″ FHD", 9790000, 12),
+        (
+            "Acer Aspire Lite 16 AL16-52P | Core i5-13420H | RAM 16 GB | SSD 512 GB | 16″",
+            12990000,
+            12,
+        ),
+        (
+            "MSI Gaming PL62 7RC | Core i5-7300HQ | RAM 8 GB | SSD 256 GB | MX150",
+            6790000,
+            3,
+        ),
+    ]
+    lines = []
+    for index, (name, price, months) in enumerate(catalog, 1):
+        sku = f"TEST-Q-{index:02}"
+        image = (
+            "/qa-laptop.svg"
+            if index not in (2, 3)
+            else ("/missing.png" if index == 2 else "")
+        )
+        pid = sql(f"""insert into "Products" ("Id","CompanyId","Sku","Name","SalePrice","CostPrice","StockQuantity","TrackInventory","Availability","Status","SyncState","Unit","ConcurrencyToken","IsDeleted","CreatedAtUtc","UpdatedAtUtc","PrimaryImageUrl")
+        select gen_random_uuid(),"Id",'{sku}','{name}',{price},10000,30,true,'InStock','Active','NotLinked','Cái',gen_random_uuid(),false,now(),now(),'{image}' from "Companies" where "Code"='MTL' returning "Id" """).splitlines()[
+            0
+        ]
+        lines.append(
+            dict(
+                productId=pid,
+                name=name,
+                price=price,
+                unit="Cái",
+                sku=sku,
+                quantity=1,
+                discount=0,
+                warranty=f"{months} tháng",
+            )
+        )
+    before = counts()
+    v = save(
+        dict(
+            isWalkIn=True,
+            until=opt["until"],
+            terms="Cần xác nhận tình trạng hàng khi đặt mua.",
+            lines=lines,
+            discount=500000,
+        )
+    )
+    assert v["total"] == 107000000 and rewind(v)["data"]["subtotal"] == 107500000
+    step(v, "Issued")
+    Path("ten.pdf").write_bytes(pdf(v))
+    Path("lines.json").write_text(json.dumps(lines))
+    assert counts() == before
+    sql("""update "Products" set "Availability"='OutOfStock' where "Sku"='TEST-Q-03'""")
+    w = simple(isWalkIn=True, lines=[lines[2]])
+    review = api(route(w) + "/conversion-preview", w)
+    assert review["lines"][0]["error"] and review["needsBuyer"]
+    longline = dict(
+        line(),
+        configuration=("Đặc tính kỹ thuật chi tiết. " * 17),
+        note="Ghi chú in",
+        price=90000000000,
+        discount=500000,
+    )
+    large = simple(lines=[longline], terms="Giao theo thỏa thuận. " * 25)
+    Path("large.pdf").write_bytes(pdf(large))
+    longline["configuration"] = "A\n" * 240
+    Path("split.pdf").write_bytes(pdf(simple(lines=[longline])))
+
+
 failed = []
-for i in sys.argv[1:] or range(1, 22):
+for i in sys.argv[1:] or range(1, 25):
     try:
         globals()[f"t{int(i):02}"]()
         print(i, "OK", flush=True)

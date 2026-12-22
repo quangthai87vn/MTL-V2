@@ -52,10 +52,20 @@ internal abstract class A4Canvas : IDisposable
         var step = leading > 0 ? leading : pt * .47f;
         paint.Color = new SKColor(color);
         var anchor = x + (align == SKTextAlign.Center ? width / 2 : align == SKTextAlign.Right ? width : 0);
+        foreach (var part in Wrap(value, font, width))
+        {
+            canvas?.DrawText(part, anchor * Dots, y * Dots, align, font, paint);
+            y += step;
+        }
+        return y;
+    }
+
+    protected static IEnumerable<string> Wrap(string value, SKFont font, float width)
+    {
         foreach (var paragraph in value.ReplaceLineEndings("\n").Split('\n'))
         {
             var text = paragraph.Trim();
-            if (text.Length == 0) { y += step; continue; }
+            if (text.Length == 0) { yield return ""; continue; }
             while (text.Length > 0)
             {
                 int n = Math.Min(text.Length, (int)font.BreakText(text, width * Dots));
@@ -67,12 +77,26 @@ internal abstract class A4Canvas : IDisposable
                     if (char.IsHighSurrogate(text[n - 1])) n--;
                 }
                 if (n == 0) throw new InvalidDataException("Ký tự quá rộng.");
-                canvas?.DrawText(text[..n].TrimEnd(), anchor * Dots, y * Dots, align, font, paint);
+                yield return text[..n].TrimEnd();
                 text = text[n..].TrimStart();
-                y += step;
             }
         }
-        return y;
+    }
+
+    protected void DrawCode(string? bars)
+    {
+        if (canvas == null || bars is not { Length: > 0 and < 130 } pattern ||
+            pattern.Any(c => c is < '1' or > '4')) return;
+        int length = pattern.Sum(c => c - '0') * 3;
+        if (length + 60 > 60 * Dots) return;
+        float x = MathF.Round(169 * Dots - length / 2f);
+        paint.Color = SKColors.Black;
+        for (int i = 0; i < pattern.Length; i++)
+        {
+            int width = (pattern[i] - '0') * 3;
+            if (i % 2 == 0) canvas.DrawRect(x, MathF.Round(15.5f * Dots), width, 132, paint);
+            x += width;
+        }
     }
 
     public void Dispose()

@@ -532,3 +532,95 @@
     margin-top: 8px;
   }
 }
+
+/* The quote wizard is portalled above the app shell on both routes. */
+body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
+.ri-root.qw-root {z-index:300}
+.qw-root .ri-head {padding-inline:max(16px,calc((100% - 1080px)/2));gap:9px}
+.qw-root .ri-head>div {flex:1}
+.qw-root .ri-head small {font-size:12px;font-weight:650}
+.qw-root .ri-head h1 {font-size:18px}
+.qw-root .ri-head>span {font-size:13px}
+.qw-content {width:100%;max-width:1080px;margin:auto;display:grid;align-items:start;gap:16px;grid-template-columns:minmax(0,1fr) minmax(310px,36%)}
+.qw-content.step-1 {max-width:580px;grid-template-columns:minmax(0,1fr)}
+.qw-content>div,.qw-content>aside,.qw-fields {display:grid;gap:14px}
+.qw-content .ri-card {gap:14px;padding:20px;display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
+.qw-content h2 {font-size:17px}
+.qw-content .ri-row button {gap:5px}
+.qw-root label.qw-tick {display:flex;align-items:center;gap:13px;padding:14px;border:1px solid var(--line);border-radius:13px;cursor:pointer}
+.qw-tick:has(:checked) {background:#fff4f5;border-color:#eb96a4!important;color:var(--red)}
+.qw-root .qw-tick input[type=checkbox] {width:23px;height:23px;min-height:23px;flex:none;accent-color:var(--red);appearance:auto;padding:0;border-radius:6px}
+.qw-tick small {margin-top:3px;font-size:13px}
+.qw-root .ri-result {justify-content:flex-start;gap:12px}
+.qw-content details {border-top:1px solid var(--line);padding-top:4px}
+.qw-content details[open] label {margin-block:10px}
+.qw-root .qw-add {display:grid;grid-template-columns:1fr 50px;gap:10px}
+.qw-root .qw-add button {background:#fff2f3;border:1px solid #f3cbd1;color:var(--red)}
+.qw-root .ri-hit {grid-template-columns:60px 1fr 44px;align-items:center}
+.qw-root .ri-thumb,.qw-root .ri-thumb img {width:60px;height:60px}
+.qw-root .ri-name {min-height:44px}
+.qw-root .ri-hit,.qw-content .ri-card {overflow-wrap:anywhere}
+.qw-root .qw-config {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
+.qw-root .ri-picker .ri-head {padding-inline:max(18px,calc((100% - 600px)/2))}
+.qw-root .ri-picker .ri-head button {min-width:48px}
+.qw-cart article {border-top:1px solid var(--line);padding-top:14px;display:grid;gap:10px;scroll-margin:10px}
+.qw-summary {display:grid;grid-template-columns:60px 1fr;gap:12px;align-items:center}
+.qw-summary strong {font-size:16px}
+.qw-summary small {font-size:13px;margin-top:2px}
+.qw-summary .qw-warning {color:#935407}
+.qw-controls,.qw-actions,.qw-qty {display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap}
+.qw-root .qw-warranty {flex:1 1 116px;max-width:220px;display:grid;gap:6px}
+.qw-root .qw-warranty select {font-size:16px!important;padding:6px 3px}
+.qw-qty {flex:none;gap:0;border:1px solid var(--line);border-radius:12px}
+.qw-root .qw-qty input {width:58px;padding:0 2px;text-align:center;min-height:44px;border:0;appearance:textfield}
+.qw-qty input::-webkit-inner-spin-button {appearance:none}
+.qw-root .qw-actions button {color:var(--muted)}
+.qw-actions b,.qw-root .qw-cart b,.qw-total b,.qw-root .ri-foot b {color:var(--red);font-size:18px;font-weight:750}
+.qw-actions b {margin-right:auto}
+.qw-root .qw-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.qw-root .qw-dates span {position:relative;border-radius:11px;background:var(--soft);min-height:46px;display:flex;align-items:center;justify-content:space-between;padding:10px;font-size:15px}
+.qw-root .qw-dates span:has(input) {background:white;border:1px solid #cfd6df}
+.qw-root .qw-dates span:focus-within {outline:2px solid var(--red)}
+.qw-root .qw-dates input[type=date] {position:absolute;inset:0;height:100%;width:100%;opacity:0;cursor:pointer}
+.qw-dates input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.qw-root .qw-total {border-top:1px solid var(--line);padding-top:14px;font-weight:650}
+.qw-root .ri-frame:not(.ri-picker) .ri-foot>div {max-width:1080px;align-items:center;flex-wrap:wrap}
+.qw-root .ri-foot>div>div {margin-right:auto}
+.qw-root .ri-foot button {max-width:196px;min-height:48px}
+.qw-root .ri-overlay {align-items:center;padding:16px}
+.qw-root [role=alert] {color:#ab152a;background:#fff3f4;padding:9px 10px;border-radius:9px;scroll-margin:16px;overflow-wrap:anywhere}
+@media(min-width:861px){
+ .qw-root .ri-scroll {padding:28px 24px}
+ .qw-root .ri-head {padding-block:14px 16px}
+ .qw-root .ri-head h1 {font-size:21px}
+ .qw-root .ri-foot {padding-block:16px}
+ .qw-root .ri-head,.qw-root .ri-foot {padding-inline:max(26px,calc((100% - 1080px)/2))}
+ .qw-root .qw-cart article {grid-template-columns:minmax(0,1fr) 185px}
+ .qw-summary {grid-row:span 2}
+ .qw-root .qw-actions,.qw-root .qw-fields,.qw-root .qw-cart [role=alert] {grid-column:1/-1}
+ .qw-root .qw-actions {justify-content:flex-end}
+ .qw-root .qw-cart article>.ri-row {flex-direction:column;align-items:flex-end;justify-content:center}
+ .qw-controls {justify-content:flex-end}
+ .qw-root .qw-warranty {flex-basis:100%}
+ .qw-root .ri-picker .ri-scroll {background:white}
+}
+@media(max-width:860px){
+ .qw-content {grid-template-columns:minmax(0,1fr);max-width:600px}
+ .qw-content .ri-card {padding:14px;gap:10px}
+ .qw-root .ri-frame:not(.ri-picker) .ri-foot>div {max-width:600px}
+ .qw-root .ri-foot>div:has(button+button)>div {width:100%;display:flex;justify-content:space-between;align-items:center}
+ .qw-root .ri-foot button {max-width:none}
+}
+@media(max-width:410px){
+ .qw-root .qw-dates {grid-template-columns:1fr}
+ .qw-root .ri-head {gap:3px}
+ .qw-root .ri-head h1 {font-size:16px}
+ .qw-root .ri-head small {font-size:11px}
+ .qw-root .ri-foot button {font-size:14px;padding-inline:6px}
+}
+@media(max-height:440px){
+ .qw-root .ri-head small {display:none}
+ .qw-root .ri-foot {padding-block:4px}
+ .qw-root .ri-scroll {padding-block:8px}
+ .qw-root .ri-foot>div {gap:3px}
+}

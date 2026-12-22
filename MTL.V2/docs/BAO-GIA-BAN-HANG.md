@@ -11,11 +11,18 @@ Báo giá độc lập với hóa đơn, phiếu sửa chữa và trạng thái 
 Migration 20261222150000_SalesQuotes bổ sung Quotes, QuoteVersions, QuoteEvents và QuoteConversions. Dòng hàng, dịch vụ, quà, ưu đãi, bên bán và thông tin khách nằm trong JSONB của phiên bản, giữ thứ tự thay vì tách bảng con. PDF phát hành được lưu theo phiên bản. Cần tính dung lượng PDF khi lập kế hoạch sao lưu PostgreSQL. Bản nháp sửa theo token. Thay đổi bản đã phát hành cần phiên bản mới và khách chốt lại. Nhân bản tạo báo giá gốc mới.
 
 - Desktop vào Bán hàng → Báo giá. Trên PWA vào Hóa đơn → Báo giá hoặc dấu + → Lập báo giá. Có thể bắt đầu từ các sản phẩm được chọn. Lịch sử khách có mục riêng cho báo giá liên kết.
-- Chọn khách hoặc điền bên nhận chưa có hồ sơ. Tìm sản phẩm, quét mã hoặc nhập dịch vụ, điền bảo hành rõ ràng, số lượng, giá và ưu đãi. Kiểm tra ngày hết hạn theo giờ Việt Nam.
+- Bước 1 · Chọn KHÁCH LẺ để báo giá nhanh hoặc tra số điện thoại và chọn đúng hồ sơ. Có thể ghi tên công ty chưa có số điện thoại. Chọn KHÁCH LẺ sẽ xóa thông tin khách khỏi biểu mẫu và giữ giỏ. Chỉ tạo khách hàng khi chủ động chọn thêm hồ sơ.
+- Bước 2 · Tìm sản phẩm, chọn nhiều, quét mã hoặc thêm dịch vụ. Ảnh hiển thị trên màn hình. Khi mở lại, API /api/quotes/product-images tải ảnh theo lô và kiểm tra quyền xem sản phẩm. Hàng chưa đủ tồn vẫn có thể báo giá. Hệ thống kiểm lại khi lập hóa đơn.
+- Bảo hành mặc định do /api/quotes/options cung cấp. Phiên bản này chưa có trường chính sách bảo hành chuẩn trong danh mục nên hàng hóa dùng 3 tháng và dịch vụ nhập tay dùng Không BH. Có thể chọn hoặc nhập riêng từng dòng. Hóa đơn giữ giá trị của bản đã chốt.
+- Bước 3 · Kiểm tra khách, giỏ, ưu đãi, ngày hiệu lực và điều kiện giao hàng. Dùng Sửa để quay về từng nhóm. Bản nháp mở thẳng bước kiểm tra khi sửa. Bản nhân đôi và phiên bản mới bắt đầu từ bước khách hàng.
 - Xem trước A4 lưu nháp. In và tải xuống không tự đánh dấu đã gửi. Khi khách đồng ý, ghi nhận đúng bản. Trước lúc chuyển, các thao tác báo giá không giữ hàng, tiêu voucher, thu tiền, tạo công nợ, xuất kho hay ghi doanh thu.
 - API dùng /api/quotes, /api/quotes/calculate, /api/quotes/{id}, /revisions, /status/{target} và /api/print/quotes/{id}/revisions/{revisionId}/a4.pdf. PDF chỉ dành cho người có quyền trong công ty, hỗ trợ in trình duyệt. Chưa tích hợp in báo giá qua Print Agent hoặc bill nhiệt.
 
+Bản V2 giữ nguyên schema và cờ tính năng hiện có. Cờ IsWalkIn và thông tin người lập, địa chỉ, email bên bán nằm trong JSONB. Mặc định bản cũ là báo giá đích danh. Bản phát hành tiếp tục dùng nguyên dữ liệu PDF đã lưu. Bộ dựng A4 thử ba bố cục theo chiều cao thực trước khi tách trang.
+
 ## Q2 · Chuyển bán
+
+Với báo giá khách lẻ, chọn khách thật hoặc chủ động thêm hồ sơ trong màn hình chuyển. Cần có tên và số điện thoại hợp lệ. API so sánh tên, số và thời điểm cập nhật với hồ sơ đã khóa trong công ty. Nếu có thay đổi, chọn lại trước khi xác nhận. Hồ sơ được gắn lên hóa đơn, bản báo giá gốc vẫn là khách lẻ.
 
 POST /api/quotes/{id}/conversion-preview chỉ đọc. Xác minh hồ sơ khách, không ghi đè người liên hệ. Nếu cần tạo khách, dùng quy trình tạo khách có sẵn. Xem lại giá, tồn khả dụng, liên kết SKU, hạn và khuyến mãi. Giữ giá khác danh mục cần quyền, đối chiếu giá và lý do. Nếu thay đổi nội dung chào bán, lập bản mới.
 
@@ -70,7 +77,7 @@ Trên máy mới chạy dotnet restore trước. Script run.ps1 khởi tạo clu
 
 ## Đối chiếu nghiệm thu
 
-Cả 21 kịch bản tự động đã chạy đạt trong môi trường thử. Giới hạn của từng nhóm được ghi bên dưới.
+Cả 24 kịch bản API và PostgreSQL đã chạy đạt trong môi trường thử. Giới hạn của từng nhóm được ghi bên dưới.
 
 | Ca | Nội dung đã kiểm tra |
 |---|---|
@@ -89,14 +96,17 @@ Cả 21 kịch bản tự động đã chạy đạt trong môi trường thử.
 | 13 | Gây lỗi ràng buộc khi lưu liên kết và kiểm tra hoàn tác |
 | 14 | Mô phỏng lỗi máy in phía máy khách sau khi lấy PDF, lấy lại PDF và kiểm tra không lập trùng |
 | 15 | Hủy hóa đơn, giữ liên kết, không chuyển lại. Chưa thử hoàn hàng thực tế |
-| 16 | A4 tiếng Việt 1, 10 và 30 dòng cấu hình dài, tương ứng 1, 2 và 5 trang. Kiểm tra tiêu đề, thứ tự và tổng chỉ ở cuối |
+| 16 | A4 tiếng Việt 1, 10 và 30 dòng cấu hình dài, tương ứng 1, 2 và 3 trang. Kiểm tra tiêu đề, thứ tự và tổng chỉ ở cuối |
 | 17 | Truy cập trái công ty vào chi tiết, xem trước và PDF |
 | 18 | Bán trực tiếp song song với chuyển báo giá, kiểm thử hồi quy bằng bộ test có sẵn. Không gọi Zalo thật |
 | 19 | Hủy chốt nhanh, thiếu quyền, kết hợp lỗi giao dịch ở ca 13 |
 | 20 | Thu đủ trước, giao sau, không thu trùng |
 | 21 | Nháp, phát hành, sự kiện gửi, thay đổi dữ liệu danh mục cục bộ mô phỏng Woo. Không đồng bộ Woo thật |
+| 22 | Chuyển sang khách lẻ, bỏ thông tin cũ, mặc định bảo hành với trường thiếu, null hoặc trắng. Kiểm tra quyền và đọc phiên bản không có cờ |
+| 23 | Chuyển sang khách thật, chặn sai công ty hoặc hồ sơ thay đổi. Gửi lại đúng khóa và so sánh PDF từng byte |
+| 24 | Mẫu 10 máy trên 1 trang, tổng 107.000.000 đ. Thử thêm hàng hết kho, tiền lớn, điều kiện dài và một dòng trải qua 5 trang |
 
-Backend Release đạt 377/377. Build Web gồm TypeScript và Vite đạt, test Web đạt 70/70. ESLint phần thay đổi đạt. Lint toàn Web còn 3 lỗi no-control-regex trong src/lib/reportExport.ts dòng 8, 14, 113 ngoài phạm vi. Chromium kiểm tra 1440 và 390 px trên bản build, API thật cục bộ và dữ liệu giả. Không kiểm tra thiết bị vật lý, cache service worker khi nâng cấp, máy in giấy hoặc dịch vụ bên ngoài.
+Backend Release đạt 377/377. Build Web gồm TypeScript và Vite đạt, test Web đạt 70/70. ESLint phần thay đổi đạt. Lint toàn Web còn 3 lỗi no-control-regex trong src/lib/reportExport.ts dòng 8, 14, 113 ngoài phạm vi. Kiểm tra ở 1440, 360, 390 và 430 px trên bản build, API thật cục bộ và dữ liệu giả. Mặc định dùng Chromium. Đặt Q_ENGINE=webkit để chạy lại bằng WebKit, tùy chọn WEBKIT để chỉ định đường dẫn thực thi và Q_WIDTHS để giới hạn chiều rộng theo danh sách cách nhau bằng dấu phẩy. Kịch bản kiểm tra ảnh tem Code 128, phiên bản, nhân bản và đủ 10 sản phẩm chạy tại 390 và 1440 px. Không kiểm tra thiết bị vật lý, cache service worker khi nâng cấp, máy in giấy hoặc dịch vụ bên ngoài.
 
 ## Chủ cửa hàng có thể thử lại
 
