@@ -161,6 +161,7 @@ function Logout() {
 const Reports = lazy(() => import('../pages/ReportsPage').then(m => ({ default: m.ReportsPage })))
 const Products = lazy(() => import('../pages/ProductsPage').then(m => ({ default: m.ProductsPage })))
 const Customers = lazy(() => import('../pages/CustomersPage').then(m => ({ default: m.CustomersPage })))
+const Quotes = lazy(() => import('../pages/QuotesPage').then(m=>({default:m.QuotesPage})))
 const Sales = lazy(() => import('../pages/SalesPage').then(m => ({ default: m.SalesPage })))
 const TradeIns = lazy(() => import('../pages/TradeInsPage').then(m => ({ default: m.TradeInsPage })))
 const sections = [
@@ -219,7 +220,8 @@ function Workspace({ user }: {user: UserSession}) {
   const launch = useNavigationType() === 'PUSH' ? state?.launch : undefined
   const tabs = sections.filter(tab => user.permissions.includes(tab.permission))
   const reporting = pathname === '/reports' && user.permissions.includes('reports.read')
-  const section = tabs.find(tab => tab.path === (reporting ? state?.from : pathname))
+  const quoting = pathname === '/sales/quotes' && user.permissions.includes('quotes.read')
+  const section = quoting ? {Page:Quotes, label:'Báo giá',path:pathname} : tabs.find(tab => tab.path === (reporting ? state?.from : pathname))
   useLayoutEffect(() => {
     if (!reporting) { window.scrollTo(0,0); return }
     const y = window.scrollY
@@ -250,7 +252,7 @@ function Workspace({ user }: {user: UserSession}) {
     </MobileLaunch>
     {reporting && <main className="pwa-report-screen" id="reports-content"><PageBoundary><Suspense fallback={<p role="status">Đang mở báo cáo…</p>}><Reports mobile/></Suspense></PageBoundary></main>}
     {tabs.length > 0 && <nav className="pwa-tabs" aria-label="Điều hướng chính">
-      {tabs.map(({path, icon: Icon, label}) => <NavLink key={path} to={path} end>
+      {tabs.map(({path, icon: Icon, label}) => <NavLink key={path} to={path} end={path!=='/sales'}>
         <Icon size={22} aria-hidden="true"/>{label}
       </NavLink>)}
     </nav>}

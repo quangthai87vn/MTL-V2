@@ -1,3 +1,5 @@
+import { useNavigate } from 'react-router-dom'
+import { useQuoteOptions } from '../lib/quoteOptions'
 import { WooMenu, WooProgress } from '../components/WooCenter'
 import { useWooJobs } from '../lib/useWooJobs'
 import { ScanDialog } from '../components/SaleScanner'
@@ -68,6 +70,7 @@ export function ProductsPage() {
   const initialSku = launch && 'sku' in launch ? launch.sku : ''
   const jobs=useWooJobs()
   const { hasPermission, user } = useAuth()
+  const quotes = useQuoteOptions().data
   const [search, setSearch] = useState(initialSku)
   const [scanning, setScanning] = useState(false)
   const [scannedSku, setScannedSku] = useState(initialSku)
@@ -341,7 +344,12 @@ export function ProductsPage() {
     if (products.length > 0) setLabelProducts(products)
   }
 
+  const navigateQuote = useNavigate()
   function runBulk(action: string) {
+    if (action === 'quote') {
+      navigateQuote('/sales/quotes?new=1',{state:{products:Array.from(selectedProductsRef.current.values())}})
+      return
+    }
     if (busy) return
     if (action === 'stock') {
       setQuick({ products: Array.from(selectedProductsRef.current.values()), field: 'stock' })
@@ -353,7 +361,7 @@ export function ProductsPage() {
   }
 
   const bulkBar = hasPermission('products.manage') && selectedIds.size > 0 &&
-    <BulkActionBar count={selectedIds.size} pending={busy} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />
+    <BulkActionBar quote={!!quotes?.manage} count={selectedIds.size} pending={busy} onAction={runBulk} onPrint={openLabelPrint} onClear={clearSelection} />
 
   return (
     <>
@@ -615,7 +623,7 @@ function EmptyProducts({ onResetFilters }: { onResetFilters: () => void }) {
   return <div className="product-empty"><span><PackageOpen size={34} /></span><h3>Không tìm thấy sản phẩm</h3><p>Thử thay đổi từ khóa hoặc xóa các bộ lọc đang áp dụng.</p><button className="secondary-button" onClick={onResetFilters}><X size={16} /> Xóa bộ lọc</button></div>
 }
 
-function BulkActionBar({ count, pending, onAction, onPrint, onClear }: { count: number; pending: boolean; onAction: (action: string) => void; onPrint: () => void; onClear: () => void }) {
+function BulkActionBar({ quote, count, pending, onAction, onPrint, onClear }: { quote:boolean; count: number; pending: boolean; onAction: (action: string) => void; onPrint: () => void; onClear: () => void }) {
   const phone = usePhoneLayout()
   const menu = useRef<HTMLDialogElement>(null)
   function run(action: string) {
@@ -627,6 +635,7 @@ function BulkActionBar({ count, pending, onAction, onPrint, onClear }: { count: 
   </button>
   const clear = <button type="button" className="icon-button" onClick={onClear} disabled={pending} aria-label="Bỏ chọn"><X size={18} /></button>
   const actions = <>
+    {quote && <button type="button" className="secondary-button" disabled={pending} onClick={()=>onAction('quote')}>Lập báo giá</button>}
     <button type="button" className="secondary-button" onClick={() => run('stock')} disabled={pending}>Trạng thái kho</button>
     <button type="button" className="secondary-button" onClick={() => run('push')} disabled={pending}><UploadCloud size={16} /> Đồng bộ Woo</button>
     <button type="button" className="secondary-button" onClick={() => run('publish')} disabled={pending}>Đăng bán</button>

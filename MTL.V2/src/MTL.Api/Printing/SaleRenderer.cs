@@ -5,9 +5,8 @@ namespace MTL.Api.Printing;
 
 // Measure in 300 dpi coordinates. The PDF page transform maps these to points,
 // keeping text, barcode and rules as vectors at the printer's native resolution.
-internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
+internal sealed class SaleRenderer(SaleA4 sale) : A4Canvas
 {
-    private const float Dots = 300 / 25.4f;
     private enum Layout { Regular, Compact, Dense }
     private Layout layout;
     private bool Small => layout != Layout.Regular;
@@ -17,76 +16,6 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
     private string Help => sale.Handover ? "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã phiếu."
         : "Khi cần hỗ trợ bảo hành, vui lòng cung cấp mã hóa đơn.";
     private float End => Small ? 267 : 259;
-    private const uint Ink = 0xff161f2d, Soft = 0xff49576a, Red = 0xffbb1629, Grey = 0xffb9c5d5;
-    internal static SKTypeface Face(string name, SKFontStyle style)
-    {
-        if (OperatingSystem.IsWindows()) return SKTypeface.FromFamilyName("Arial", style);
-        // SkiaSharp.NoDependencies does not use fontconfig.
-        foreach (var folder in new[] { "liberation2", "liberation" })
-        {
-            var path = $"/usr/share/fonts/truetype/{folder}/LiberationSans-{name}.ttf";
-            if (File.Exists(path) && SKTypeface.FromFile(path) is { } face) return face;
-        }
-        throw new InvalidDataException("Thiếu phông Liberation Sans trên máy chủ.");
-    }
-    private readonly SKTypeface regular = Face("Regular", SKFontStyle.Normal);
-    private readonly SKTypeface bold = Face("Bold", SKFontStyle.Bold);
-    private readonly SKTypeface italic = Face("Italic", SKFontStyle.Italic);
-    private readonly Dictionary<(float, int), SKFont> fonts = [];
-    private readonly SKPaint paint = new() { IsAntialias = true };
-    private SKCanvas? canvas;
-    private SKBitmap? logo;
-
-    private SKFont Font(float size, int style)
-    {
-        if (!fonts.TryGetValue((size, style), out var font))
-            fonts[(size, style)] = font = new SKFont(style switch { 1 => bold, 2 => italic, _ => regular }, size * 300 / 72);
-        return font;
-    }
-
-    private void Rule(float y, uint color = Grey, float thickness = .23f, float x = 14, float width = 182)
-    {
-        paint.Color = new SKColor(color);
-        canvas?.DrawRect(x * Dots, y * Dots, width * Dots, thickness * Dots, paint);
-    }
-
-    private void Accent(float y)
-    {
-        Rule(y, Ink, .3f);
-        Rule(y - .25f, Red, .8f, 14, 27);
-    }
-
-    private float Text(string? value, float x, float y, float width, float pt, int style = 0, uint color = Ink,
-        SKTextAlign align = SKTextAlign.Left, float leading = 0)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return y;
-        var font = Font(pt, style);
-        var step = leading > 0 ? leading : pt * .47f;
-        paint.Color = new SKColor(color);
-        var anchor = x + (align == SKTextAlign.Center ? width / 2 : align == SKTextAlign.Right ? width : 0);
-        foreach (var paragraph in value.ReplaceLineEndings("\n").Split('\n'))
-        {
-            var text = paragraph.Trim();
-            if (text.Length == 0) { y += step; continue; }
-            while (text.Length > 0)
-            {
-                int n = Math.Min(text.Length, (int)font.BreakText(text, width * Dots));
-                if (n < 1) throw new InvalidDataException("Vùng chữ quá hẹp.");
-                if (n < text.Length && !char.IsWhiteSpace(text[n]))
-                {
-                    var space = text.LastIndexOf(' ', n - 1);
-                    if (space > 0) n = space;
-                    if (char.IsHighSurrogate(text[n - 1])) n--;
-                }
-                if (n == 0) throw new InvalidDataException("Ký tự quá rộng.");
-                canvas?.DrawText(text[..n].TrimEnd(), anchor * Dots, y * Dots, align, font, paint);
-                text = text[n..].TrimStart();
-                y += step;
-            }
-        }
-        return y;
-    }
-
     private void Code()
     {
         if (canvas == null || sale.Bars is not { Length: > 0 and < 130 } pattern ||
@@ -493,13 +422,4 @@ internal sealed class SaleRenderer(SaleA4 sale) : IDisposable
         return stream.ToArray();
     }
 
-    public void Dispose()
-    {
-        foreach (var font in fonts.Values) font.Dispose();
-        regular.Dispose();
-        bold.Dispose();
-        italic.Dispose();
-        paint.Dispose();
-        logo?.Dispose();
-    }
 }

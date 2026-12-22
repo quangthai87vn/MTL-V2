@@ -1,5 +1,10 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.49 · 22/12/2026
+
+- Lập, quản lý phiên bản, xem trước và in báo giá A4 trên Web và PWA. Báo giá chưa chuyển không thu tiền hoặc giữ kho.
+- Chuyển bản khách đồng ý thành một hóa đơn bán hàng, kiểm tra quyền, tồn, giá và ưu đãi khi xác nhận. Chống tạo trùng khi gửi lại hoặc thao tác đồng thời.
+
 ## 0.1.48 · 22/12/2026
 
 - Phân biệt WordPress lọc màu chữ RGB và viền mặc định của ảnh với sai lệch nội dung khi tạo, sửa và xác minh sản phẩm. Giữ mô tả gốc tại MTL và giải thích màu bị lọc khi đối chiếu.

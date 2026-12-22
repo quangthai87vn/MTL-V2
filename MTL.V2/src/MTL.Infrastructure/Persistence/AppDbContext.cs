@@ -37,6 +37,10 @@ public sealed class AppDbContext(
     public DbSet<WooProductLink> WooProductLinks => Set<WooProductLink>();
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Supplier> Suppliers => Set<Supplier>();
+    public DbSet<SalesQuote> Quotes => Set<SalesQuote>();
+    public DbSet<QuoteVersion> QuoteVersions => Set<QuoteVersion>();
+    public DbSet<QuoteEvent> QuoteEvents => Set<QuoteEvent>();
+    public DbSet<QuoteConversion> QuoteConversions => Set<QuoteConversion>();
     public DbSet<SalesInvoice> SalesInvoices => Set<SalesInvoice>();
     public DbSet<SalesInvoiceLine> SalesInvoiceLines => Set<SalesInvoiceLine>();
     public DbSet<SalesDiscountLine> SalesDiscountLines => Set<SalesDiscountLine>();
@@ -88,6 +92,23 @@ public sealed class AppDbContext(
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<SalesQuote>(e => {
+            e.HasQueryFilter(q => q.CompanyId == CurrentCompanyId);
+            e.Property(q => q.Token).IsConcurrencyToken();
+            e.HasIndex(q => new { q.CompanyId, q.Number }).IsUnique();
+        });
+        builder.Entity<QuoteVersion>(e => {
+            e.HasQueryFilter(q => q.CompanyId == CurrentCompanyId);
+            e.HasIndex(q => new { q.CompanyId, q.QuoteId, q.Version }).IsUnique();
+            e.Property(q => q.Snapshot).HasColumnType("jsonb");
+        });
+        builder.Entity<QuoteEvent>().HasQueryFilter(q => q.CompanyId == CurrentCompanyId);
+        builder.Entity<QuoteConversion>(e => {
+            e.HasQueryFilter(q => q.CompanyId == CurrentCompanyId);
+            e.HasIndex(q => new { q.CompanyId, q.QuoteId }).IsUnique();
+            e.HasIndex(q => new { q.CompanyId, q.InvoiceId }).IsUnique();
+            e.HasIndex(q => new { q.CompanyId, q.Key }).IsUnique();
+        });
         builder.Entity<VoiceRecord>(e =>
         {
             e.HasQueryFilter(x => x.CompanyId == CurrentCompanyId);

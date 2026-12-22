@@ -1,0 +1,8 @@
+update "AspNetUsers" set "MustChangePassword"=false where "Email"='quote@example.test';
+insert into "Customers" ("Id","CompanyId","Code","FullName","Phone","IsDeleted","TotalSpent","CreatedAtUtc","UpdatedAtUtc") select gen_random_uuid(),"Id",'TEST-BG','Công ty An Bình','0900000101',false,0,now(),now() from "Companies";
+insert into "Products" ("Id","CompanyId","Sku","Name","SalePrice","CostPrice","StockQuantity","TrackInventory","Availability","Status","SyncState","Unit","ConcurrencyToken","IsDeleted","CreatedAtUtc","UpdatedAtUtc")
+select gen_random_uuid(),"Id",sku,n,p,10000,50,true,'InStock','Active','NotLinked','cái',gen_random_uuid(),false,now(),now() from "Companies" cross join (values ('HP245','Laptop HP 245 G8',9790000),('MOUSE','Chuột không dây',150000),('BAG','Túi chống sốc 14 inch',180000)) as t(sku,n,p);
+insert into "ProductSerials" ("Id","CompanyId","ProductId","SerialNumber","Status","CostPrice","IsDeleted","CreatedAtUtc","UpdatedAtUtc")
+select gen_random_uuid(),"CompanyId","Id",'QA-SN-'||j,'InStock',10000,false,now(),now() from "Products" cross join generate_series(1,20) j where "Sku"='HP245';
+insert into "Vouchers" ("Id","CompanyId","Code","Name","DiscountType","Value","MinimumOrderAmount","IsActive","UsageLimit","UsedCount","IsDeleted","CreatedAtUtc","UpdatedAtUtc")
+select gen_random_uuid(),"Id",'QA1','Giảm 10.000','FixedAmount',10000,0,true,1,0,false,now(),now() from "Companies";

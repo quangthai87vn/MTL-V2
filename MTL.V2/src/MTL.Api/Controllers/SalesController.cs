@@ -774,6 +774,14 @@ public sealed partial class SalesController(
         CreateSalesInvoiceRequest request,
         CancellationToken cancellationToken)
     {
+        return await CreateSaleDocument(request, cancellationToken);
+    }
+
+    // Quote conversion owns the outer transaction. Both entry points execute the same
+    // inventory, validation, notification and financial command.
+    private async Task<ActionResult<SalesInvoiceDetails>> CreateSaleDocument(
+        CreateSalesInvoiceRequest request, CancellationToken cancellationToken, QuoteConversion? conversion = null)
+    {
         if (request.RepairStatus == RepairStatus.Stopped || GetRepairRequests(request).Any(r => r.Status == RepairStatus.Stopped))
             return BadRequest(new { message = "Dùng chức năng ngừng sửa để xử lý tiền và ghi lịch sử." });
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
@@ -791,7 +799,7 @@ public sealed partial class SalesController(
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
         }
 
-        var financialIdempotencyKey = GetFinancialIdempotencyKey();
+        var financialIdempotencyKey = conversion is null ? GetFinancialIdempotencyKey() : $"quote-{conversion.Id:N}";
         if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
         {
             return BadRequest(new
@@ -840,7 +848,9 @@ public sealed partial class SalesController(
         var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
         if (customerError is not null) return BadRequest(new { message = customerError });
 
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await using var transaction = conversion is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
+        if (conversion == null && request.Type == SalesInvoiceType.Sale && db.Database.IsNpgsql())
+            await LockSalesKey($"sale-create:{companyId}", cancellationToken);
         Guid? legacyIntakeId = null;
         if (intake && !financialPayments.IsFinancialCoreWriter)
         {
@@ -858,6 +868,7 @@ public sealed partial class SalesController(
                 cancellationToken);
             if (documentClaim.IsReplay)
             {
+                if (transaction == null) return Conflict(new { message = "Khóa tạo hóa đơn đã tồn tại." });
                 await transaction.CommitAsync(cancellationToken);
                 db.ChangeTracker.Clear();
                 return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
@@ -885,7 +896,7 @@ public sealed partial class SalesController(
             };
             db.Customers.Add(customer);
         }
-        else if (VoiceCommit == null)
+        else if (VoiceCommit == null && conversion == null)
         {
             customer.FullName = request.CustomerName.Trim();
             customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
@@ -1037,7 +1048,7 @@ public sealed partial class SalesController(
                     WarrantyPeriod = Clean(lineRequest.WarrantyPeriod) ?? "3 tháng",
                     UnitPrice = lineRequest.UnitPrice,
                     DiscountAmount = lineDiscount,
-                    LineTotal = lineRequest.Quantity * lineRequest.UnitPrice - lineDiscount,
+                    LineTotal = SalePricing.LineNet(lineRequest.Quantity, lineRequest.UnitPrice, lineDiscount),
                     Notes = Clean(lineRequest.Notes)
                 };
                 invoice.Lines.Add(line);
@@ -1235,7 +1246,14 @@ public sealed partial class SalesController(
             return Conflict(new { message="Nháp đã thay đổi hoặc hết hạn." });
         if (bot != null && VoiceCommit?.Zalo != true)
             await bot.Invoice(invoice, invoice.Type == SalesInvoiceType.Repair ? "Intake" : "Sale", cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        if (conversion != null)
+        {
+            conversion.InvoiceId = invoice.Id;
+            db.QuoteConversions.Add(conversion);
+            await db.SaveChangesAsync(cancellationToken);
+            return Ok(new { invoiceId = invoice.Id, invoice.Number });
+        }
+        await transaction!.CommitAsync(cancellationToken);
 
         return CreatedAtAction(nameof(GetById), new { id = invoice.Id }, await ToDetailsAsync(invoice, cancellationToken));
     }
@@ -1915,7 +1933,7 @@ public sealed partial class SalesController(
                     WarrantyPeriod = Clean(lineRequest.WarrantyPeriod) ?? "3 tháng",
                     UnitPrice = lineRequest.UnitPrice,
                     DiscountAmount = lineDiscount,
-                    LineTotal = lineRequest.Quantity * lineRequest.UnitPrice - lineDiscount,
+                    LineTotal = SalePricing.LineNet(lineRequest.Quantity, lineRequest.UnitPrice, lineDiscount),
                     Notes = Clean(lineRequest.Notes)
                 });
                 var lineServiceTypeIds = lineRequest.ServiceTypeIds?.Distinct().ToList() ?? [];
@@ -3205,6 +3223,8 @@ public sealed partial class SalesController(
             db.SalesPayments.RemoveRange(invoice.Payments);
         db.SalesInvoiceServiceTypes.RemoveRange(invoice.ServiceTypes);
         if (invoice.Repairs.Count > 0) db.RepairOrders.RemoveRange(invoice.Repairs);
+        if (await db.QuoteConversions.AnyAsync(c => c.InvoiceId == id, cancellationToken))
+            return Conflict(new { message = "Hóa đơn từ báo giá chỉ được hủy hoặc lưu trữ." });
         db.SalesInvoices.Remove(invoice);
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -3801,6 +3821,10 @@ public sealed partial class SalesController(
                 requestedDiscounts.Add(new CreateSalesDiscountRequest(SalesDiscountSource.Voucher, null, request.VoucherCode, null, 0, null));
         }
 
+        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction != null)
+            foreach (var code in requestedDiscounts.Where(d => d.Source == SalesDiscountSource.Voucher)
+                .Select(d => d.VoucherCode?.Trim().ToUpperInvariant()).Distinct().Order(StringComparer.Ordinal))
+                await LockSalesKey($"voucher:{invoice.CompanyId}:{code}", cancellationToken);
         var seenPromotions = new HashSet<Guid>();
         var seenVouchers = new HashSet<Guid>();
         var remaining = invoice.Subtotal;
@@ -3867,7 +3891,7 @@ public sealed partial class SalesController(
                     return "Loại giảm giá không hợp lệ.";
             }
 
-            amount = Math.Min(remaining, Math.Max(0, amount));
+            amount = SalePricing.CapDiscount(remaining, amount);
             if (amount <= 0 && !isGift) continue;
             var discount = new SalesDiscountLine
             {
@@ -3915,9 +3939,11 @@ public sealed partial class SalesController(
     {
         var localNow = TimeZoneInfo.ConvertTime(now, GetBusinessTimeZone());
         var prefix = $"{(type == SalesInvoiceType.Repair ? "SC" : "HD")}{localNow:yyyyMMdd}-";
+        if (db.Database.IsNpgsql() && db.Database.CurrentTransaction != null)
+            await LockSalesKey($"document:{currentUser.CompanyId}:{prefix}", cancellationToken);
         var last = await db.SalesInvoices.IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.CompanyId == currentUser.CompanyId && x.Number.StartsWith(prefix))
-            .OrderByDescending(x => x.Number)
+            .OrderByDescending(x => x.Number.Length).ThenByDescending(x => x.Number)
             .Select(x => x.Number)
             .FirstOrDefaultAsync(cancellationToken);
         var next = last is not null && int.TryParse(last[prefix.Length..], out var parsed) ? parsed + 1 : 1;
@@ -3968,6 +3994,8 @@ public sealed partial class SalesController(
     {
         var normalized = code.Trim().ToUpperInvariant();
         var voucher = await db.Vouchers.SingleOrDefaultAsync(x => x.Code == normalized, cancellationToken);
+        if (voucher != null && db.Database.CurrentTransaction != null && db.Entry(voucher).State == EntityState.Unchanged)
+            await db.Entry(voucher).ReloadAsync(cancellationToken);
         if (voucher is null || !voucher.IsActive) return (null, "Mã voucher không tồn tại hoặc đã tắt.");
         if (!IsAvailable(voucher.StartsAtUtc, voucher.EndsAtUtc, now)) return (null, "Mã voucher chưa đến thời gian sử dụng hoặc đã hết hạn.");
         if (voucher.UsageLimit.HasValue && voucher.UsedCount >= voucher.UsageLimit.Value) return (null, "Mã voucher đã hết lượt sử dụng.");

@@ -1,3 +1,4 @@
+import { useQuoteOptions } from '../lib/quoteOptions'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
@@ -18,6 +19,7 @@ type Panel = 'create' | 'scan' | 'loading' | { message: string; sku?: string; in
 
 export function HeaderActions({ permissions }: { permissions: string[] }) {
   const navigate = useNavigate()
+  const quotes = useQuoteOptions().data
   const [panel, setPanel] = useState<Panel>()
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
@@ -58,12 +60,13 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
 
   return <>
     {canScan && <button className="header-tool" aria-label="Quét mã phiếu hoặc sản phẩm" onClick={()=>setPanel('scan')}><ScanBarcode/></button>}
-    {options.length > 0 && <button className="header-tool" aria-label="Tạo nhanh" onClick={()=>setPanel('create')}><Plus/></button>}
+    {(options.length > 0 || quotes?.manage) && <button className="header-tool" aria-label="Tạo nhanh" onClick={()=>setPanel('create')}><Plus/></button>}
     {panel === 'scan' && createPortal(<ScanDialog title="Quét mã phiếu hoặc sản phẩm" onCode={lookup} onClose={close}/>, document.body)}
     {panel && panel !== 'scan' && <dialog className="header-sheet" ref={dialog} aria-label={panel === 'create' ? 'Tạo nhanh' : 'Quét mã'}
       onCancel={close} onClick={e=>{if(e.target === dialog.current) close()}}>
       <section>
         <header><h3>{panel === 'create' ? 'Tạo nhanh' : 'Quét mã'}</h3><button aria-label="Đóng" onClick={close}><X/></button></header>
+        {panel==='create' && quotes?.manage && <button onClick={()=>{close();navigate('/sales/quotes?new=1')}}><ReceiptText size={21}/>Lập báo giá</button>}
         {panel==='create' && (voice.data?.pwa||voice.data?.zaloText||voice.data?.zaloVoice) && <button onClick={()=>go('/sales?voice=new',{create:'Repair'})}><Mic size={21}/>{voice.data?.pwa?'Nhận máy bằng giọng nói':'Nhận máy qua Zalo'}</button>}
         {panel === 'create' ? options.map(([area,create,label,Icon])=>
           <button key={create} onClick={()=>go(area === 'tradeins' ? '/trade-ins' : '/'+area, {create})}><Icon size={21}/>{label}</button>)

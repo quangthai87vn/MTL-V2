@@ -1,3 +1,4 @@
+import { useQuoteOptions } from '../lib/quoteOptions'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
@@ -83,6 +84,7 @@ export function SalesPage() {
   const phone = usePhoneLayout()
   const tablet = useContext(MobileLayout)==='tablet'
   const { user, hasPermission } = useAuth()
+  const quotes = useQuoteOptions().data
   const storageKey = (phone ? 'pwa-invoices:' : 'invoice-list-v2:') + user?.companyId+':'+user?.id
   const reportInvoice = new URLSearchParams(reportLocation.search).get('invoice')
   const [saved] = useState<Record<string,string>>(() => {
@@ -199,7 +201,7 @@ export function SalesPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(Number(saved.pageSize)||25)
   const launch = useMobileLaunch()
-  const detailParam = new URLSearchParams(location.search).get('detail')
+  const detailParam = new URLSearchParams(reportLocation.search).get('detail')
   const linkedId = detailParam && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(detailParam) && hasPermission('sales.read') ? detailParam : null
   const [preview, setPreview] = useState<{ id: string; row?: SalesInvoice } | null>(
     launch && 'invoice' in launch ? { id: launch.invoice } : linkedId ? { id: linkedId } : null)
@@ -452,9 +454,10 @@ export function SalesPage() {
     <PageHeader
       phoneTools={{
         filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
-        segments: <div className="bill-segments" role="group" aria-label="Loại phiếu">
+        segments: <div style={quotes?.enabled ? {gridTemplateColumns:'repeat(4,minmax(0,1fr))'} : undefined} className="bill-segments"  role="group" aria-label="Loại phiếu">
           {([['','Tất cả'],['Sale','Bán hàng'],['Repair','Sửa chữa']] as const).map(([key,label]) =>
             <button type="button" key={key} aria-pressed={type === key} onClick={() => selectType(key)}>{label}</button>)}
+          {quotes?.enabled && <button onClick={()=>navigate('/sales/quotes')}>Báo giá</button>}
         </div>,
         openFilters: () => setShowFilters(true), search, placeholder: 'Mã phiếu, tên, SĐT, ngày…',
         onSearch: text => { setSearch(text); setPage(1) }, loading: waitingForSearch || invoicesQuery.isFetching,
@@ -463,6 +466,7 @@ export function SalesPage() {
       title="HÓA ĐƠN"
       description=""
       actions={<>
+        {!phone && quotes?.enabled && <button className="secondary-button" onClick={()=>navigate('/sales/quotes')}>Báo giá</button>}
         {!phone && catalogButton}
         {hasPermission('sales.manage') && <>
           <button type="button" className="primary-button" onClick={() => setCreateType('Sale')}><Plus size={18} /> Bán hàng</button>

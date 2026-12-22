@@ -9,6 +9,10 @@ public static class Permissions
     public const string ProductsRead = "products.read";
     public const string ProductsManage = "products.manage";
     public const string WooCommerceManage = "woocommerce.manage";
+    public const string QuotesRead = "quotes.read";
+    public const string QuotesManage = "quotes.manage";
+    public const string QuotesConvert = "quotes.convert";
+    public const string QuotesPrice = "quotes.price";
     public const string SalesRead = "sales.read";
     public const string SalesManage = "sales.manage";
     public const string SalesConfirm = "sales.orders.confirm";
@@ -56,6 +60,10 @@ public static class Permissions
         ProductsRead,
         ProductsManage,
         WooCommerceManage,
+        QuotesRead,
+        QuotesManage,
+        QuotesConvert,
+        QuotesPrice,
         SalesRead,
         SalesManage,
         SalesConfirm,

@@ -11,6 +11,7 @@ import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage'
 import { ProductsPage } from './pages/ProductsPage'
 import { PurchasesPage } from './pages/PurchasesPage'
 import { ReportsPage } from './pages/ReportsPage'
+import { QuotesPage } from './pages/QuotesPage'
 import { SalesPage } from './pages/SalesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { TradeInsPage } from './pages/TradeInsPage'
@@ -26,7 +27,7 @@ function ProtectedLayout() {
 export function App() {
   const { user, isLoading } = useAuth()
   const linked = useLocation().state?.document
-  const afterLogin = typeof linked === 'string' && /^\/(?:sales|trade-ins)\?detail=[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(linked) ? linked : '/'
+  const afterLogin = typeof linked === 'string' && /^\/sales\/quotes(?:\?(?:id|customer)=[a-f\d-]{36}|\?new=1)?$/i.test(linked) ? linked : typeof linked === 'string' && /^\/(?:sales|trade-ins)\?detail=[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(linked) ? linked : '/'
 
   if (isLoading) {
     return (
@@ -46,6 +47,7 @@ export function App() {
         <Route path="products" element={<ProductsPage />} />
         <Route path="customers" element={<CustomersPage />} />
         <Route path="employees" element={<EmployeesPage />} />
+        <Route path="sales/quotes" element={<QuotesPage />} />
         <Route path="sales" element={<SalesPage />} />
         <Route path="trade-ins" element={<TradeInsPage />} />
         <Route path="purchases" element={<PurchasesPage />} />

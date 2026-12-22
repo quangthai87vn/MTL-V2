@@ -189,7 +189,7 @@ public static class SalePrintModel
         return null;
     }
 
-    private static string Words(decimal amount)
+    internal static string Words(decimal amount)
     {
         string[] digit = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
         string[] scale = ["", "nghìn", "triệu"];

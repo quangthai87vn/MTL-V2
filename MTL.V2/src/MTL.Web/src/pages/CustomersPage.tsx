@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { useQuoteOptions } from '../lib/quoteOptions'
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { useResultMotion } from '../lib/useResultMotion'
@@ -22,6 +24,7 @@ import type { Customer, CustomerFilterOptions, PagedResult } from '../types'
 export function CustomersPage() {
   const phone = usePhoneLayout()
   const { user, hasPermission } = useAuth()
+  const quotes = useQuoteOptions().data
   const columnCount = phone ? 3 : 6
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
@@ -195,7 +198,7 @@ export function CustomersPage() {
             {phone && customer.lastPurchaseAtUtc && <small className="crm-last">
               Giao gần nhất<br/>{dateFormat.format(new Date(customer.lastPurchaseAtUtc))}
             </small>}
-            <div className="row-actions">{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && phone && <button type="button" className="icon-button" aria-label={'Thao tác khác của '+customer.fullName} aria-expanded={more===customer.id}
+            <div className="row-actions">{quotes?.enabled && <Link onClick={e=>e.stopPropagation()} to={'/sales/quotes?customer='+customer.id}>Báo giá</Link>}{canManage && <button type="button" className="icon-button" onClick={e => { e.stopPropagation(); setContacts(customer) }} title="Lưu danh bạ Google hoặc tải VCF" aria-label={`Lưu danh bạ ${customer.fullName}`}><ContactRound size={18} /></button>}{canManage && <button type="button" className="icon-button" onClick={(event) => { event.stopPropagation(); setEditCustomerId(customer.id) }} aria-label={`Sửa ${customer.fullName}`}><Pencil size={17} /></button>}{canManage && phone && <button type="button" className="icon-button" aria-label={'Thao tác khác của '+customer.fullName} aria-expanded={more===customer.id}
                 onClick={event => {event.stopPropagation(); setMore(more===customer.id ? undefined : customer.id)}}><Ellipsis size={19}/></button>}
               {canManage && !phone && <button type="button" className="icon-button danger" disabled={deleteMutation.isPending} onClick={(event) => { event.stopPropagation(); confirmDelete(customer) }} aria-label={`Xóa ${customer.fullName}`}><Trash2 size={17} /></button>}</div>
             {phone && canManage && more === customer.id && <button type="button" className="secondary-button danger customer-remove" disabled={deleteMutation.isPending}

@@ -1,3 +1,5 @@
+import { FileText } from 'lucide-react'
+import { useQuoteOptions } from '../lib/quoteOptions'
 import { WooBell } from './WooCenter'
 import {
   BarChart3, Megaphone,
@@ -36,6 +38,7 @@ const navItems: NavItem[] = [
   { label: 'Tổng quan', to: '/', icon: LayoutDashboard, permission: 'dashboard.read' },
   { label: 'Sản phẩm', to: '/products', icon: PackageSearch, permission: 'products.read' },
   { label: 'Bán hàng', to: '/sales', icon: ShoppingCart, permission: 'sales.read' },
+  { label: 'Báo giá', to: '/sales/quotes', icon: FileText, permission: 'quotes.read' },
   { label: 'Thu hàng', to: '/trade-ins', icon: PackageOpen, permission: 'tradeins.read' },
   { label: 'Nhập hàng', to: '/purchases', icon: ReceiptText, permission: 'purchases.read' },
   { label: 'Kho & serial', to: '/inventory', icon: Boxes, permission: 'inventory.read' },
@@ -50,6 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const { user, logout, hasPermission } = useAuth()
+  const quotes = useQuoteOptions().data
   const { pathname } = useLocation()
   const navKey = 'navigation-hidden:'+user?.companyId+':'+user?.id
   const [hidden, setHidden] = useState(()=>{
@@ -79,13 +83,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <nav className="main-nav" aria-label="Điều hướng chính">
           <p className="nav-label">Vận hành</p>
-          {navItems.filter((item) => hasPermission(item.permission)).map((item) => {
+          {navItems.filter((item) => hasPermission(item.permission) && (item.permission !== 'quotes.read' || quotes?.enabled)).map((item) => {
             const Icon = item.icon
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/'}
+                end={item.to === '/' || item.to === '/sales'}
                 onClick={() => setMenuOpen(false)}
                 className={({ isActive }) => (isActive ? 'nav-item is-active' : 'nav-item')}
               >
