@@ -32,7 +32,7 @@ export function draft(row?:TradeInDetails) {
   return {
     id:row?.customer.id, phone:phoneNumber(row?.customer.phone??''), selected:!!row,
     profile:{fullName:row?.customer.fullName,address:row?.customer.address} as Identity,
-    typed:{} as Identity, confirmed:!!row, updateCustomer:false, retain:false,
+    typed:{} as Identity, confirmed:!!row, manual:{} as Partial<Record<keyof Identity | "phone",boolean>>, retain:false,
     front:{...blankPhoto(),saved:row?.hasFront},back:{...blankPhoto(),saved:row?.hasBack},
     lines:row?.lines.map(l=>({...newLine(),category:l.category,productName:l.productName,quantity:String(l.quantity),unitName:l.unitName,unitPrice:l.unitPrice,notes:l.notes??''}))??[newLine()],
     notes:row?.notes??'',date:localTime(row?Date.parse(row.receivedAtUtc):Date.now()).slice(0,10),

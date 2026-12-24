@@ -1,5 +1,7 @@
 # Thu hàng trên PWA · MTL.V2
 
+Xem [hướng dẫn đồng bộ hồ sơ khách hàng](CUSTOMER_PROFILE_SYNC.md) để chọn từng trường, xử lý phiếu đã chi và đối chiếu lại khi hồ sơ thay đổi.
+
 ## Thao tác tại quầy
 
 Mở Thu hàng hoặc chọn dấu + → Tạo phiếu thu hàng trên PWA.

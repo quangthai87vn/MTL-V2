@@ -65,7 +65,8 @@ export function TradeInsPage() {
     refresh()
     void queryClient.invalidateQueries({predicate:q=>/trade-in|finance|ledger|cash|report|dashboard|payment|debt/.test(String(q.queryKey[0]))})
   }
-  function saved() { setShowCreate(false); setEditId(null); refresh() }
+  const [notice,announce]=useState("")
+  function saved(text:string) { announce(text); setShowCreate(false); setEditId(null); refresh() }
   function remove(receipt: TradeInReceipt) {
     if (!window.confirm(`Xóa phiếu thu ${receipt.number}?`)) return
     deleteMutation.mutate(receipt.id)
@@ -87,7 +88,8 @@ export function TradeInsPage() {
       search, placeholder: 'Mã phiếu, tên, SĐT, sản phẩm…', onSearch: text => changeFilter(() => setSearch(text)),
       loading: search.trim() !== deferredSearch || listQuery.isFetching,
     }} eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={!phone && hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
-    {error && <div className="form-alert">{error.message}</div>}
+    {notice&&<p role="status" className="inline-note">{notice} <button type="button" onClick={()=>announce('')}>Đóng</button></p>}
+    {error && <div className="form-alert" >{error.message}</div>}
 
     <PhoneSummary label="Giá trị thu hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
     <section className="tradein-metrics">

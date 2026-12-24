@@ -1,3 +1,4 @@
+import {customerSearch} from '../lib/customerSearch'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
@@ -29,8 +30,10 @@ import { IntakePicker, ProductThumb, type Pick as ProductPick } from '../mobile/
 import { Initials } from '../mobile/IntakeCustomer'
 import { useWizardBack } from '../mobile/useWizardBack'
 import { ScanDialog } from '../components/SaleScanner'
-import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
-import type { Product, Customer, CustomerDetails, Promotion, PagedResult } from '../types'
+import {inherited} from '../lib/customerCache'
+import {localPhone} from '../lib/customerProfile'
+import { CustomerEditorDialog,CustomerCard } from '../components/CustomerEditorDialog'
+import type { Product, CustomerDetails, Promotion } from '../types'
 import type { Detail } from './QuotesPage'
 import '../mobile/repairIntake.css'
 import './quotes.css'
@@ -80,7 +83,7 @@ const clearCustomer = {
   address: '',
   taxCode: '',
 }
-const digits = (value?: string) => value?.replace(/\D/g, '') || ''
+const digits = localPhone
 
 function addProducts(lines: Line[], picks: ProductPick[], warranty: string) {
   const next = [...lines]
@@ -234,6 +237,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     enabled: catalog && !!d && ids.length > 0,
     queryFn: () => api.post<{ id: string; primaryImageUrl?: string }[]>(url + '/product-images', ids),
   })
+  const [wasWalkIn,restoreWalkIn]=useState(false)
   const [code, setCode] = useState('')
   const phone = digits(form.phone)
   const term = useDebouncedSearch(phone, 300)
@@ -244,7 +248,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     enabled: lookup && term === phone,
     retry: false,
     queryFn: ({ signal }) =>
-      api.get<PagedResult<Customer>>('/api/customers?pageSize=12&search=' + term, signal),
+      customerSearch(term,signal,new URLSearchParams({pageSize:'12'})),
   })
   const results =
     lookup && term === phone
@@ -282,6 +286,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     setForm((old) => ({ ...old, ...v }))
   }
   function select(c: CustomerDetails) {
+    restoreWalkIn(false)
     patch({
       ...clearCustomer,
       customerId: c.id,
@@ -293,6 +298,11 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     setCode(c.code)
     show('')
   }
+  const profileCard=<CustomerCard source="quote" documentId={mode==="edit"?d?.id:undefined} id={form.customerId??undefined} name={form.customer} phone={form.phone} code={code} address={form.address}
+  save={(next,old)=>{if(next.id!==form.customerId)return
+    patch({customer:next.fullName,phone:next.phone??'',address:inherited('Địa chỉ',form.address,old?.address,next.address),taxCode:inherited('Mã số thuế',form.taxCode,old?.taxCode,next.taxCode)})
+    setCode(next.code)
+  }} change={()=>{patch(clearCustomer);setCode('');go(1)}}/>
   function change(i: number, v: Partial<Line>) {
     patch({ lines: form.lines.map((line, j) => (i === j ? { ...line, ...v } : line)) })
   }
@@ -329,6 +339,11 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       frame.current?.querySelector<HTMLInputElement>('[aria-label="Tên dịch vụ"]')?.focus(),
     )
   }
+  function walkIn(){
+    restoreWalkIn(false)
+    setCode('')
+    patch({...clearCustomer,customer:'Khách lẻ',isWalkIn:true})
+  }
   function exit() {
     if (cancel) cancel()
     else navigate(path, { replace: true })
@@ -345,6 +360,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       show('')
       return
     }
+    if(stage===1 && wasWalkIn&&!form.customerId&&!form.isWalkIn){walkIn();return}
     if (stage === 1) close()
     else go(stage - 1)
   }
@@ -454,6 +470,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           type="checkbox"
           checked={form.isWalkIn}
           onChange={(e) => {
+            restoreWalkIn(!e.target.checked)
             setCode('')
             patch({
               ...clearCustomer,
@@ -466,26 +483,11 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           KHÁCH LẺ<small>Báo giá ngay, bổ sung khách khi lập hóa đơn</small>
         </span>
       </label>
+      {wasWalkIn&&!form.isWalkIn&&!form.customerId&&<button type="button" onClick={walkIn}>Hủy chọn · Trở lại khách lẻ</button>}
       {!form.isWalkIn && (
         <>
           {form.customerId ? (
-            <div className="ri-contact">
-              <Initials name={form.customer} />
-              <div>
-                <strong>{form.customer}</strong>
-                <small>
-                  {form.phone} {code}
-                </small>
-              </div>
-              <button
-                onClick={() => {
-                  patch(clearCustomer)
-                  setCode('')
-                }}
-              >
-                Đổi khách
-              </button>
-            </div>
+            profileCard
           ) : (
             <>
               <label>
@@ -824,14 +826,15 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           <Pencil size={16} /> Sửa
         </button>
       </div>
-      <div className="ri-contact">
+      {form.customerId ? profileCard : <div className="ri-contact">
         <Initials name={form.customer} />
         <div>
           <strong>{form.customer}</strong>
           <small>{[form.phone, form.contact, form.taxCode, form.address].filter(Boolean).join(' · ')}</small>
           {form.isWalkIn && <small>Chọn người mua khi lập hóa đơn</small>}
         </div>
-      </div>
+      </div>}
+      {form.customerId&&<small>{[form.contact,form.taxCode].filter(Boolean).join(" · ")}</small>}
     </section>
   )
   const validity = (
@@ -959,9 +962,9 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       )}
       {overlay === 'customer' && (
         <CustomerEditorDialog
-          initialValues={{ phone: form.phone, fullName: form.customer }}
+          source="quote" customerId={form.customerId??undefined} initialValues={{ phone: form.phone, fullName: form.customer }}
           onSaved={select}
-          onClose={() => show('')}
+          onClose={() => {show('');if(wasWalkIn)walkIn()}}
         />
       )}
       {overlay === 'discard' && (

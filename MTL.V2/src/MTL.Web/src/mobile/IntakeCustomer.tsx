@@ -1,10 +1,12 @@
+import {customerSearch} from '../lib/customerSearch'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, Phone } from 'lucide-react'
-import { api } from '../lib/api'
+import { localPhone } from '../lib/customerProfile'
+
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
-import type { Customer, CustomerLookup, PagedResult } from '../types'
+import type { Customer, CustomerLookup } from '../types'
 import { useAuth } from '../auth/AuthProvider'
 
 export type Client = { id?: string; phone: string; name: string }
@@ -21,16 +23,16 @@ export function IntakeCustomer({ phone, name, setPhone, setName, select, busy, f
   select: (row?: Customer) => void; busy: boolean
 }) {
   const { hasPermission } = useAuth()
-  const digits = phone.replace(/\D/g, '')
+  const digits = localPhone(phone)
   const settled = useDebouncedSearch(digits, 300)
   const ready = digits.length >= 3 && digits === settled
   const found = useQuery({
     queryKey: ['sales-customer-suggestions', digits],
     enabled: ready, retry: false, gcTime: 0,
-    queryFn: ({signal}) => api.get<PagedResult<Customer>>('/api/customers?search=' + digits + '&page=1&pageSize=8', signal),
+    queryFn: ({signal}) => customerSearch(digits,signal),
   })
-  const rows = found.data?.items.filter(c => c.phone?.replace(/\D/g, '').includes(digits)) ?? []
-  const showNew = digits.length >= 8 && !rows.some(c => c.phone?.replace(/\D/g, '') === digits)
+  const rows = found.data?.items.filter(c => localPhone(c.phone).includes(digits)) ?? []
+  const showNew = digits.length >= 8 && !rows.some(c => localPhone(c.phone) === digits)
   const [newPhone, add] = useState('')
   return <section className="ri-card ri-lookup">
     <label>Số điện thoại

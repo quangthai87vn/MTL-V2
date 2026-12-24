@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, CircleCheck, Printer, X } from 'lucide-react'
+import {useCustomerDiff} from '../components/CustomerDiff'
 import { api, ApiError } from '../lib/api'
 import type { TradeInCustomer, TradeInDetails } from '../types'
 import { StoreTradeIn } from '../components/StorePrint'
@@ -33,6 +34,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
   const [error,fail]=useState('')
   const [dirty,mark]=useState(false)
   const [saving,busy]=useState(false)
+  const [result,announce]=useState('')
   const [retry,pending]=useState(false)
   const [loaded,ready]=useState(false)
   const [attempt,tryLoad]=useState(0)
@@ -53,6 +55,8 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
   const reading=sides.some(s=>d[s].busy)
   const person=Object.fromEntries(fields.map(field=>[field,suggestions(d,field).value])) as Record<typeof fields[number],string>
   const id=person.citizenId|| (d.id && d.id===row?.customer.id ?row.customer.citizenId:'')
+  const diff=useCustomerDiff({id:d.id,row,allowed:options.identity,seller:{...person,phone:d.phone},
+    confirmed:d.confirmed,manual:d.manual,syncOnly:view||!!locked,busy:saving||retry})
   const invalid=(!d.selected?'Hãy chọn người bán.':!d.confirmed?'Xác nhận lại thông tin ở bước 3.':
     !d.lines.length||d.lines.some(invalidLine)?'Kiểm tra hàng hóa ở bước 4.':!d.date?'Chọn ngày thu hàng.':'')
   const keep=(s:Side)=>d[s].action==='Delete'?false:(d.retain && !!d[s].url)||!!d[s].saved
@@ -122,7 +126,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
   function change(phone:string){
     if(d.selected && !options.identity && (d.front.saved||d.back.saved))return fail('Cần quyền quản lý khách hàng để đổi hồ sơ có ảnh.')
     if(d.selected && !window.confirm('Đổi người bán sẽ bỏ ảnh và thông tin cá nhân. Giữ lại hàng hóa?'))return
-    halt();automatic.current=true;patch(changeSeller(d,phone))
+    diff.refresh();halt();automatic.current=true;patch(changeSeller(d,phone))
   }
   async function select(item?:TradeInCustomer){
     busy(true)
@@ -187,7 +191,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
       if(pay && !window.confirm('Đã thực trả '+price.format(due)+' cho '+person.fullName+'?\n'+payout.payments.map(x=>
         options.accounts.find(a=>a.id===x.financialAccountId)?.name+' · '+price.format(x.amount)).join('\n')))return
       const body={
-        customer:{...person,id:d.id,phone:d.phone},revision:row?.revision,updateCustomer:d.updateCustomer,
+        customer:{...person,citizenId:diff.payload.customerUpdate.citizenIdSource==="storedReceipt"?undefined:person.citizenId,id:d.id,phone:d.phone},revision:row?.revision,...(!locked&&!cancelReceipt?diff.payload:{}),
         receivedAtUtc:row && d.date===localTime(Date.parse(row.receivedAtUtc)).slice(0,10)?row.receivedAtUtc:new Date(d.date+'T12:00:00+07:00').toISOString(),
         status:'InProgress',notes:d.notes, ...imageFields('front'),...imageFields('back'),
         lines:d.lines.map(l=>({category:l.category,productName:l.productName,quantity:Number(l.quantity),unitName:l.unitName,unitPrice:l.unitPrice,notes:l.notes})),
@@ -202,7 +206,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     try{
       const send=row?api.put:api.post
       const record=await send<TradeInDetails>(req.url,req.body,{idempotencyKey:req.key})
-      halt();request.current=undefined;cancelMode(false);pending(false);mark(false);setGroup(undefined);setRow(record);set(draft(record))
+      announce(cancelReceipt||locked?"":diff.result);diff.done();diff.refresh();halt();request.current=undefined;cancelMode(false);pending(false);mark(false);setGroup(undefined);setRow(record);set(draft(record))
       setMode('done');go(0);onSaved(record)
     }catch(ex){
       if(!(ex instanceof ApiError)||ex.status>=500 || ex.status===408){pending(true);fail('Chưa nhận được kết quả. Thử lại đúng yêu cầu này.')}
@@ -217,10 +221,12 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     {row.status==='Completed' && !position?.hasHistory && <b>Chưa đối soát</b>}</div>
   const summary=<>
     {row && <section className="ri-card">{status}{locked && !view && <small>Đã khóa thông tin và hàng hóa. Bạn có thể sửa ghi chú.</small>}</section>}
-    {section(1,<div className="ri-row"><strong>{person.fullName}</strong>{d.phone}</div>)}
+    {section(1,<div className="ri-row"><strong>{person.fullName}</strong>{d.phone}
+      {options.identity && !locked && !view&&<button type="button" onClick={()=>root.current?.querySelector('.kh-diff')?.scrollIntoView({block:'center'})}>Đối chiếu</button>}</div>)}
     {section(2,<small>{photoCount} ảnh lưu hồ sơ{!d.retain && sides.some(s=>d[s].action==='Replace')?' · Ảnh mới chỉ dùng tạm':''}</small>)}
     {section(3,<><strong>{id?'•••• '+id.slice(-4):'Chưa có số căn cước'}</strong><small>{person.address||'Chưa có địa chỉ'}</small>
       {!d.confirmed && <p role="alert">Cần xác nhận lại thông tin</p>}</>)}
+    {(view || !locked) && diff.panel}
     {section(4,<>{d.lines.map(l=><div key={l.key}><strong>{l.productName}</strong>
       <div className="ri-row"><small>{l.quantity} {l.unitName} × {price.format(l.unitPrice)}</small><b>{price.format(lineCents(l)/100)}</b></div>
       {l.notes && <p>{l.notes}</p>}</div>)}<div className="ri-row">Tổng giá thu<b>{price.format(total)}</b></div>
@@ -239,14 +245,14 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
   const submit=<footer className="ri-foot">
     {(error || invalid) && <p role="alert">{error || invalid}</p>}
     <div>{retry?<button className="ri-primary" disabled={saving} onClick={()=>void save()}>Thử lại yêu cầu</button>:<>
-      <button disabled={saving || reading || !!invalid} className={!canPay?'ri-primary':''} onClick={()=>void save()}>{row?'Lưu thay đổi':'Lưu đang xử lý'}</button>
-      {canPay && <button className="ri-primary" disabled={saving||reading||!!invalid||!!payout.error} onClick={()=>void save(true)}>Xác nhận đã chi</button>}
+      <button disabled={saving || diff.loading || reading || !!invalid} className={!canPay?'ri-primary':''} onClick={()=>void save()}>{locked?'Lưu ghi chú':diff.label}</button>
+      {canPay && <button className="ri-primary" disabled={saving||diff.loading||reading||!!invalid||!!payout.error} onClick={()=>void save(true)}>Xác nhận đã chi</button>}
     </>}</div></footer>
   const printAction=row && canManage && <button onClick={()=>print(true)}><Printer size={17}/>In phiếu</button>
   const home=done && row?<section className="ri-card ti-success">
-    <CircleCheck size={48}/><h2>Đã lưu {row.number}</h2>{status}<b>{price.format(total)}</b>
+    <CircleCheck size={48}/><h2>Đã lưu {row.number}</h2>{result&&<p role="status">{result}</p>}{status}<b>{price.format(total)}</b>
     <button className="ri-outline" onClick={()=>setMode('view')}>Xem phiếu</button>{printAction}
-    <button className="ri-primary" onClick={()=>{setRow(undefined);set(draft());setMode('edit');automatic.current=true;go(1)}}>Thu đơn mới</button></section>:summary
+    <button className="ri-primary" onClick={()=>{setRow(undefined);set(draft());setMode('edit');diff.refresh();automatic.current=true;go(1)}}>Thu đơn mới</button></section>:summary
   const title=done?'Thu hàng':step?titles[step]:(view?'Phiếu ':'Sửa phiếu ')+(row?.number??'')
   return <>
     <div ref={root} role="dialog" aria-label="Thu hàng" className="ri-root ti-root no-print" hidden={printing}>
@@ -256,7 +262,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
           {step>0 && <progress max="5" value={step}/>}</header>
         <div className="ri-scroll" key={step+mode} inert={saving}><div className="ri-content">
           {!loaded?error?<button onClick={()=>tryLoad(attempt+1)}>Thử lại</button>:<small>Đang tải…</small>:
-            step===1?<Seller d={d} change={change} select={select}/>:step===2?<Capture {...face}/>:step===3?<Check {...face} stopReading={stopReading} retake={()=>go(2)}/>:
+            step===1?<Seller d={d} editPhone={options.identity?phone=>patch({phone,manual:{...d.manual,phone:true}}):undefined} change={change} select={select}/>:step===2?<Capture {...face}/>:step===3?<Check {...face} stopReading={stopReading} retake={()=>go(2)}/>:
               step===4?<Goods d={d} patch={patch}/>:step===5?<PayoutStep {...{d,patch,options,due,locked:!!locked}}/>:home}
         </div></div>
         {step===0 && !view && !done?submit:<footer className="ri-foot">

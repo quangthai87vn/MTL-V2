@@ -1,3 +1,4 @@
+import {customerSearch} from '../lib/customerSearch'
 import { composeRepairNote, manualRepairNote, repairSummary } from '../lib/repairNotes'
 import { SaleWizard } from '../mobile/SaleWizard'
 import { SalePayment } from '../mobile/SalePayment'
@@ -43,10 +44,12 @@ import {
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { CustomerEditorDialog } from './CustomerEditorDialog'
+import {inherited} from '../lib/customerCache'
+import {localPhone} from '../lib/customerProfile'
+import { CustomerEditorDialog,CustomerCard } from './CustomerEditorDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
-import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PagedResult, PaymentAccount, PaymentMethod, Product, Promotion, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, SalesOrderStatus, SalesSettlementMode, ServiceType, VoucherValidation } from '../types'
+import type { Customer, CustomerDetails, CustomerLookup, InstallmentProvider, InvoiceSettings, PaymentAccount, PaymentMethod, Product, Promotion, RepairStatus, SalesDiscountSource, SalesInvoiceDetails, SalesInvoiceType, SalesOrderStatus, SalesSettlementMode, ServiceType, VoucherValidation } from '../types'
 
 const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 })
 
@@ -157,6 +160,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const [customerEmail, setCustomerEmail] = useState(preset?.email ?? '')
   const [customerAddress, setCustomerAddress] = useState(preset?.address ?? '')
   const [customerNotes, setCustomerNotes] = useState(preset?.notes ?? '')
+  const [savedProfile,rememberProfile]=useState<CustomerDetails>()
   const [customerHistory, setCustomerHistory] = useState<CustomerLookup | null>(preset ?? null)
   const [customerId, setCustomerId] = useState<string | undefined>(preset?.id)
   const [showCustomerEditor, setShowCustomerEditor] = useState(false)
@@ -197,7 +201,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
 
   const [repairDevices, setRepairDevices] = useState<RepairDeviceDraft[]>([newRepairDevice()])
   const [initialStatus, setRepairStatus] = useState<RepairStatus>('Received')
-  const typedPhone = customerPhone.replace(/\D/g, '')
+  const typedPhone = localPhone(customerPhone)
   const settledPhone = useDebouncedSearch(typedPhone)
 
   const sourceId = invoiceId || copyFrom
@@ -268,12 +272,12 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   })
   const customerSuggestionsQuery = useQuery({
     queryKey: ['sales-customer-suggestions', typedPhone],
-    queryFn: ({ signal }) => api.get<PagedResult<Customer>>(`/api/customers?search=${encodeURIComponent(typedPhone)}&page=1&pageSize=8`, signal),
+    queryFn: ({ signal }) => customerSearch(typedPhone,signal),
     enabled: typedPhone === settledPhone && customerSuggestionOpen && typedPhone.length >= 3 && !customerHistory,
   })
   const savedCustomerHistoryQuery = useQuery({
     queryKey: ['sales-customer-history', customerId, typedPhone],
-    queryFn: () => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(typedPhone)}&customerId=${encodeURIComponent(customerId ?? '')}`),
+    queryFn: () => api.post<CustomerLookup>('/api/customers/lookup',{phone:typedPhone,customerId}),
     enabled: Boolean(invoiceId && customerId && typedPhone.length >= 8 && !customerHistory),
     retry: false,
   })
@@ -283,9 +287,12 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     ? customerId : undefined
   const repairHistory = useRepairHistory(historyCustomerId, invoiceId)
 
+  const latestLookup=useRef('')
+  useEffect(()=>{latestLookup.current=normalizePhone(customerPhone)},[customerPhone])
   const lookupMutation = useMutation({
-    mutationFn: ({ phone, selectedCustomerId }: { phone: string; selectedCustomerId?: string }) => api.get<CustomerLookup>(`/api/customers/lookup?phone=${encodeURIComponent(phone)}${selectedCustomerId ? `&customerId=${encodeURIComponent(selectedCustomerId)}` : ''}`),
-    onSuccess: (customer) => {
+    mutationFn: ({ phone, selectedCustomerId }: { phone: string; selectedCustomerId?: string }) => api.post<CustomerLookup>('/api/customers/lookup',{phone,customerId:selectedCustomerId}),
+    onSuccess: (customer,params) => {
+      if(normalizePhone(params.phone)!==latestLookup.current)return
       setCustomerId(customer.id)
       setCustomerHistory(customer)
       setCustomerName(customer.fullName)
@@ -580,6 +587,19 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     setShowManualDiscount(false)
   }
 
+  function profileSaved(customer:CustomerDetails,old?:Partial<Record<'address'|'email'|'notes',string|null>>){
+    if(customer.id!==customerId)return
+    rememberProfile(customer)
+    setCustomerHistory(null)
+    setCustomerPhone(customer.phone??'')
+    setCustomerName(customer.fullName)
+    setCustomerEmail(inherited('Email',customerEmail,old?.email,customer.email))
+    setCustomerAddress(inherited('Địa chỉ',customerAddress,old?.address,customer.address))
+    setCustomerNotes(inherited('Ghi chú',customerNotes,old?.notes,customer.notes))
+    setCustomerSuggestionOpen(false)
+  }
+  const cardProps={id:customerId,name:customerName,phone:customerPhone,code:savedProfile?.id===customerId?savedProfile?.code:selectedCustomerHistory?.code,address:customerAddress,
+    documentId:invoiceId,save:profileSaved}
   function customerSaved(customer: CustomerDetails) {
     setCustomerId(customer.id)
     setCustomerName(customer.fullName)
@@ -1059,7 +1079,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     const accounts = accountsQuery.data ?? []
     const accountName = (id:string) => accounts.find(a=>a.id===id)?.name
     const dueChanged = paymentDueCustomized.current
-    return <SaleWizard original={original} copy={!!copyFrom} readonly={!!readonly} notesOnly={notesOnly}
+    return <SaleWizard cardProps={cardProps} original={original} copy={!!copyFrom} readonly={!!readonly} notesOnly={notesOnly}
       canSearch={hasPermission('products.read')} canManageCustomer={hasPermission('customers.manage')}
       customer={{id:customerId,name:customerName,phone:customerPhone}}
       customerExtra={customerId && hasPermission('customers.read') && <>
@@ -1169,7 +1189,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       !!original.revenueRecognizedAtUtc || !!original.deliveredAtUtc || original.payments.some(pay => pay.isRefund || pay.isScheduled))
     return <>
     <IntakeHistory.Provider value={{Editor:SalesInvoiceDialog, openIds:[...(parentIntake?.openIds ?? []), ...(original ? [original.id] : [])]}}>
-    <RepairIntake voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText||voiceFeatures.data?.zaloVoice))}
+    <RepairIntake cardProps={cardProps} voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText||voiceFeatures.data?.zaloVoice))}
     startVoice={desktopVoice||new URLSearchParams(location.hash.split('?')[1]).has('voice')}
     setDue={value=>setExpectedReturnAt(toDateTimeLocal(new Date(value)))}
     original={original} readOnly={readOnly} notesOnly={notesOnly} quoteLocked={quoteLocked}
@@ -1336,12 +1356,16 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
               </div>
               {exactCustomer && !customerId && <div className="customer-choice-callout existing"><CheckCircle2 size={17} /><span><strong>Số điện thoại đã tồn tại</strong><small>Chọn hồ sơ {exactCustomer.fullName} để dùng lịch sử mua hàng.</small></span><button type="button" className="secondary-button" onClick={() => selectCustomer(exactCustomer)}>Chọn khách hàng</button></div>}
               {exactCustomers.length > 1 && !customerId && <div className="customer-choice-callout existing"><CheckCircle2 size={17} /><span><strong>Có {exactCustomers.length} hồ sơ cùng số điện thoại</strong><small>Hãy chọn đúng khách hàng trong danh sách để tránh lưu nhầm hồ sơ.</small></span><button type="button" className="secondary-button" onClick={() => setCustomerSuggestionOpen(true)}>Chọn hồ sơ</button></div>}
-              {canCreateCustomer && <div className="customer-choice-callout new"><UserRoundCog size={17} /><span><strong>Đây là số điện thoại mới</strong><small>Tạo hồ sơ khách hàng trước khi lưu hóa đơn để quản lý thông tin đầy đủ.</small></span><button type="button" className="secondary-button" onClick={() => setShowCustomerEditor(true)}>Tạo khách hàng mới</button></div>}
+              {canCreateCustomer && hasPermission("customers.manage") && <div className="customer-choice-callout new"><UserRoundCog size={17} /><span><strong>Đây là số điện thoại mới</strong><small>Tạo hồ sơ khách hàng trước khi lưu hóa đơn để quản lý thông tin đầy đủ.</small></span><button type="button" className="secondary-button" onClick={() => setShowCustomerEditor(true)}>Tạo khách hàng mới</button></div>}
               {lookupMutation.isError && !canCreateCustomer && exactCustomers.length === 0 && <div className="inline-note neutral">{lookupMutation.error.message}</div>}
+              {customerId && <CustomerCard {...cardProps} source={invoiceType==='Sale'?'sale':'repair'} change={fieldsLocked?undefined:()=>{
+                if(invoiceType==='Repair'&&!confirm('Đổi khách trên phiếu sửa chữa? Kiểm tra máy và ảnh trước khi lưu.'))return
+                setCustomerId(undefined);setCustomerHistory(null);setCustomerName('');setCustomerPhone('');setCustomerEmail('');setCustomerAddress('');setCustomerNotes('');lookupMutation.reset()
+              }}/>}
               {customerId && <div className="customer-found"><CheckCircle2 size={17} /><div><strong>{customerName}{selectedCustomerHistory?.code ? ` · ${selectedCustomerHistory.code}` : ''}</strong><small>{selectedCustomerHistory ? <>Tổng mua <b className="vnd-value">{currency.format(selectedCustomerHistory.totalSpent)}</b></> : 'Đã chọn hồ sơ khách hàng'}</small></div>
                 <button type="button" className="secondary-button customer-detail-button orders-toggle" aria-expanded={ordersFor === customerId}
                   onClick={() => setOrdersFor(ordersFor === customerId ? '' : customerId)}><History size={17} /> Đơn đã mua</button>
-                <button type="button" className="secondary-button customer-detail-button" onClick={() => setShowCustomerEditor(true)}><UserRoundCog size={17} /> Sửa thông tin</button></div>}
+                </div>}
               {customerId && ordersFor === customerId && <CustomerOrders key={customerId} customerId={customerId} />}
             </div>
             <div className="summary-invoice-code"><span>Mã phiếu</span><strong>{invoiceQuery.data?.number ?? 'Tự động khi lưu'}</strong></div>
@@ -1500,7 +1524,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       </div>
     </section>
   </div>}
-  {showCustomerEditor && <CustomerEditorDialog customerId={customerId} initialValues={{ fullName: customerName, phone: customerPhone, email: customerEmail, address: customerAddress, notes: customerNotes }} onClose={() => setShowCustomerEditor(false)} onSaved={customerSaved} />}
+  {showCustomerEditor && <CustomerEditorDialog source={invoiceType==='Sale'?'sale':'repair'} documentId={invoiceId} customerId={customerId} initialValues={{ fullName: customerName, phone: customerPhone, email: customerEmail, address: customerAddress, notes: customerNotes }} onClose={() => setShowCustomerEditor(false)} onSaved={customerSaved} />}
   </>
 }
 
@@ -1578,7 +1602,7 @@ function isAutomaticSaleNote(value: string | undefined, lines: SalesInvoiceDetai
 }
 
 function normalizePhone(value: string) {
-  return value.replace(/\D/g, '')
+  return localPhone(value)
 }
 
 function normalizeProcessingStatus(status?: RepairStatus): RepairStatus {

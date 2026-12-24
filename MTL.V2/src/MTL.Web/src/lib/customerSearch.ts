@@ -1,0 +1,18 @@
+import { apiFetch } from './api'
+import type { Customer, PagedResult } from '../types'
+
+export function customerSearch<T = PagedResult<Customer>>(
+  search: string,
+  signal?: AbortSignal,
+  params = new URLSearchParams({ pageSize: '8' }),
+  route = 'search',
+) {
+  const filter = new URLSearchParams(params)
+  filter.delete('search')
+  return apiFetch<T>('/api/customers/' + route + '?' + filter, {
+    method: 'POST',
+    body: JSON.stringify({ search }),
+    signal,
+    cache: 'no-store',
+  })
+}

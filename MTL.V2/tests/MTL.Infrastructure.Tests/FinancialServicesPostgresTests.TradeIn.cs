@@ -120,6 +120,76 @@ public sealed partial class FinancialServicesPostgresTests
         Assert.Empty(await db.FinancialPayments.ToListAsync());
     }
 
+    [PostgresFact]
+    public async Task TradeIn_Profile_OnlyConfirmedFields_NewSellerReplayAndLockedRecovery()
+    {
+        var seed = await ResetDatabaseAsync();
+        await using var db = CreateContext(seed);
+        var input = TradeInput(seed) with {
+            Customer = new(null,"QA","84 910 111 222","Mỹ Tho","003456789012"),
+            CustomerUpdate = new(["address"]), UpdateCustomer = true,
+            Intent = "ConfirmPaid", ExpectedOutstanding = 0,
+            Payments = [new(FinancialPaymentMethod.Cash,seed.CashAccountId,6500000,EffectiveAtUtc)]
+        };
+        TradeInsController Authorized(AppDbContext context)
+        {
+            var controller = TradeApi(context,seed,"profile-paid");
+            controller.User.AddIdentity(new ClaimsIdentity([new Claim("permission",Permissions.CustomersManage),
+                new Claim("permission",Permissions.TradeInsManage)]));
+            return controller;
+        }
+        var noRole = TradeApi(db,seed,"not-authorized");
+        Assert.Equal(403,Assert.IsType<ObjectResult>((await noRole.Create(input,default)).Result).StatusCode);
+        noRole.User.AddIdentity(new ClaimsIdentity([new Claim("permission",Permissions.TradeInsManage)]));
+        Assert.Equal(403,Assert.IsType<ObjectResult>((await noRole.Create(input with {CustomerUpdate=null},default)).Result).StatusCode);
+        await using (var failed = CreateContext(seed))
+        {
+            Assert.IsType<ConflictObjectResult>((await Authorized(failed).Create(input with {
+                Payments = [input.Payments![0] with {FinancialAccountId=seed.BankAccountId}] },default)).Result);
+        }
+        Assert.Empty(await db.TradeInReceipts.ToListAsync());
+        Assert.Single(await db.Customers.ToListAsync());
+        var api = Authorized(db);
+        var data = Assert.IsType<TradeInDetails>(Assert.IsType<CreatedAtActionResult>((await api.Create(input,default)).Result).Value);
+        await using (var second = CreateContext(seed))
+        {
+            var replay=Assert.IsType<OkObjectResult>((await Authorized(second).Create(input,default)).Result);
+            Assert.Equal(data.Id,Assert.IsType<TradeInDetails>(replay.Value).Id);
+        }
+        db.ChangeTracker.Clear();
+        var before = await db.TradeInReceipts.AsNoTracking().SingleAsync();
+        var customer=await db.Customers.SingleAsync(c=>c.Id==data.Customer.Id);
+        Assert.Equal("Mỹ Tho",customer.Address);
+        Assert.Null(customer.CitizenId);
+        Assert.Equal(2,await db.Customers.CountAsync());
+        var report = Assert.IsType<OkObjectResult>(await api.Discrepancies(default));
+        var summary=System.Text.Json.JsonSerializer.Serialize(report.Value);
+        Assert.Contains("citizenId",summary);
+        Assert.DoesNotContain(input.Customer.CitizenId!, summary);
+        var patch = new TradeInsController.ReconcileRequest(customer.Id,data.Revision,
+            new(["citizenId"],(customer.UpdatedAtUtc.UtcTicks/10).ToString(),"storedReceipt"));
+        Assert.IsType<ForbidResult>(await noRole.Reconcile(data.Id,patch,default));
+        Assert.IsType<ConflictObjectResult>(await api.Reconcile(data.Id,patch with {CustomerId=seed.CustomerId},default));
+        Assert.IsType<ConflictObjectResult>(await api.Reconcile(data.Id,patch with {Revision=Guid.NewGuid()},default));
+        var other=await db.Customers.SingleAsync(c=>c.Id==seed.CustomerId);
+        other.CitizenId=input.Customer.CitizenId;
+        await db.SaveChangesAsync();
+        Assert.Equal(409,Assert.IsType<ObjectResult>(await api.Reconcile(data.Id,patch,default)).StatusCode);
+        other.CitizenId=null;
+        await db.SaveChangesAsync();
+        Assert.IsType<OkObjectResult>(await api.Reconcile(data.Id,patch,default));
+        db.ChangeTracker.Clear();
+        var after=await db.TradeInReceipts.SingleAsync();
+        Assert.Equal(before.Revision,after.Revision);
+        Assert.Equal(before.UpdatedAtUtc,after.UpdatedAtUtc);
+        Assert.Equal(before.SellerCitizenId,after.SellerCitizenId);
+        Assert.Equal(input.Customer.CitizenId,(await db.Customers.SingleAsync(c=>c.Id==customer.Id)).CitizenId);
+        Assert.Single(await db.FinancialPayments.ToListAsync());
+        Assert.Equal(-6500000,await db.FinancialLedgerEntries.SumAsync(x=>x.SignedAmount));
+        Assert.Empty(await db.StockMovements.ToListAsync());
+        Assert.False(await db.AuditLogs.AnyAsync(x=>x.ChangesJson!=null && x.ChangesJson.Contains(input.Customer.CitizenId!)));
+    }
+
     private static TradeInsController TradeApi(AppDbContext db, SeedData seed, string key)
     {
         var api = new TradeInsController(db, new TestCurrentUser(seed.CompanyId, seed.ActorUserId),

@@ -1,6 +1,8 @@
+import {useCustomerDiff} from './CustomerDiff'
+import type {Choices} from '../lib/customerProfile'
 import { compressImage } from '../lib/compressImage'
 import { Camera, FileScan, PackageOpen, Plus, Save, Search, ShieldCheck, Trash2, X } from 'lucide-react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { api } from '../lib/api'
 import type { TradeInCustomer, TradeInDetails, TradeInStatus } from '../types'
@@ -11,9 +13,12 @@ type IdentitySide = 'front' | 'back'
 import { useAuth } from '../auth/AuthProvider'
 import { desktopQr } from '../mobile/tradePhoto'
 
-export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }: { receiptId?: string; readOnly?: boolean; onClose: () => void; onSaved: () => void }) {
+export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }: { receiptId?: string; readOnly?: boolean; onClose: () => void; onSaved: (notice:string) => void }) {
   const {hasPermission}=useAuth()
-  const identity=!readOnly && hasPermission('customers.manage')
+  const eligible=hasPermission('tradeins.manage')&&hasPermission('customers.manage')
+  const identity=!readOnly && eligible
+  const [manual,mark]=useState<Choices>({})
+  const [qr,confirmQr]=useState(false)
   const [customerId, setCustomerId] = useState<string | undefined>()
   const [phone, setPhone] = useState('')
   const [fullName, setFullName] = useState('')
@@ -31,7 +36,11 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
   const frontInput = useRef<HTMLInputElement>(null)
   const backInput = useRef<HTMLInputElement>(null)
 
-  const detailsQuery = useQuery({ queryKey: ['trade-in', receiptId], queryFn: async () => {
+  const [detailsQuery,setDetails]=useState<{data?:TradeInDetails;error?:Error}>({})
+  useEffect(()=>{
+    if(!receiptId)return
+    const ac=new AbortController()
+    async function load(){
     const path='/api/trade-ins/'+receiptId
     const row=await api.get<TradeInDetails>(path)
     if(identity){
@@ -41,8 +50,11 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       row.citizenIdBackImageDataUrl=secret.back
       row.customer.citizenId=secret.citizenId
     }
-    return row
-  }, enabled: Boolean(receiptId), gcTime: 0, refetchOnWindowFocus: false })
+    if(!ac.signal.aborted)setDetails({data:row})
+    }
+    void load().catch(error=>{if(!ac.signal.aborted)setDetails({error})})
+    return ()=>ac.abort()
+  },[receiptId,identity])
   useEffect(() => {
     const data = detailsQuery.data
     if (!data) return
@@ -69,7 +81,7 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       return api.post<TradeInCustomer>('/api/trade-ins/customers/'+found[0]!.id,{phone})
     },
     onSuccess: (customer) => {
-      setCustomerId(customer.id); setFullName(customer.fullName); setPhone(customer.phone ?? phone)
+      mark({});confirmQr(false);diff.refresh();setFrontImage('');setBackImage('');setCustomerId(customer.id); setFullName(customer.fullName); setPhone(customer.phone ?? phone)
       setCitizenId(customer.citizenId ?? ''); setAddress(customer.address ?? '')
       setCustomerNotice('Đã tìm thấy hồ sơ khách hàng trong hệ thống.')
     },
@@ -86,14 +98,18 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       const options={idempotencyKey:lastSave.current.key}
       return receiptId ? api.put<TradeInDetails>('/api/trade-ins/'+receiptId, body,options) : api.post<TradeInDetails>('/api/trade-ins', body,options)
     },
-    onSuccess: onSaved,
+    onSuccess: record=>{diff.done();onSaved("Đã lưu "+record.number+". "+diff.result)},
   })
 
   const total = useMemo(() => lines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0), [lines])
   const totalQuantity = useMemo(() => lines.reduce((sum, line) => sum + line.quantity, 0), [lines])
   const error = detailsQuery.error ?? saveMutation.error
   const locked = readOnly || saveMutation.isPending || Boolean(receiptId && !detailsQuery.data)
-  const cannotSave = locked || pendingImages > 0 || lookupMutation.isPending
+  const row=detailsQuery.data
+  const snapshot=!!row&&(row.status!=='InProgress'||row.position.hasHistory)
+  const diff=useCustomerDiff({id:customerId,row,allowed:eligible,seller:snapshot&&row?row.customer:{fullName,address,phone,citizenId},
+    confirmed:!qr,manual,syncOnly:snapshot||readOnly,busy:saveMutation.isPending})
+  const cannotSave = locked || diff.loading || snapshot || pendingImages > 0 || lookupMutation.isPending
 
   function patchLine(key: string, patch: Partial<DraftLine>) { setLines((items) => items.map((line) => line.key === key ? { ...line, ...patch } : line)) }
   function addLine() { setLines((items) => [...items, emptyLine()]) }
@@ -103,9 +119,11 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
     const row=detailsQuery.data
     const image=(next:string,previous?:string)=>next===(previous??'')?'Keep':next?'Replace':'Delete'
     const frontAction=image(frontImage,row?.citizenIdFrontImageDataUrl),backAction=image(backImage,row?.citizenIdBackImageDataUrl)
+    if(diff.count&&!window.confirm('Lưu phiếu và cập nhật '+diff.count+' trường trong hồ sơ khách hàng?'))return
     saveMutation.mutate({
+      ...diff.payload,
       intent:'Desktop', revision:row?.revision,frontAction,backAction,
-      customer: { id: customerId, fullName, phone, address, citizenId:citizenId.includes("•")?undefined:citizenId },
+      customer: { id: customerId, fullName, phone, address, citizenId:diff.payload.customerUpdate.citizenIdSource==='storedReceipt'||citizenId.includes("•")?undefined:citizenId },
       receivedAtUtc: fromLocalDate(receivedDate), status, notes,
       citizenIdFrontImageDataUrl: frontAction==='Replace'?frontImage:undefined,
       citizenIdBackImageDataUrl: backAction==='Replace'?backImage:undefined,
@@ -123,7 +141,8 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
       if (side === 'front') setFrontImage(dataUrl); else setBackImage(dataUrl)
       if (qr) {
         const parsed = qr
-        if (parsed.citizenId) setCitizenId(parsed.citizenId)
+        mark({});diff.refresh()
+        if (parsed.citizenId){setCitizenId(parsed.citizenId);confirmQr(true)}
         if (parsed.fullName) setFullName(parsed.fullName)
         if (parsed.address) setAddress(parsed.address)
         setQrNotice(parsed.citizenId || parsed.fullName ? 'Đã đọc thông tin từ QR. Vui lòng kiểm tra lại trước khi lưu.' : 'Đã nhận mã QR nhưng chưa nhận diện được cấu trúc; bạn có thể nhập tay.')
@@ -141,20 +160,28 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
     <form className="tradein-editor" onSubmit={submit}>
       <header className="tradein-editor-head">
         <div><span>PHIẾU THU HÀNG</span><h2>{receiptId ? `${readOnly ? 'Xem' : 'Sửa'} ${detailsQuery.data?.number ?? 'phiếu thu'}` : 'Tạo phiếu thu mới'}</h2></div>
-        <div>{!readOnly && <button className="primary-button" disabled={cannotSave}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : pendingImages ? 'Đang xử lý ảnh…' : receiptId ? 'Cập nhật phiếu thu' : 'Lưu phiếu thu'}</button>}<button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button></div>
+        <div>{!readOnly && !snapshot && <button className="primary-button" disabled={cannotSave}><Save size={18} /> {saveMutation.isPending ? 'Đang lưu…' : pendingImages ? 'Đang xử lý ảnh…' : diff.label}</button>}<button type="button" className="secondary-button" onClick={onClose}><X size={17} /> Đóng</button></div>
       </header>
       {error && <div role="alert" className="form-alert tradein-alert">{error.message}</div>}
-      <fieldset className="tradein-editor-layout" disabled={locked}>
+      <div className="tradein-editor-layout">
+        {(readOnly||snapshot)&&diff.panel}
+        <fieldset className="kh-fields" disabled={locked||snapshot||lookupMutation.isPending}>
         <main>
           <section className="tradein-form-card">
             <div className="tradein-card-title"><span className="tradein-card-icon"><ShieldCheck size={20} /></span><div><h3>THÔNG TIN KHÁCH HÀNG</h3><p>Tra cứu khách cũ theo số điện thoại hoặc nhập mới. Thông tin người bán được lưu trên phiếu.</p></div></div>
             <div className="tradein-customer-grid">
-              <label className="phone"><span>Số điện thoại *</span><div className="tradein-phone-control"><input value={phone} onChange={(e) => { setPhone(e.target.value); if(customerId){setFrontImage("");setBackImage("");setCitizenId("");setAddress("");setFullName("")} setCustomerId(undefined); setCustomerNotice(''); lookupMutation.reset() }} inputMode="tel" required /><button type="button" className="secondary-button" disabled={!phone.trim() || lookupMutation.isPending} onClick={() => lookupMutation.mutate()}><Search size={17} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button></div></label>
-              <label><span>Tên khách hàng *</span><input value={fullName} onChange={(e) => setFullName(e.target.value)} required /></label>
-              <label><span>Số CCCD</span><input value={citizenId} onChange={(e) => setCitizenId(e.target.value.replace(/\D/g, ''))} inputMode="numeric" maxLength={12} /></label>
-              <label className="full"><span>Địa chỉ</span><input value={address} onChange={(e) => setAddress(e.target.value)} /></label>
+              <label className="phone"><span>Số điện thoại *</span><div className="tradein-phone-control"><input value={phone} disabled={lookupMutation.isPending||!!customerId&&!eligible} onChange={e=>{setPhone(e.target.value);mark({...manual,phone:true});setCustomerNotice('');lookupMutation.reset()}} inputMode="tel" required /><button type="button" className="secondary-button" disabled={!!customerId||!phone.trim() || lookupMutation.isPending} onClick={() => lookupMutation.mutate()}><Search size={17} /> {lookupMutation.isPending ? 'Đang tìm…' : 'Tra cứu'}</button></div></label>
+              <label><span>Tên khách hàng *</span><input value={fullName} onChange={e=>{mark({...manual,fullName:true});setFullName(e.target.value)}} required /></label>
+              <label><span>Số CCCD</span><input value={citizenId} onChange={e=>{mark({...manual,citizenId:true});confirmQr(false);setCitizenId(e.target.value.replace(/\D/g, ''))}} inputMode="numeric" maxLength={12} /></label>
+              <label className="full"><span>Địa chỉ</span><input value={address} onChange={e=>{mark({...manual,address:true});setAddress(e.target.value)}} /></label>
             </div>
-            {customerId && <div className="tradein-customer-found"><CheckCircle /> Hồ sơ khách hàng đã có trong hệ thống; thông tin chỉnh sửa được lưu riêng trên phiếu.</div>}
+            {customerId && <div className="tradein-customer-found"><CheckCircle/> {fullName}
+             <button type="button" className="secondary-button" onClick={()=>document.querySelector('.tradein-editor .kh-diff')?.scrollIntoView({block:'center'})}>Đối chiếu</button>
+            <button type="button" className="secondary-button" onClick={()=>{if(!confirm('Đổi người bán sẽ bỏ ảnh và thông tin cũ. Tiếp tục?'))return
+             setFrontImage('');setBackImage('');setCitizenId('');setAddress('');setFullName('');setPhone('');setCustomerId(undefined);setCustomerNotice('');mark({});confirmQr(false);diff.refresh()
+            }}>Đổi khách</button></div>}
+            {qr&&<button type="button" onClick={()=>confirmQr(false)}>Xác nhận CCCD đã đối chiếu</button>}
+            {!snapshot&&!readOnly&&diff.panel}
             {!customerId && customerNotice && <div className="tradein-qr-notice"><Search size={16} /> {customerNotice}</div>}
           </section>
 
@@ -201,7 +228,7 @@ export function TradeInDialog({ receiptId, readOnly = false, onClose, onSaved }:
           <div className="tradein-summary-total"><span>TỔNG TIỀN THU</span><strong>{formatCurrency(total)}</strong></div>
           <p>Giá trị này là số tiền cửa hàng chi để thu hàng; chưa tự động cộng vào tồn kho.</p>
         </aside>
-      </fieldset>
+      </fieldset></div>
     </form>
   </div>
 }

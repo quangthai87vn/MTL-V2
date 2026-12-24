@@ -884,6 +884,9 @@ public sealed partial class SalesController(
         }
         if (customer is null)
         {
+            await CustomerProfiles.Lock(db, companyId, cancellationToken);
+            if (await CustomerProfiles.Matches(db,normalizedPhone).AnyAsync(cancellationToken))
+                return Conflict(new { message = "Số này vừa có hồ sơ. Tra cứu lại khách hàng." });
             customer = new Customer
             {
                 CompanyId = companyId,
@@ -895,13 +898,6 @@ public sealed partial class SalesController(
                 Notes = Clean(request.CustomerNotes)
             };
             db.Customers.Add(customer);
-        }
-        else if (VoiceCommit == null && conversion == null)
-        {
-            customer.FullName = request.CustomerName.Trim();
-            customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
-            customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
-            customer.Notes = Clean(request.CustomerNotes) ?? customer.Notes;
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -927,10 +923,10 @@ public sealed partial class SalesController(
             Number = await NextInvoiceNumber(request.Type, now, cancellationToken),
             Type = request.Type,
             CustomerId = customer.Id,
-            CustomerName = customer.FullName,
+            CustomerName = request.CustomerName.Trim(),
             CustomerPhone = customer.Phone,
-            CustomerEmail = customer.Email,
-            CustomerAddress = customer.Address,
+            CustomerEmail = Clean(request.CustomerEmail) ?? customer.Email,
+            CustomerAddress = Clean(request.CustomerAddress) ?? customer.Address,
             InvoiceDateUtc = invoiceDate,
             SalesOrderStatus = requestedSalesOrderStatus,
             ConfirmedAtUtc = requestedSalesOrderStatus is SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery or SalesOrderStatus.Delivered ? invoiceDate : null,
@@ -1724,6 +1720,9 @@ public sealed partial class SalesController(
             : null;
         if (customer is null)
         {
+            await CustomerProfiles.Lock(db, companyId, cancellationToken);
+            if (await CustomerProfiles.Matches(db,normalizedPhone).AnyAsync(cancellationToken))
+                return Conflict(new { message = "Số này vừa có hồ sơ. Tra cứu lại khách hàng." });
             customer = new Customer
             {
                 CompanyId = companyId,
@@ -1735,13 +1734,6 @@ public sealed partial class SalesController(
                 Notes = Clean(request.CustomerNotes)
             };
             db.Customers.Add(customer);
-        }
-        else
-        {
-            customer.FullName = request.CustomerName.Trim();
-            customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
-            customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
-            customer.Notes = Clean(request.CustomerNotes) ?? customer.Notes;
         }
 
         var oldProductLines = invoice.Lines.Where(x => x.ProductId.HasValue).ToList();
@@ -1804,10 +1796,10 @@ public sealed partial class SalesController(
             var value => await db.Customers.SingleOrDefaultAsync(x => x.Id == value, cancellationToken)
         };
         invoice.CustomerId = customer.Id;
-        invoice.CustomerName = customer.FullName;
+        invoice.CustomerName = request.CustomerName.Trim();
         invoice.CustomerPhone = customer.Phone;
-        invoice.CustomerEmail = customer.Email;
-        invoice.CustomerAddress = customer.Address;
+        invoice.CustomerEmail = Clean(request.CustomerEmail) ?? customer.Email;
+        invoice.CustomerAddress = Clean(request.CustomerAddress) ?? customer.Address;
         invoice.InvoiceDateUtc = (request.InvoiceDateUtc ?? invoice.InvoiceDateUtc).ToUniversalTime();
         invoice.ExpectedReturnAtUtc = request.Type == SalesInvoiceType.Repair
             ? request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc ?? invoice.InvoiceDateUtc.AddDays(defaultRepairTurnaroundDays)
@@ -3979,8 +3971,7 @@ public sealed partial class SalesController(
             return (selectedCustomer, null);
         }
 
-        var matches = await db.Customers
-            .Where(x => x.Phone == normalizedPhone)
+        var matches = await CustomerProfiles.Matches(db, normalizedPhone)
             .OrderByDescending(x => x.TotalSpent)
             .ThenByDescending(x => x.UpdatedAtUtc)
             .Take(2)
@@ -4447,7 +4438,7 @@ public sealed partial class SalesController(
     private static bool IsAvailable(DateTimeOffset? startsAt, DateTimeOffset? endsAt, DateTimeOffset now) =>
         (!startsAt.HasValue || startsAt <= now) && (!endsAt.HasValue || endsAt >= now);
 
-    private static string NormalizePhone(string value) => new(value.Where(char.IsDigit).ToArray());
+    private static string NormalizePhone(string value) => CustomerProfiles.Phone(value) ?? "";
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string JoinDiscountNames(string? current, string next) => string.IsNullOrWhiteSpace(current) ? next : $"{current} + {next}";
     private static RepairStatus NormalizeProcessingStatus(RepairStatus? status) => status ?? RepairStatus.Received;

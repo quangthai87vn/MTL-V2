@@ -13,6 +13,7 @@ namespace MTL.Api.Controllers;
 
 [ApiController]
 [Route("api/customers")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class CustomersController(AppDbContext db, ICurrentUser currentUser) : ControllerBase
 {
     [Authorize(Policy = Permissions.CustomersRead)]
@@ -23,6 +24,35 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         return customer is null ? NotFound() : Ok(await ToDetails(customer, cancellationToken));
     }
 
+    public sealed record PhoneLookup(string Phone, Guid? CustomerId);
+    public sealed record CustomerSearch(string? Search);
+
+    [Authorize(Policy = Permissions.CustomersRead)]
+    [HttpPost("lookup")]
+    public Task<ActionResult<CustomerLookupResult>> Lookup(PhoneLookup data, CancellationToken ct)
+        => LookupByPhone(data.Phone,data.CustomerId,ct);
+
+    [Authorize(Policy = Permissions.CustomersRead)]
+    [HttpPost("search")]
+    public Task<ActionResult<PagedResult<CustomerListItem>>> Search(CustomerSearch data, CancellationToken ct,
+        [FromQuery] int page=1,[FromQuery] int pageSize=25,[FromQuery] string? sort=null,
+        [FromQuery] string? purchaseStatus=null,[FromQuery] string? contactStatus=null,
+        [FromQuery] decimal? minRevenue=null,[FromQuery] decimal? maxRevenue=null,
+        [FromQuery] DateOnly? lastPurchaseFrom=null,[FromQuery] DateOnly? lastPurchaseTo=null,
+        [FromQuery] Guid? updatedByUserId=null)
+        => GetAll(data.Search,page,pageSize,sort,purchaseStatus,contactStatus,minRevenue,maxRevenue,
+            lastPurchaseFrom,lastPurchaseTo,updatedByUserId,ct);
+
+    [Authorize(Policy = Permissions.CustomersRead)]
+    [Authorize(Policy = Permissions.CustomersManage)]
+    [HttpPost("contacts")]
+    public Task<ActionResult<IReadOnlyList<CustomerContact>>> Contacts(CustomerSearch data, CancellationToken ct,
+        [FromQuery] string? purchaseStatus=null,[FromQuery] string? contactStatus=null,
+        [FromQuery] decimal? minRevenue=null,[FromQuery] decimal? maxRevenue=null,
+        [FromQuery] DateOnly? lastPurchaseFrom=null,[FromQuery] DateOnly? lastPurchaseTo=null,
+        [FromQuery] Guid? updatedByUserId=null)
+        => GetContacts(data.Search,purchaseStatus,contactStatus,minRevenue,maxRevenue,lastPurchaseFrom,lastPurchaseTo,updatedByUserId,ct);
+
     [Authorize(Policy = Permissions.CustomersRead)]
     [HttpGet("lookup")]
     public async Task<ActionResult<CustomerLookupResult>> LookupByPhone(
@@ -30,20 +60,19 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         [FromQuery] Guid? customerId,
         CancellationToken cancellationToken)
     {
-        var normalizedPhone = new string((phone ?? string.Empty).Where(char.IsDigit).ToArray());
+        var normalizedPhone = NormalizePhone(phone) ?? "";
         if (normalizedPhone.Length < 8)
             return BadRequest(new { message = "Số điện thoại chưa hợp lệ." });
 
         Customer? customer;
         if (customerId.HasValue)
         {
-            customer = await db.Customers.AsNoTracking()
-                .SingleOrDefaultAsync(x => x.Id == customerId.Value && x.Phone == normalizedPhone, cancellationToken);
+            customer = await CustomerProfiles.Matches(db, normalizedPhone).AsNoTracking()
+                .SingleOrDefaultAsync(x => x.Id == customerId.Value, cancellationToken);
         }
         else
         {
-            var matches = await db.Customers.AsNoTracking()
-                .Where(x => x.Phone == normalizedPhone)
+            var matches = await CustomerProfiles.Matches(db, normalizedPhone).AsNoTracking()
                 .OrderByDescending(x => x.UpdatedAtUtc)
                 .Take(2)
                 .ToListAsync(cancellationToken);
@@ -157,7 +186,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 x.Customer.Phone,
                 x.Customer.Email,
                 x.Customer.Address,
-                x.Customer.CitizenId,
+                null,
                 x.SaleTotal + x.RepairTotal,
                 x.LastPurchaseAtUtc,
                 db.SalesInvoices.Count(invoice => invoice.CustomerId == x.Customer.Id),
@@ -276,10 +305,11 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         if (!string.IsNullOrWhiteSpace(search))
         {
             var term = search.Trim();
+            var phoneMatches = CustomerProfiles.Matches(db,NormalizePhone(term) ?? "!").Select(c => c.Id);
             query = query.Where(x =>
                 EF.Functions.ILike(x.FullName, $"%{term}%") ||
                 (x.Phone != null && x.Phone.Contains(term)) ||
-                (x.CitizenId != null && x.CitizenId.Contains(term)) ||
+                phoneMatches.Contains(x.Id) ||
                 (x.Email != null && EF.Functions.ILike(x.Email, $"%{term}%")) ||
                 (x.Address != null && EF.Functions.ILike(x.Address, $"%{term}%")));
         }
@@ -326,7 +356,6 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
     [Authorize(Policy = Permissions.CustomersRead)]
     [Authorize(Policy = Permissions.CustomersManage)]
-    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [HttpGet("contacts")]
     public async Task<ActionResult<IReadOnlyList<CustomerContact>>> GetContacts(
         [FromQuery] string? search = null, [FromQuery] string? purchaseStatus = null,
@@ -364,26 +393,18 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         if (string.IsNullOrWhiteSpace(request.FullName))
             return BadRequest(new { message = "Tên khách hàng là bắt buộc." });
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
-        var normalizedPhone = NormalizePhone(request.Phone);
-        if (normalizedPhone is not null && await db.Customers.AnyAsync(x => x.Phone == normalizedPhone, cancellationToken))
-            return Conflict(new { message = "Số điện thoại này đã thuộc một khách hàng khác." });
-        var customer = new Customer
-        {
-            CompanyId = companyId,
-            Code = await NextCustomerCode(companyId, cancellationToken),
-            FullName = request.FullName.Trim(),
-            Phone = normalizedPhone,
-            Email = Clean(request.Email),
-            Address = Clean(request.Address),
-            CitizenId = Clean(request.CitizenId),
-            TaxCode = Clean(request.TaxCode),
-            Birthday = request.Birthday,
-            Notes = Clean(request.Notes)
-        };
+        return await SaveProfile(null, request, companyId, cancellationToken);
+    }
 
-        db.Customers.Add(customer);
-        await db.SaveChangesAsync(cancellationToken);
-        return Ok(await ToDetails(customer, cancellationToken));
+    [Authorize(Policy = Permissions.CustomersManage)]
+    [HttpGet("{id:guid}/profile")]
+    public async Task<IActionResult> Profile(Guid id, CancellationToken ct)
+    {
+        var customer = await db.Customers.AsNoTracking().SingleOrDefaultAsync(c => c.Id == id,ct);
+        if (customer == null) return NotFound();
+        CustomerProfiles.Audit(db, customer, currentUser.UserId, "readProfile", null, ["citizenId"]);
+        await db.SaveChangesAsync(ct);
+        return Ok(CustomerProfiles.View(customer));
     }
 
     [Authorize(Policy = Permissions.CustomersManage)]
@@ -440,7 +461,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             customer.Phone,
             customer.Email,
             customer.Address,
-            customer.CitizenId,
+            null,
             customer.Notes,
             totals.SaleTotal + totals.RepairTotal,
             totals.LastPurchaseAtUtc,
@@ -458,24 +479,52 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         SaveCustomerRequest request,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.FullName))
-            return BadRequest(new { message = "Tên khách hàng là bắt buộc." });
-        var customer = await db.Customers.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (customer is null) return NotFound();
-        var normalizedPhone = NormalizePhone(request.Phone);
-        if (normalizedPhone is not null && await db.Customers.AnyAsync(x => x.Id != id && x.Phone == normalizedPhone, cancellationToken))
-            return Conflict(new { message = "Số điện thoại này đã thuộc một khách hàng khác." });
+        return await SaveProfile(id,request,currentUser.CompanyId ?? throw new UnauthorizedAccessException(),cancellationToken);
+    }
 
-        customer.FullName = request.FullName.Trim();
-        customer.Phone = normalizedPhone;
-        customer.Email = Clean(request.Email);
-        customer.Address = Clean(request.Address);
-        customer.CitizenId = Clean(request.CitizenId);
-        customer.TaxCode = Clean(request.TaxCode);
-        customer.Birthday = request.Birthday;
-        customer.Notes = Clean(request.Notes);
-        await db.SaveChangesAsync(cancellationToken);
-        return Ok(await ToDetails(customer, cancellationToken));
+    private async Task<ActionResult<CustomerDetailsItem>> SaveProfile(Guid? id, SaveCustomerRequest request, Guid company, CancellationToken ct)
+    {
+        await using var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync(ct) : null;
+        await CustomerProfiles.Lock(db, company, ct);
+        var c = id.HasValue ? await db.Customers.SingleOrDefaultAsync(x => x.Id == id,ct) :
+            new Customer { CompanyId = company, Code = await NextCustomerCode(company,ct) };
+        if (c == null) return NotFound();
+        if (!id.HasValue) db.Customers.Add(c);
+        if (id.HasValue && (request.Fields != null || request.ExpectedVersion != null) &&
+            CustomerProfiles.Version(c) != request.ExpectedVersion)
+            return Conflict(new { code="PROFILE_STALE", message="Hồ sơ đã đổi. Đối chiếu lại trước khi lưu." });
+        // Original clients cannot express explicit clears. Preserve omitted or blank optional values.
+        var fields = request.Fields ?? new Dictionary<string,object?> {
+            ["fullName"]=request.FullName, ["phone"]=request.Phone, ["address"]=request.Address,
+            ["email"]=request.Email, ["citizenId"]=request.CitizenId, ["taxCode"]=request.TaxCode,
+            ["birthday"]=request.Birthday, ["notes"]=request.Notes
+        }.Where(x => x.Key=="fullName" || !string.IsNullOrWhiteSpace(x.Value?.ToString())).Select(x=>x.Key).ToArray();
+        if (request.Fields != null)
+        {
+            foreach (var field in fields)
+            {
+                var empty = field switch {
+                    "phone"=>string.IsNullOrWhiteSpace(request.Phone), "email"=>string.IsNullOrWhiteSpace(request.Email),
+                    "address"=>string.IsNullOrWhiteSpace(request.Address), "birthday"=>request.Birthday==null,
+                    "taxCode"=>string.IsNullOrWhiteSpace(request.TaxCode), "notes"=>string.IsNullOrWhiteSpace(request.Notes),
+                    _=>false
+                };
+                if (empty && request.ClearFields?.Contains(field)!=true)
+                    return BadRequest(new {code="PROFILE_MISSING_VALUE",message="Chưa xác nhận xóa trường thông tin."});
+            }
+        }
+        if (!id.HasValue && !fields.Contains("fullName")) return BadRequest(new { code="PROFILE_NAME",message="Cần tên khách hàng." });
+        try
+        {
+            var source = request.Source is "sale" or "repair" or "quote" ? request.Source : "directory";
+            await CustomerProfiles.Apply(db,c,request,fields,currentUser.UserId,source,request.DocumentId,ct);
+            await db.SaveChangesAsync(ct);
+            var details = await ToDetails(c,ct);
+            if (tx != null) await tx.CommitAsync(ct);
+            return Ok(details);
+        }
+        catch (ProfileError e) { return e.Result(); }
+        catch (DbUpdateException) { return Conflict(new { code="PROFILE_CONFLICT",message="Hồ sơ đã thay đổi. Kiểm tra lại." }); }
     }
 
     private async Task<CustomerDetailsItem> ToDetails(Customer customer, CancellationToken cancellationToken)
@@ -483,16 +532,11 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         var totals = await Summary(customer.Id, cancellationToken);
         return new CustomerDetailsItem(
             customer.Id, customer.Code, customer.FullName, customer.Phone, customer.Email, customer.Address,
-            customer.CitizenId, customer.TaxCode, customer.Birthday, customer.Notes,
+            null, customer.TaxCode, customer.Birthday, customer.Notes,
             totals.SaleTotal + totals.RepairTotal, totals.LastPurchaseAtUtc);
     }
 
-    private static string? NormalizePhone(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var normalized = new string(value.Where(char.IsDigit).ToArray());
-        return normalized.Length == 0 ? null : normalized;
-    }
+    private static string? NormalizePhone(string? value) => CustomerProfiles.Phone(value);
 
     private static DateTimeOffset StartOfLocalDayUtc(DateOnly date) =>
         new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(7)).ToUniversalTime();
@@ -522,7 +566,7 @@ public sealed record SaveCustomerRequest(
     string? CitizenId,
     string? TaxCode,
     DateOnly? Birthday,
-    string? Notes);
+    string? Notes, string[]? Fields = null, string? ExpectedVersion = null, string? Source = null, Guid? DocumentId = null, string[]? ClearFields = null);
 
 public sealed record CustomerContact(string FullName, string? Phone, string? Email);
 public sealed record CustomerTradeIn(string Number, DateTimeOffset ReceivedAtUtc, TradeInReceiptStatus Status,

@@ -1,9 +1,10 @@
+import {customerSearch} from '../lib/customerSearch'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, ExternalLink, UserRoundPlus } from 'lucide-react'
 import { SettingsLink } from './SettingsLink'
 import { useAuth } from '../auth/AuthProvider'
-import { api } from '../lib/api'
+
 import { loadGoogle, prepareContacts, previewGoogleSync, saveGoogleContact, vCards, type Contact } from '../lib/customerContacts'
 
 const batch = 3000
@@ -17,7 +18,7 @@ export function CustomerContactsDialog({ source, clientId, loadingSettings, sett
   const bulk = typeof source === 'string'
   const list = useQuery({
     queryKey: ['customer-contacts', bulk ? source : null],
-    queryFn: () => api.get<Contact[]>('/api/customers/contacts?' + source),
+    queryFn: () => customerSearch<Contact[]>(new URLSearchParams(String(source)).get('search')??'',undefined,new URLSearchParams(String(source)),'contacts'),
     enabled: bulk, refetchOnReconnect: false, gcTime: 0, retry: false, refetchOnWindowFocus: false,
   })
   const { contacts, invalid, duplicates } = useMemo(() =>

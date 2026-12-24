@@ -7,7 +7,7 @@ import { allocate, fields, invalidLine, lineCents, localTime, newLine, phoneNumb
   type Draft, type Line, type Method, type Options, type Side } from './tradeInDraft'
 
 type Form = {d:Draft; patch:(change:Partial<Draft>)=>void}
-export function Seller({d,change,select}:{d:Draft;change:(value:string)=>void;select:(value?:TradeInCustomer)=>void}) {
+export function Seller({d,change,select,editPhone}:{d:Draft;editPhone?:(phone:string)=>void;change:(value:string)=>void;select:(value?:TradeInCustomer)=>void}) {
   const [matches,setMatches]=useState<TradeInCustomer[]>()
   const [error,setError]=useState(false)
   const [retry,setRetry]=useState(0)
@@ -25,9 +25,9 @@ export function Seller({d,change,select}:{d:Draft;change:(value:string)=>void;se
   return <>
     <section className="ri-card">
       <label>Số điện thoại người bán<input type="tel" inputMode="tel" value={phone} autoComplete="off" placeholder="Nhập số điện thoại"
-        onChange={e=>{setError(false);setMatches(undefined);change(phoneNumber(e.target.value).slice(0,20))}}/></label>
+        onChange={e=>{setError(false);setMatches(undefined);(d.selected&&d.id&&editPhone?editPhone:change)(phoneNumber(e.target.value).slice(0,20))}}/></label>
       {phone.length<9?<small>Nhập đủ số để tìm hồ sơ hoặc tiếp tục với người bán mới.</small>:
-        d.selected?<div className="ri-row"><strong>{d.profile.fullName || 'Người bán mới'}</strong><button onClick={()=>change(phone)}>Chọn lại</button></div>:error?<><p role="alert">Không thể tra cứu người bán.</p>
+        d.selected?<div className="ri-row"><strong>{d.profile.fullName || 'Người bán mới'}</strong><button onClick={()=>change(phone)}>Đổi khách</button></div>:error?<><p role="alert">Không thể tra cứu người bán.</p>
           <button className="ri-outline" onClick={()=>{setRetry(retry+1);setError(false)}}>Thử lại</button></>:
         !matches?<p>Đang tra cứu…</p>:!matches.length?<><p>Chưa có hồ sơ cho số này.</p>
           <button className="ri-primary" onClick={()=>select()}>Tiếp tục với số này</button></>:
@@ -72,7 +72,7 @@ export function Capture({d,patch,options,scan,zoom,remove}:FaceProps) {
     })}
   </>
 }
-export function Check({d,patch,options,scan,zoom,retake,stopReading}:FaceProps & {retake:()=>void;stopReading:(side:Side)=>void}){
+export function Check({d,patch,scan,zoom,retake,stopReading}:FaceProps & {retake:()=>void;stopReading:(side:Side)=>void}){
   return <>
     <section className="ri-card">
       <div className="ri-row"><strong>{d.phone}</strong><button onClick={retake}>Chụp lại</button></div>
@@ -90,18 +90,17 @@ export function Check({d,patch,options,scan,zoom,retake,stopReading}:FaceProps &
       {fields.map(field=>{
         const {source,items,value,conflict}=suggestions(d,field)
         const input={value,autoComplete:'off',maxLength:field==='citizenId'?12:field==='fullName'?200:500,
-          onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>patch({typed:{...d.typed,[field]:field==='citizenId'?e.target.value.replace(/\D/g,''):e.target.value},confirmed:false})}
+          onChange:(e:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>patch({manual:{...d.manual,[field]:true},typed:{...d.typed,[field]:field==='citizenId'?e.target.value.replace(/\D/g,''):e.target.value},confirmed:false})}
         return <div key={field} className="ti-field"><label><span className="ri-row">{{fullName:'Họ và tên *',citizenId:'Số căn cước',address:'Địa chỉ cư trú'}[field]}
           <small>{source || 'Cần kiểm tra'}</small></span>
           {field==='address'?<textarea {...input} rows={3}/>:<input {...input} inputMode={field==='citizenId'?'numeric':'text'}/>}</label>
           {(!value||(conflict&&source!=='Đã sửa')||source==='Đọc từ ảnh')&&<small>Cần kiểm tra{conflict?' · Có nhiều kết quả':''}</small>}
           {(conflict || source==='Đã sửa') && items.map(h=><button className="ri-text" key={h.value}
             onClick={()=>{if(field==='citizenId'&&conflict){if(h.side)zoom(h.side);return}
-              if(!value || value===h.value || window.confirm('Thay nội dung đang nhập bằng kết quả này?'))patch({typed:{...d.typed,[field]:h.value},confirmed:false})}}>
+              if(!value || value===h.value || window.confirm('Thay nội dung đang nhập bằng kết quả này?'))patch({manual:{...d.manual,[field]:false},typed:{...d.typed,[field]:h.value},confirmed:false})}}>
             {h.source} {h.side && sideName[h.side]} · {h.value}</button>)}
         </div>
       })}
-      {options.identity && <label className="ti-check"><input type="checkbox" checked={d.updateCustomer} onChange={e=>patch({updateCustomer:e.target.checked})}/>Cập nhật thông tin vào hồ sơ khách hàng</label>}
       <small>Xác nhận sau khi đối chiếu với người bán. Có thể điền tay các trường còn thiếu.</small>
     </section>
   </>

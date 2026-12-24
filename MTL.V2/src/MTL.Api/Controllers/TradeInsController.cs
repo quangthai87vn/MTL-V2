@@ -115,13 +115,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
 
     public sealed record Lookup(string Phone);
 
-    private IQueryable<Customer> Matches(string phone)
-    {
-        var international = phone.StartsWith('0') ? "84" + phone[1..] : phone;
-        return db.Customers.Where(x => x.Phone != null &&
-            new[] { phone, international }.Contains(x.Phone.Replace("+", "").Replace(" ", "").Replace(".", "")
-                .Replace("-", "").Replace("(", "").Replace(")", "")));
-    }
+    private IQueryable<Customer> Matches(string phone) => CustomerProfiles.Matches(db,phone);
 
     [Authorize(Policy = Permissions.TradeInsManage)]
     [HttpPost("customers/matches")]
@@ -134,6 +128,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
 
     [Authorize(Policy = Permissions.TradeInsManage)]
     [HttpPost("customers/{id:guid}")]
+    [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> Profile(Guid id, Lookup input, CancellationToken ct)
     {
         var phone = NormalizePhone(input.Phone);
@@ -178,6 +173,12 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
     {
         var key = Request.Headers["Idempotency-Key"].ToString().Trim();
         if (key.Length is 0 or > 160) return BadRequest(new { message = "Thiếu mã yêu cầu lưu." });
+        if (input.UpdateCustomer || input.CustomerUpdate?.Fields?.Length > 0)
+        {
+            if (!IdentityAccess) return StatusCode(403, new { code="PROFILE_FORBIDDEN",message="Cần quyền quản lý Thu hàng và Khách hàng." });
+            if (input.Intent is "Cancel" or "NotesOnly" || input.BalanceOnly)
+                return BadRequest(new { code="PROFILE_INTENT", message="Thao tác này không thể sửa hồ sơ." });
+        }
         var pay = input.Intent == "ConfirmPaid";
         var drafts = input.Payments ?? [];
         if ((!pay && (input.Intent is not ("SaveOnly" or "NotesOnly" or "Desktop" or "Cancel") || drafts.Count != 0))
@@ -203,6 +204,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
                 await locks.AcquireAsync(new(Company, day, accounts, [], [], []), ct);
             }
 
+            await CustomerProfiles.Lock(db,Company,ct);
             var receipt = id.HasValue ? await Locked(id.Value, ct) :
                 new TradeInReceipt { CompanyId = Company, Number = await NextNumber(ct) };
             if (receipt is null) return NotFound();
@@ -255,6 +257,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
             var result = await GetById(receipt.Id, ct);
             return id.HasValue ? result : CreatedAtAction(nameof(GetById), new { id = receipt.Id }, ((OkObjectResult)result.Result!).Value);
         }
+        catch (ProfileError ex) { return ex.Result(input.CustomerUpdate == null); }
         catch (FinancialServiceException ex)
         {
             var message = ex.Code switch
@@ -303,41 +306,54 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
             return "Trạng thái không hợp lệ.";
         var person = request.Customer;
         if (person.FullName.Length > 200 || person.Address?.Length > 500 || phone.Length > 20) return "Thông tin người bán quá dài.";
-        var same = receipt.CustomerId != Guid.Empty && receipt.CustomerId == person.Id &&
-            NormalizePhone(receipt.SellerPhone ?? receipt.Customer.Phone) == phone;
+        var change = request.CustomerUpdate;
+        var same = receipt.CustomerId != Guid.Empty && receipt.CustomerId == person.Id;
         var customer = same ? receipt.Customer : person.Id.HasValue
-            ? await Matches(phone).SingleOrDefaultAsync(c => c.Id == person.Id, cancellationToken) : null;
-        if (person.Id.HasValue && customer == null) return "Hồ sơ không khớp số điện thoại. Tra cứu lại.";
-        // Serialize first-use creation even across different trade-in form sessions.
-        if (customer == null && await Matches(phone).AnyAsync(cancellationToken))
-            return "Số này đã có hồ sơ. Vui lòng chọn người bán.";
-        if (request.UpdateCustomer && (!IdentityAccess || (same && NormalizePhone(customer?.Phone) != phone)))
-            return "Không thể cập nhật hồ sơ này.";
+            ? await db.Customers.SingleOrDefaultAsync(c => c.Id == person.Id,cancellationToken) : null;
+        if (person.Id.HasValue && customer == null)
+            throw new ProfileError("SELLER_INVALID","Không tìm thấy người bán. Hãy tra cứu lại.",409);
+        var oldPhone = same && receipt.SellerName != null && NormalizePhone(receipt.SellerPhone) == phone;
+        var different = customer != null && NormalizePhone(customer.Phone) != phone;
+        var verifiedEdit = same && IdentityAccess && customer != null && change?.ExpectedVersion == CustomerProfiles.Version(customer);
+        if (different && !verifiedEdit && (!oldPhone || (request.UpdateCustomer && change == null)) &&
+            change?.Fields?.Contains("phone") != true)
+            throw new ProfileError("SELLER_PHONE","Số điện thoại không khớp. Chọn cập nhật số hoặc đổi người bán.",409);
+        if ((customer == null || different && !oldPhone) && await Matches(phone).AnyAsync(x=>x.Id != person.Id,cancellationToken))
+            throw new ProfileError("PHONE_DUPLICATE","Số này đã có hồ sơ. Hãy chọn đúng người bán.",409);
         if (!same && receipt.CustomerId != Guid.Empty &&
             ((receipt.CitizenIdFrontImageDataUrl != null && request.FrontAction == "Keep") ||
              (receipt.CitizenIdBackImageDataUrl != null && request.BackAction == "Keep")))
             return "Cần bỏ ảnh người bán cũ.";
         var previousId = same && receipt.SellerName != null ? Reveal(receipt.SellerCitizenId) : customer?.CitizenId;
         var number = Clean(person.CitizenId);
-        if (number != null && number != previousId && (number.Length != 12 || !number.All(char.IsAsciiDigit)))
-            return "Cần nhập đúng 12 chữ số căn cước.";
-        if (number != null && ((customer?.CitizenId?.Length == 12 && customer.CitizenId != number && (!same || previousId != number || request.UpdateCustomer))
+        var stored = same && receipt.SellerName != null ? previousId : null;
+        if (change?.CitizenIdSource == "storedReceipt" && change.Fields?.Contains("citizenId") == true)
+        {
+            if (stored == null || number != null && number != stored)
+                throw new ProfileError("SELLER_INVALID","Không có CCCD đã xác minh trên phiếu của người bán này.",409);
+            number = stored;
+        }
+        if (number != null && (number.Length != 12 || !number.All(char.IsAsciiDigit)))
+            throw new ProfileError("IDENTITY_INVALID","Cần nhập đúng 12 chữ số căn cước.");
+        if (number != null && ((customer?.CitizenId?.Length == 12 && customer.CitizenId != number && number != stored)
             || (previousId?.Length == 12 && previousId != number)))
-            return "Số căn cước khác hồ sơ. Kiểm tra lại người bán.";
-        if (number != null && number != previousId && await db.Customers.AsNoTracking()
+            throw new ProfileError("IDENTITY_CONFLICT","Số căn cước khác hồ sơ. Kiểm tra lại người bán.",409);
+        if (number != null && number != stored && await db.Customers.AsNoTracking()
                 .AnyAsync(c => c.CitizenId == number && c.Id != (person.Id ?? Guid.Empty), cancellationToken))
-            return "Căn cước đã gắn với hồ sơ khác. Đối chiếu lại người bán.";
+            throw new ProfileError("IDENTITY_DUPLICATE","Căn cước đã gắn với hồ sơ khác. Đối chiếu lại.",409);
         if (customer == null)
         {
             customer = new Customer { CompanyId = companyId, Code = await NextCustomerCode(cancellationToken),
                 FullName = person.FullName.Trim(), Phone = phone };
             db.Customers.Add(customer);
         }
-        if (request.UpdateCustomer)
+        if (change != null || request.UpdateCustomer)
         {
-            customer.FullName = person.FullName.Trim();
-            customer.Address = Clean(person.Address) ?? customer.Address;
-            customer.CitizenId = number ?? customer.CitizenId;
+            change ??= new CustomerUpdate(["fullName", .. Clean(person.Address) != null ? new[] {"address"} : Array.Empty<string>(),
+                .. number != null ? new[] {"citizenId"} : Array.Empty<string>()],CustomerProfiles.Version(customer),"typed",true);
+            if (change.Fields?.Length>0 && stored is {Length:12} && customer.CitizenId is {Length:12} && stored!=customer.CitizenId)
+                throw new ProfileError("IDENTITY_CONFLICT","Căn cước trên phiếu và hồ sơ khác nhau. Cần xác minh lại.",409);
+            await UpdateSeller(customer,person.FullName,phone,person.Address,number,change,receipt.Id,false,cancellationToken);
         }
         number ??= previousId;
         receipt.SellerName = person.FullName.Trim();
@@ -428,13 +444,7 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
         return new DateTimeOffset(local, BusinessTimeZone().GetUtcOffset(local)).ToUniversalTime();
     }
     private static TimeZoneInfo BusinessTimeZone() => TimeZoneInfo.FindSystemTimeZoneById("Asia/Ho_Chi_Minh");
-    private static string? NormalizePhone(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return null;
-        var digits = new string(value.Where(char.IsDigit).ToArray());
-        if (digits.StartsWith("84") && digits.Length >= 11) digits = "0" + digits[2..];
-        return digits.Length == 0 ? null : digits;
-    }
+    private static string? NormalizePhone(string? value) => CustomerProfiles.Phone(value);
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
@@ -456,4 +466,6 @@ public sealed record SaveTradeInRequest(SaveTradeInCustomerRequest Customer, Dat
     TradeInReceiptStatus Status, string? Notes, string? CitizenIdFrontImageDataUrl, string? CitizenIdBackImageDataUrl,
     IReadOnlyList<SaveTradeInLineRequest> Lines, string Intent = "SaveOnly", Guid? Revision = null,
     string FrontAction = "Keep", string BackAction = "Keep", bool UpdateCustomer = false,
-    decimal? ExpectedOutstanding = null, IReadOnlyList<FinancialDocumentPaymentDraft>? Payments = null, bool BalanceOnly = false);
+    decimal? ExpectedOutstanding = null, IReadOnlyList<FinancialDocumentPaymentDraft>? Payments = null, bool BalanceOnly = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CustomerUpdate? CustomerUpdate = null);

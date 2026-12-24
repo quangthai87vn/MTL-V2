@@ -9,7 +9,7 @@ export function useWizardBack(root: RefObject<HTMLDivElement | null>, back: () =
     // A past repair can open its own editor while the current draft stays mounted.
     const activeEditor = () => Array.from(document.querySelectorAll('.ri-root')).at(-1) === root.current
     function pop(e: PopStateEvent) {
-      if (!activeEditor()) return
+      if (!activeEditor() || document.querySelector('dialog.kh-panel[open]')) return
       e.stopImmediatePropagation()
       guard()
       handleBack.current()

@@ -23,6 +23,7 @@ public sealed partial class TradeInsController
 
     [Authorize(Policy = Permissions.TradeInsManage)]
     [HttpGet("{id:guid}/identity")]
+    [ResponseCache(NoStore=true,Location=ResponseCacheLocation.None)]
     public async Task<IActionResult> Identity(Guid id, CancellationToken ct)
     {
         if (!IdentityAccess) return Forbid();

@@ -1,3 +1,4 @@
+import {customerSearch} from '../lib/customerSearch'
 import { useLayoutEffect, useState, useRef, useDeferredValue } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -121,13 +122,13 @@ function Customers({ pick, initial = '' }: { pick: (c: Customer) => void; initia
     queryKey: ['qcustomer', search, ...scope],
     enabled: search.trim().length >= 2,
     queryFn: ({ signal }) =>
-      api.get<{ items: Customer[] }>('/api/customers?pageSize=8&search=' + encodeURIComponent(search), signal),
+      customerSearch(search,signal),
   })
   return (
     <div>
       <input placeholder="Tìm khách theo tên, SĐT" value={text} onChange={(e) => set(e.target.value)} />
       {results.isError && <p role="alert">{err(results.error)}</p>}
-      {results.data?.items.map((c) => (
+      {text===search&&!results.isFetching&&results.data?.items.map((c) => (
         <button
           className="q-match"
           key={c.id}

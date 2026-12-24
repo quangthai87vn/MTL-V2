@@ -69,3 +69,14 @@ test('allocation only uses visible active VND sources and real UTC instant',()=>
   assert.ok(run({time:'2020-01-01T15:00'}).error)
   assert.ok(allocate(p,0,opts).error)
 })
+
+test('customer sync keeps explicit choices separate from suggestions and receipt-only saves',async()=>{
+  const {changesFor}=await import('../src/lib/customerProfile.ts')
+  const data={address:'Mỹ Tho', citizenId:'001234567890',fullName:'An',phone:'+84 900 000 000'}
+  const base={fullName:'Anh',phone:'0900000000'}
+  const rows=changesFor(data,base,{fullName:true},{},false)
+  assert.deepEqual(rows.filter(x=>x.checked).map(x=>x.key),['fullName'])
+  assert.equal(rows.find(x=>x.key==='citizenId').blocked,true)
+  assert.equal(rows.some(x=>x.key==='phone'),false)
+  assert.deepEqual(changesFor(data,base,{}, {address:true},true).filter(x=>x.checked).map(x=>x.key),['address'])
+})

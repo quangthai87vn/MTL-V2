@@ -12,7 +12,8 @@ import type { RepairDeviceDraft } from '../components/SalesInvoiceDialog'
 import type { useRepairHistory } from '../components/useRepairHistory'
 import { RepairModelHistory } from '../components/RepairModelHistory'
 import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
-import { IntakeCustomer, Initials, type Client, type Selected } from './IntakeCustomer'
+import { CustomerCard } from '../components/CustomerEditorDialog'
+import { IntakeCustomer, type Client, type Selected } from './IntakeCustomer'
 import { IntakePhotos } from './IntakePhotos'
 import { accessoryText, requestText, machineError, tokens, toggleToken, uploadsFor, type Photos, type Upload } from './intakeDraft'
 import { VoicePanel } from '../components/VoicePanel'
@@ -20,6 +21,7 @@ import './repairIntake.css'
 
 type Device = RepairDeviceDraft
 type Props = {
+  cardProps:React.ComponentProps<typeof CustomerCard>
   voiceAllowed:boolean; startVoice:boolean; setDue:(value:string)=>void
   original?: SalesInvoiceDetails; initialPhotos: Photos
   quoteLocked: boolean; lockedMachines:string[]; canAddMachine:boolean
@@ -141,7 +143,7 @@ function Review({p, photos, edit, changes, zoom}: {
     {p.original && <div className="ri-state">{processingLabel(p.original.repairStatus)} · {p.devices.length} máy
       {p.readOnly ? ' · Chỉ xem' : p.notesOnly ? ' · Chỉ sửa ghi chú' : ''}</div>}
     <section>{title(1,'1 · Khách hàng',undefined,p.canChangeCustomer ? 'Sửa' : 'Xem')}
-      <div className="ri-row"><strong>{p.customer.name}</strong><span>{p.customer.phone}</span></div>
+      <CustomerCard {...p.cardProps} source="repair" change={p.canChangeCustomer?()=>edit(1):undefined}/>
     </section>
     <section>
       {title(2, '2 · Hẹn trả · ' + (p.due ? date(p.due) : 'Chưa hẹn'), undefined, p.notesOnly ? 'Ghi chú' : 'Sửa')}
@@ -308,8 +310,7 @@ export function RepairIntake(p: Props) {
     setBusy(true)
     setError('')
     try {
-      const value: Selected = row ? await api.get<CustomerLookup>('/api/customers/lookup?phone=' +
-        encodeURIComponent(row.phone!) + '&customerId=' + encodeURIComponent(row.id))
+      const value: Selected = row ? await api.post<CustomerLookup>('/api/customers/lookup',{phone:row.phone,customerId:row.id})
         : {phone:phone.replace(/\D/g,''), fullName:name.trim()}
       if (!value.phone || value.phone.replace(/\D/g,'').length < 8 || !value.fullName.trim()) {
         setError('Khách hàng cần có họ tên và số điện thoại hợp lệ.'); return
@@ -468,14 +469,10 @@ export function RepairIntake(p: Props) {
             <button className="ri-outline" disabled={busy} onClick={() => print(true)}><Printer size={18}/> In lại</button>
             <button className="ri-primary" disabled={busy} onClick={() => finish('view')}>Xem phiếu</button>
           </section> : <>
-          {step > 1 && <section className="ri-card ri-contact">
-            <Initials name={p.customer.name}/><div><strong>{p.customer.name}</strong><small>{p.customer.phone}</small></div>
-            {!editing && p.canChangeCustomer && <button onClick={() => visit(1)}>Đổi</button>}
-          </section>}
+          {(step>1 || (step===1&&!changing&&p.customer.id)) && <CustomerCard {...p.cardProps} source="repair"
+            save={(row,old)=>{p.cardProps.save(row,old);setPhone(row.phone??'')}}
+            change={p.canChangeCustomer?()=>{visit(1);changeCustomer(true);setPhone('');setName('')}:undefined}/>}
           {step === 1 && updating && !changing && <section className="ri-card">
-            <strong>{p.customer.name}</strong><p>{p.customer.phone}</p>
-            {p.canChangeCustomer ? <button className="ri-outline" onClick={() => changeCustomer(true)}>Đổi khách trên phiếu</button>
-              : <small>Phiếu này giữ nguyên liên kết khách hàng.</small>}
             <button className="ri-primary" onClick={() => editing ? summary() : visit(2)}>{editing ? 'Xong' : 'Tiếp tục'}</button>
           </section>}
           {step === 1 && (!updating || changing) && p.customer.phone && phone !== p.customer.phone && <button className="ri-outline" onClick={() => {
@@ -484,7 +481,7 @@ export function RepairIntake(p: Props) {
           {voiceAvailable && <VoicePanel phone={phone} open={voice} toggle={toggleVoice}
             saved={voiceSaved} finish={async id=>p.onFinish(await api.get<SalesInvoiceDetails>('/api/sales/'+id),'view')}
             apply={async d=>{
-              const value:Selected=d.customerId?await api.get<CustomerLookup>('/api/customers/lookup?phone='+encodeURIComponent(d.phone)+'&customerId='+d.customerId):{phone:d.phone,fullName:d.name}
+              const value:Selected=d.customerId?await api.post<CustomerLookup>('/api/customers/lookup',{phone:d.phone,customerId:d.customerId}):{phone:d.phone,fullName:d.name}
               const devices=d.devices.map(m=>({...p.newDevice(),key:m.id,deviceModel:m.model,customerRequest:m.issue,
                 accessories:m.accessories,deviceCondition:m.condition,serialNumber:m.serial??'',
                 services:(m.services??[]).map(s=>({serviceTypeId:s.serviceTypeId,notes:'',warrantyPeriod:'3 tháng',amount:s.amount??0}))}))

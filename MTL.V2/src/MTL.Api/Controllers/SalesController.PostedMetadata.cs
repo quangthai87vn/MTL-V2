@@ -62,6 +62,8 @@ public sealed partial class SalesController
         var newProfile = customer is null;
         if (customer is null)
         {
+            await CustomerProfiles.Lock(db, invoice.CompanyId, ct);
+            if (await CustomerProfiles.Matches(db,phone).AnyAsync(ct)) return "Số này vừa có hồ sơ. Tra cứu lại khách hàng.";
             customer = new Customer
             {
                 CompanyId = invoice.CompanyId,
@@ -71,11 +73,7 @@ public sealed partial class SalesController
             };
             db.Customers.Add(customer);
         }
-        else if (!intake)
-        {
-            customer.FullName = request.CustomerName.Trim();
-        }
-        if (!intake || newProfile)
+        if (newProfile)
         {
             customer.Email = Clean(request.CustomerEmail) ?? customer.Email;
             customer.Address = Clean(request.CustomerAddress) ?? customer.Address;
@@ -99,10 +97,10 @@ public sealed partial class SalesController
         if (!keepSnapshot)
         {
             invoice.CustomerId = customer.Id;
-            invoice.CustomerName = customer.FullName;
+            invoice.CustomerName = request.CustomerName.Trim();
             invoice.CustomerPhone = customer.Phone;
-            invoice.CustomerEmail = customer.Email;
-            invoice.CustomerAddress = customer.Address;
+            invoice.CustomerEmail = Clean(request.CustomerEmail) ?? customer.Email;
+            invoice.CustomerAddress = Clean(request.CustomerAddress) ?? customer.Address;
         }
         invoice.InvoiceDateUtc = date;
         return null;

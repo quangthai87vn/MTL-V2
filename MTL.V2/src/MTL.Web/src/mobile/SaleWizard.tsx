@@ -9,7 +9,8 @@ import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
 import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { ScanDialog } from '../components/SaleScanner'
-import { Initials, IntakeCustomer, type Client } from './IntakeCustomer'
+import { CustomerCard } from '../components/CustomerEditorDialog'
+import { IntakeCustomer, type Client } from './IntakeCustomer'
 import { IntakePicker, type Pick } from './IntakePicker'
 import { canUseCustomer, initialSaleStep, lineError, stockError } from './saleDraft'
 import { useWizardBack } from './useWizardBack'
@@ -17,6 +18,7 @@ import './repairIntake.css'
 import './saleWizard.css'
 
 type Props = {
+  cardProps:React.ComponentProps<typeof CustomerCard>
   original?:SalesInvoiceDetails; copy:boolean; readonly:boolean; notesOnly:boolean; canSearch:boolean; canManageCustomer:boolean
   customer:Client; customerExtra:ReactNode; selectCustomer:(c:CustomerDetails)=>void
   products:CartLine[]; setProducts:(lines:CartLine[])=>void; productLine:(p:Product)=>CartLine
@@ -193,11 +195,9 @@ export function SaleWizard(p:Props) {
       }
     }finally{lock.current=false;wait(false)}
   }
-  const contact=<div className="ri-card ri-contact"><Initials name={c.name}/><div><strong>{c.name}</strong><small>{c.phone}</small></div>
-    {!original && <button onClick={()=>start(1)}>Đổi</button>}</div>
+  const contact=<CustomerCard {...p.cardProps} source="sale" save={(row,old)=>{p.cardProps.save(row,old);search(row.phone??'')}} change={original?undefined:()=>{start(1);search('')}}/>
   const more=<details className="ri-card"><summary>Thông tin khác</summary><div className="ri-group">
     <fieldset disabled={p.readonly} className="ri-group">{p.info}</fieldset>{p.customerExtra}
-    {!original && c.id && p.canManageCustomer && <button onClick={()=>editProfile('')}>Sửa hồ sơ khách</button>}
   </div></details>
   const goods=products.map(l=><div className="sw-goods" key={l.key}>
     <div><strong>{l.quantity} × {l.name}</strong><small>{l.unitName} · {l.warrantyPeriod || "Chưa ghi bảo hành"}{l.discountAmount>0 && ' · Giảm '+money(l.discountAmount)}</small></div>
@@ -259,7 +259,7 @@ export function SaleWizard(p:Props) {
               {step===1 && (original ? <>{contact}{p.customerExtra}</> : <>
                 {valid && !group && contact}
                 <IntakeCustomer phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
-                  select={row=>{if(row)customer(row)}} create={editProfile}/>
+                  select={row=>{if(row)customer(row)}} create={p.canManageCustomer?editProfile:undefined}/>
               </>)}
               {step>1 && contact}
               {notice && <p role="status">{notice}</p>}

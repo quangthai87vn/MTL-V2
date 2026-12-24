@@ -1,3 +1,4 @@
+import {customerSearch} from '../lib/customerSearch'
 import { Link } from 'react-router-dom'
 import { useQuoteOptions } from '../lib/quoteOptions'
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
@@ -25,7 +26,7 @@ export function CustomersPage() {
   const phone = usePhoneLayout()
   const { user, hasPermission } = useAuth()
   const quotes = useQuoteOptions().data
-  const columnCount = phone ? 3 : 6
+  const columnCount = phone ? 3 : 5
   const [search, setSearch] = useState('')
   const deferredSearch = useDebouncedSearch(search.trim())
   const [page, setPage] = useState(1)
@@ -70,7 +71,7 @@ export function CustomersPage() {
       params.set('page', String(page))
       params.set('pageSize', String(pageSize))
       params.set('sort', sort)
-      return api.get<PagedResult<Customer>>(`/api/customers?${params}`, signal)
+      return customerSearch(deferredSearch,signal,params)
     },
   })
   const deleteMutation = useMutation({
@@ -124,7 +125,7 @@ export function CustomersPage() {
   return <>
     <PageHeader phoneTools={{
       filterLabel: 'Bộ lọc khách hàng', count: activeFilterCount, openFilters: () => setShowFilters(true),
-      search, placeholder: 'Tên, SĐT, CCCD, email…', onSearch: text => { setSearch(text); setPage(1) }, loading: searching,
+      search, placeholder: 'Tên, SĐT, email…', onSearch: text => { setSearch(text); setPage(1) }, loading: searching,
     }} eyebrow="CRM" title="Khách hàng" description="Chọn từng loại giao dịch để xem phiếu. Giá trị đã giao và phiếu đang mở được tính riêng." actions={canManage && <>
       <button className="secondary-button" aria-label="Đồng bộ danh bạ" disabled={!total || query.isFetching || search.trim() !== deferredSearch} onClick={() => setContacts(filters.toString())}><CloudUpload size={17} /> {!phone && 'Đồng bộ danh bạ'}</button>
       {!phone && <button className="primary-button" onClick={() => { setNotice(null); setShowCreate(true) }}><Plus size={18} /> Thêm khách hàng</button>}</>} />
@@ -138,7 +139,7 @@ export function CustomersPage() {
     {deleteMutation.isError && <div className="form-alert customer-save-notice">{deleteMutation.error.message}</div>}
     <section className="panel table-panel customer-table-panel">
       {!phone && <div className="sales-toolbar customer-filter-toolbar">
-        <label className="search-box sales-search">{searching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, CCCD, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
+        <label className="search-box sales-search">{searching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Tên, số điện thoại, email hoặc địa chỉ…" aria-label="Tìm kiếm khách hàng" /></label>
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-controls="customer-filter-panel"><Settings2 size={16} /><span>Bộ lọc CRM</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters}><RotateCcw size={15} /> Xóa điều kiện</button>}
         <span className="sales-total" role="status">{searching ? 'Đang tìm khách hàng…' : <><strong>{total.toLocaleString('vi-VN')}</strong> khách hàng</>}</span>
@@ -162,7 +163,7 @@ export function CustomersPage() {
       </FilterSheet>}
       <div className="data-table-wrap customer-table-wrap" aria-busy={searching} inert={search.trim() !== deferredSearch || query.isPlaceholderData}><table className="data-table record-table customer-table"><thead><tr>
         <th>Khách hàng</th><th>Giao dịch</th>
-        {!phone && <><th>Địa chỉ / Email</th><th>CCCD</th><th>Cập nhật gần nhất</th></>}
+        {!phone && <><th>Địa chỉ / Email</th><th>Cập nhật gần nhất</th></>}
         <th>Thao tác</th>
       </tr></thead><tbody ref={resultsRef}>
         {query.isLoading && <tr><td colSpan={columnCount} className="empty-cell">Đang tải danh sách khách hàng…</td></tr>}
@@ -172,7 +173,7 @@ export function CustomersPage() {
             <div className="person-cell">
               <span className="avatar light">{customer.fullName.slice(0, 1)}</span>
               <span>
-                <strong>{customer.fullName}</strong><small>{customer.code}</small>
+                <strong>{customer.fullName}</strong><small>{customer.code}</small>{phone&&customer.address&&<small>{customer.address}</small>}
                 {!phone && customer.phone && <CustomerPhone number={customer.phone}><strong>{customer.phone}</strong></CustomerPhone>}
                 {!phone && customer.lastPurchaseAtUtc && <small>Giao gần nhất {dateFormat.format(new Date(customer.lastPurchaseAtUtc))}</small>}
               </span>
@@ -188,7 +189,7 @@ export function CustomersPage() {
               <span className="customer-address-cell">{customer.address || '—'}</span>
               {customer.email && <small className="table-subline">{customer.email}</small>}
             </td>
-            <td data-label="CCCD">{customer.citizenId || '—'}</td>
+
             <td data-label="Cập nhật gần nhất">
               <span className="customer-updater">{customer.updatedByName || 'Dữ liệu cũ'}</span>
               {customer.updatedAtUtc && <small className="table-subline">{formatDateTime(customer.updatedAtUtc)}</small>}
