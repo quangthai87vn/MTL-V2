@@ -5,7 +5,8 @@ import './staffBot.css'
 
 const root = '/api/staff-bot'
 const events = { Sale: 'Hóa đơn bán hàng', Intake: 'Tiếp nhận sửa chữa', Ready: 'Sửa xong, chờ nhận',
-  Pickup: 'Trả máy', Payment: 'Thu tiền công nợ', Cancel: 'Hủy hóa đơn', Trade: 'Thu hàng' }
+  Pickup: 'Trả máy', Payment: 'Thu tiền công nợ', Edit: 'Sửa phiếu và điều chỉnh thanh toán',
+  Cancel: 'Hủy hóa đơn', Trade: 'Thu hàng' }
 const templates = { ...events, Daily: 'Tổng kết cuối ngày' }
 const kinds: Record<string,string> = { ...templates, Test: 'Gửi thử' }
 const fields = { customer: 'Tên khách hàng', phone: 'Số điện thoại', mask: 'Che một phần số điện thoại',

@@ -1,0 +1,47 @@
+.mtl-balance {
+  --mc-line:var(--border,#d9dee5);
+  --mc-accent:var(--primary,#ba162f);
+  --mc-paper:var(--surface,#fff);
+  font:inherit;
+  color:var(--text,#172233);
+  accent-color:var(--mc-accent);
+}
+section.mtl-balance { display:grid; gap:10px; background:var(--mc-paper); padding:15px; border-radius:14px; border:1px solid var(--mc-line); min-width:0 }
+.mtl-balance h3 { display:flex; margin:0; gap:8px; align-items:center; font-size:1rem }
+.mtl-balance .mc-line,.mtl-balance .mc-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-variant-numeric:tabular-nums }
+.mtl-balance .mc-line b { white-space:nowrap }
+.mtl-balance .mc-line:last-of-type b {color:var(--mc-accent)}
+.mtl-balance small {display:block;font-size:13px;line-height:1.5}
+.mtl-balance button {font:inherit;font-weight:600;min-height:44px;cursor:pointer;white-space:normal}
+.mtl-balance button:disabled {opacity:.55;cursor:default}
+dialog.mtl-pay-dialog {width:min(480px,96vw);padding:0;margin:auto;background:var(--mc-paper);border:0;border-radius:18px;max-height:94dvh;overflow:auto;overscroll-behavior:contain}
+.mtl-pay-dialog::backdrop {background:#0c17278a}
+.mtl-pay-dialog .mc-head {position:sticky;top:0;z-index:2;background:var(--mc-paper);padding:8px 12px 8px 18px;border-bottom:1px solid var(--mc-line)}
+.mc-head button {background:none;border:none;min-width:44px;color:inherit}
+.mtl-pay-dialog .mc-body {display:grid;gap:12px; padding:18px;overflow-wrap:anywhere}
+.mtl-pay-dialog .mc-body>* {min-width:0}
+.mtl-pay-dialog fieldset {border:none;border-top:1px solid var(--mc-line);min-width:0;margin:2px 0;padding:12px 0 0;display:grid;gap:13px}
+.mtl-pay-dialog label {font-size:.9rem;display:grid;gap:6px;font-weight:600;min-width:0}
+.mtl-pay-dialog input, .mtl-pay-dialog select {box-sizing:border-box;min-width:0;width:100%;border:1px solid var(--mc-line);border-radius:9px;color:inherit;background:var(--mc-paper);padding:8px;min-height:44px;font-size:16px}
+.mtl-pay-dialog .mc-choice {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mtl-pay-dialog .mc-choice button {border:1px solid var(--mc-line);background:var(--mc-paper);color:inherit;border-radius:10px;font-size:14px;padding:6px}
+.mtl-pay-dialog .mc-choice [aria-pressed=true] {color:#b51129;background:#fff3f4;border-color:#c92039}
+.mtl-pay-dialog [role=alert] {color:var(--mc-accent);margin:0}
+.mtl-pay-dialog .mc-footer {display:grid;position:sticky;bottom:0;z-index:1;background:var(--mc-paper);padding:12px 0 max(12px,env(safe-area-inset-bottom))}
+@media(max-width:560px) {
+  dialog.mtl-pay-dialog {width:100%;max-width:100%;margin:auto 0 0;border-radius:18px 18px 0 0}
+  .mtl-pay-dialog .mc-body {padding:14px}
+  .ri-content .summary-payment-card .settlement-mode-options {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .ri-content .summary-payment-card .settlement-mode-options button {min-height:44px;white-space:normal;height:auto}
+}
+
+.mtl-pay-dialog .vnd-field {display:flex;align-items:center;gap:6px;min-width:0;color:var(--mc-accent)}
+.mtl-pay-dialog .vnd-field input {flex:1;text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.mtl-pay-dialog .vnd-field>span {position:static;transform:none}
+.mtl-pay-dialog .receipt-actions {display:flex;gap:6px;flex-wrap:wrap}
+.mtl-pay-dialog .receipt-remove,.mtl-pay-dialog .receipt-actions button,.mtl-balance .secondary-button {
+  display:flex;align-items:center;justify-content:center;gap:6px;background:var(--mc-paper);
+  border:1px solid var(--mc-line);border-radius:10px;padding:6px 10px;color:inherit
+}
+.mtl-pay-dialog .receipt-remove {color:var(--mc-accent)}
+.mtl-balance .primary-button {background:var(--mc-accent);color:white;border:0;border-radius:10px;padding:8px 12px}

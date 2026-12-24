@@ -48,7 +48,7 @@ public sealed class RepairPhotosController(AppDbContext db, ICurrentUser user, I
 
     public sealed record Upload(string Image);
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = SalesController.InvoiceEditPolicy)]
     [HttpPut("{machineId:guid}/{slot:int}"), RequestSizeLimit(3_210_000)]
     public async Task<IActionResult> Save(Guid invoiceId, Guid machineId, int slot, Upload upload, CancellationToken ct)
     {

@@ -104,6 +104,12 @@ builder.Services.AddAuthorization(options =>
         .RequireAuthenticatedUser()
         .Build();
 
+    // Existing invoices only. Do not grant Administrator new catalogue, delete, or settings claims.
+    options.AddPolicy(SalesController.InvoiceEditPolicy, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(ctx => ctx.User.HasClaim("permission", Permissions.SalesManage) ||
+            (ctx.User.IsInRole(SystemRoles.Administrator) && ctx.User.HasClaim("permission", Permissions.SalesRead))));
+
     foreach (var permission in Permissions.All)
     {
         options.AddPolicy(permission, policy => policy.RequireClaim("permission", permission));

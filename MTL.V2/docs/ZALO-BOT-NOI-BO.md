@@ -27,10 +27,11 @@ Các bộ đếm theo giờ Việt Nam dựa vào nhật ký MTL, gồm cả tin
 | Sửa xong | Chuyển máy sang chờ nhận, có thể theo từng đợt. |
 | Trả máy | Mỗi lần bàn giao, kèm số máy còn giữ, tiền cọc trong số đã thu, thu đợt này và dư nợ tính theo cả phiếu. |
 | Thu tiền | Khoản thu bổ sung riêng. Ngày ghi nhận thu và ngày lập phiếu hiển thị riêng. Khoản hẹn thu chưa thực hiện không tính vào số đã thu. |
+| Sửa phiếu và điều chỉnh thanh toán | Cập nhật hóa đơn hoặc phiếu sửa chữa, hẹn trả, tiến độ, ghi chú, điều chỉnh quản trị hay khoản thu. Bật mặc định khi nhóm đã ghép và được phép nhận tin tự động. Có thể tắt riêng trong Cấu hình → Zalo Bot. |
 | Hủy | Hủy phiếu đã lập, không gửi lý do nội bộ. |
 | Thu hàng | Khi phiếu hoàn tất. Không gửi phiếu đang nhập, thông tin căn cước hay địa chỉ. |
 
-Không quét lại phiếu cũ khi bật. Xem, in lại và chỉ đổi ghi chú không tạo tin. Mẫu xem trước dùng dữ liệu minh họa. Tin thật dùng dữ liệu phiếu và giao dịch đã ghi nhận. Tên và điện thoại mặc định tắt, khi mở điện thoại nên giữ chế độ che. Dữ liệu nhạy cảm chỉ được nhập ở trường chuyên dụng, không nhập mật khẩu hoặc giấy tờ vào tên hàng, yêu cầu sửa hay phụ kiện. Bộ lọc từ khóa không thể nhận ra mọi bí mật trong văn bản tự do. Liên kết phiếu đòi hỏi đăng nhập và quyền đọc tương ứng.
+Không quét lại phiếu cũ khi bật. Xem, in lại hoặc lưu bản nháp không tạo tin. Tin chỉnh sửa chỉ nêu nhóm thay đổi, mã phiếu, thời gian, nhân viên, số tiền và liên kết theo cấu hình. Tin này không chứa nội dung ghi chú, lý do, tên khách, điện thoại hay chứng từ định danh. Điều chỉnh nguồn tiền không được báo thành thu mới. Mẫu xem trước dùng dữ liệu minh họa. Với tin tạo phiếu, tên và điện thoại mặc định tắt, khi mở điện thoại nên giữ chế độ che. Dữ liệu nhạy cảm chỉ được nhập ở trường chuyên dụng, không nhập mật khẩu hoặc giấy tờ vào tên hàng, yêu cầu sửa hay phụ kiện. Bộ lọc từ khóa không thể nhận ra mọi bí mật trong văn bản tự do. Liên kết phiếu đòi hỏi đăng nhập và quyền đọc tương ứng.
 
 ## Tổng kết cuối ngày
 

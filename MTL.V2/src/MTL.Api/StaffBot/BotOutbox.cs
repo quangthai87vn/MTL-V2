@@ -104,6 +104,22 @@ public sealed class BotOutbox(AppDbContext db, ICurrentUser user, IFinancialDocu
             machines.ToArray(), held, deposit, kind is "Pickup" or "Payment" ? previousDeposit : 0), suffix, ct);
     }
 
+    // A single successful edit, identified by its command claim or committed document revision.
+    // No historical payments are treated as fresh cash and no free-text fields are copied.
+    public async Task Edited(SalesInvoice invoice, string revision, EditCategory edit, CancellationToken ct,
+        decimal? beforePaid = null)
+    {
+        if (invoice.CompanyId != user.CompanyId || invoice.SalesOrderStatus == SalesOrderStatus.Draft ||
+            invoice.Status == InvoiceStatus.Draft && invoice.SalesOrderStatus != SalesOrderStatus.Confirmed) return;
+        var b = await Target("Edit", ct);
+        if (b == null) return;
+        var actor = b.Options.Staff ? BotSnapshot.Clean(await Staff(user.UserId, ct)) : "";
+        await Add(b, new(invoice.Id, "Edit", invoice.Number, actor, null, null,
+            invoice.InvoiceDateUtc, DateTimeOffset.UtcNow, null, invoice.TotalAmount, 0,
+            edit == EditCategory.Payment ? invoice.PaidAmount : 0, beforePaid ?? 0,
+            [], [], [], 0, Edit: edit), revision, ct);
+    }
+
     async Task Add(Config b, BotSnapshot snapshot, string suffix, CancellationToken ct)
     {
         // Keep the unique index key bounded even for a large batch of devices.

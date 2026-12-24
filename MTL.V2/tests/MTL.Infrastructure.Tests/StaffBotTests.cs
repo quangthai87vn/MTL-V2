@@ -107,13 +107,35 @@ public sealed partial class FinancialServicesPostgresTests
             Assert.Contains(s,text);
         foreach (var s in new[]{"Private","0900","Mật khẩu","CCCD"}) Assert.DoesNotContain(s,text);
         Assert.Contains("0900***000",doc.Render(new(Phone:true)));
-        foreach (var kind in new[]{"Sale","Intake","Ready","Pickup","Payment","Cancel","Trade"})
+        foreach (var kind in new[]{"Sale","Intake","Ready","Pickup","Payment","Cancel","Trade","Edit"})
         {
             var message = (doc with {Kind=kind, Products=Enumerable.Repeat("Device",500).ToArray()}).Render(new(Money:false));
             Assert.InRange(message.Length,1,2000);
             Assert.DoesNotContain("950.000",message);
             Assert.Contains("?detail=",message);
         }
+    }
+
+    [Fact]
+    public void StaffBot_EditOnlyShowsSafeSummaryAndRespectsOptions()
+    {
+        var options = JsonSerializer.Deserialize<BotOptions>("""{"Sale":true}""")!;
+        Assert.True(options.Allows("Edit"));
+        Assert.False((options with { Edit = false }).Allows("Edit"));
+        var now = DateTimeOffset.UtcNow;
+        var edit = new BotSnapshot(Guid.NewGuid(), "Edit", "SC-TEST", "Operator", "Private customer", "0900000000",
+            now, now, null, 2530000m, 0, 500000m, 300000m, [new("Private source", 500000m, now)],
+            ["Private product"], [new("Private machine", "Private notes", null, [], null)], 0, Edit: EditCategory.Payment);
+        var text = edit.Render(new(Customer:true, Phone:true, Mask:false));
+        Assert.Contains("ĐÃ CHỈNH SỬA PHIẾU", text);
+        Assert.Contains("300.000 đ → 500.000 đ", text);
+        Assert.DoesNotContain("Thu lần này", text);
+        Assert.DoesNotContain("Private", text);
+        Assert.DoesNotContain("0900", text);
+        var limited = edit.Render(new(Money:false, Staff:false, Link:false));
+        Assert.DoesNotContain("Operator", limited);
+        Assert.DoesNotContain("500.000", limited);
+        Assert.DoesNotContain("https:", limited);
     }
 
     private const string AbsentHook = """{"ok":false,"error_code":404,"description":"Not Found"}""";
@@ -287,6 +309,52 @@ public sealed partial class FinancialServicesPostgresTests
     }
 
     [PostgresFact]
+    public async Task StaffBot_Correction_ReplayKeepsRevenueAndSendsOnlySafeTotals()
+    {
+        var seed=await ResetDatabaseAsync();
+        await using var db=CreateContext(seed);
+        var keys=new EphemeralDataProtectionProvider();
+        var user=new TestCurrentUser(seed.CompanyId,seed.ActorUserId);
+        var services=CreateServices(db,seed);
+        var gateway=CreateCoreGateway(db,seed,services.Payment);
+        var bot=new BotOutbox(db,user,gateway,keys);
+        var config=new StaffBot {CompanyId=seed.CompanyId,Tested=true,Enabled=true,Groups=true,Connected=true,Chat="chat",GroupName="Test"};
+        db.StaffBots.Add(config);
+        await db.SaveChangesAsync();
+        var controller=new SalesController(db,user,new TestLegacyFinancialWriteGuard(),gateway,services.Revenue,bot:bot)
+        {
+            ControllerContext=new ControllerContext {HttpContext=new DefaultHttpContext {User=AdministratorPrincipal()}}
+        };
+        controller.Request.Headers["Idempotency-Key"]=Guid.NewGuid().ToString("N");
+        var sale=new CreateSalesInvoiceRequest(SalesInvoiceType.Sale,"Financial Test Customer","0900000000",null,null,null,
+            EffectiveAtUtc,[new CreateSalesInvoiceLineRequest(null,"Service",1,"Unit",500000,0,null)],null,null,0,null,
+            [new CreateSalesPaymentRequest(PaymentMethod.Cash,null,500000,EffectiveAtUtc,null,null)],
+            false,null,null,null,null,null){CustomerId=seed.CustomerId};
+        var saved = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>((await controller.Create(sale,default)).Result).Value);
+        var cash = await db.FinancialPayments.SingleAsync(x => x.Amount == 500000);
+        var change = new SalesController.SourceChange(cash.Id, seed.CashAccountId, "private-0900000000", Guid.NewGuid(), 300000);
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            db.ChangeTracker.Clear();
+            Assert.IsType<OkObjectResult>(await controller.ChangeSource(saved.Id, change, services.Adjustment, services.Payment, default));
+        }
+        var edit = await db.BotMessages.SingleAsync(x => x.Kind == "Edit");
+        var text = BotSender.Text(edit,config,keys);
+        Assert.Contains("500.000 đ → 300.000 đ", text);
+        Assert.DoesNotContain("private", text);
+        Assert.DoesNotContain("0900000000", text);
+        Assert.Equal(500000m, await db.RevenueEvents.Where(x=>x.SalesInvoiceId==saved.Id).SumAsync(x=>x.Amount));
+        Assert.Equal(300000m, await db.FinancialLedgerEntries.SumAsync(x=>x.SignedAmount));
+        var corrected = await db.FinancialPayments.SingleAsync(x => x.Number == $"DC-P-{cash.Id:N}");
+        db.ChangeTracker.Clear();
+        var transfer = new SalesController.SourceChange(corrected.Id, seed.BankAccountId, "Đổi nguồn", Guid.NewGuid());
+        Assert.IsType<OkObjectResult>(await controller.ChangeSource(saved.Id, transfer, services.Adjustment, services.Payment, default));
+        Assert.Equal(2, await db.BotMessages.CountAsync(x => x.Kind == "Edit"));
+        Assert.Equal(300000m, await db.FinancialLedgerEntries.Where(x=>x.FinancialAccountId==seed.BankAccountId).SumAsync(x=>x.SignedAmount));
+        Assert.Equal(0m, await db.FinancialLedgerEntries.Where(x=>x.FinancialAccountId==seed.CashAccountId).SumAsync(x=>x.SignedAmount));
+    }
+
+    [PostgresFact]
     public async Task StaffBot_RealSaleAndPartialRepairWithOutbox()
     {
         var seed=await ResetDatabaseAsync();
@@ -324,9 +392,11 @@ public sealed partial class FinancialServicesPostgresTests
         await using(var tx=await db.Database.BeginTransactionAsync())
         {
             await bot.Invoice(row,"Cancel",default);
+            await bot.Edited(row, "rollback", EditCategory.Admin, default);
             await tx.RollbackAsync();
         }
         Assert.False(await db.BotMessages.AnyAsync(m=>m.Kind=="Cancel"));
+        Assert.False(await db.BotMessages.AnyAsync(m=>m.Kind=="Edit"));
         Next();
         var device=new CreateRepairOrderRequest("Dell",null,null,"Mất nguồn",null,null,500000,null,null) {
             Services=[new CreateRepairServiceRequest(type.Id,500000,null,"3 tháng")] };
@@ -384,6 +454,7 @@ public sealed partial class FinancialServicesPostgresTests
         var draft=sale with {Payments=[], SalesOrderStatus=SalesOrderStatus.Draft};
         var savedDraft=Assert.IsType<SalesInvoiceDetails>(Assert.IsType<CreatedAtActionResult>(
             (await controller.Create(draft,default)).Result).Value);
+        await bot.Edited(await db.SalesInvoices.SingleAsync(x=>x.Id==savedDraft.Id), "draft", EditCategory.Document, default);
         Assert.False(await db.BotMessages.AnyAsync(m=>m.DocumentId==savedDraft.Id));
         Next();
         var order=sale with {Payments=[], SalesOrderStatus=SalesOrderStatus.Confirmed};
@@ -392,7 +463,23 @@ public sealed partial class FinancialServicesPostgresTests
         Next();
         Assert.IsType<OkObjectResult>((await controller.Cancel(waiting.Id,new(null,"Khách hủy"),default)).Result);
         Assert.Single(await db.BotMessages.Where(m=>m.Kind=="Cancel").ToListAsync());
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await bot.Edited(row, "first", EditCategory.Document, default);
+            await bot.Edited(row, "first", EditCategory.Document, default);
+            await bot.Edited(row, "second", EditCategory.Payment, default, 50000m);
+            await tx.CommitAsync();
+        }
+        var edits = await db.BotMessages.Where(m=>m.Kind=="Edit").OrderBy(m=>m.Id).ToListAsync();
+        Assert.Equal(2, edits.Count);
+        Assert.Contains("Cập nhật nội dung phiếu", BotSender.Text(edits[0],config,keys));
+        Assert.Contains("50.000 đ → 100.000 đ", BotSender.Text(edits[1],config,keys));
+        Assert.False(BotSender.CanSend(new StaffBot {
+            CompanyId=seed.CompanyId, Destination=edits[1].Destination, Connected=true, Groups=true, Tested=true,
+            Enabled=true, Chat="chat", Options=new(Edit:false) }, edits[1]));
         await db.StaffBots.ExecuteUpdateAsync(s=>s.SetProperty(b=>b.Enabled,false));
+        await bot.Edited(row, "off", EditCategory.Document, default);
+        Assert.Equal(2, await db.BotMessages.CountAsync(x=>x.Kind=="Edit"));
         await bot.Invoice(row,"Cancel",default);
         Assert.Single(await db.BotMessages.Where(m=>m.Kind=="Cancel").ToListAsync());
     }

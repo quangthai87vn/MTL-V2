@@ -8,10 +8,11 @@ namespace MTL.Api.StaffBot;
 public record BotPayload(BotSnapshot Data, BotOptions Allowed);
 public record BotMachine(string Model, string? Request, string? Accessories, string[] Services, string? Technician);
 public record BotSource(string Name, decimal Amount, DateTimeOffset At);
+public enum EditCategory { Document, Payment, Appointment, Status, Note, Admin }
 public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, string? Customer, string? Phone,
     DateTimeOffset Date, DateTimeOffset At, DateTimeOffset? Appointment, decimal Total, decimal Discount,
     decimal Settled, decimal Previous, BotSource[] Sources, string[] Products, BotMachine[] Machines, int Held,
-    decimal Deposit = 0, decimal PriorDeposit = 0)
+    decimal Deposit = 0, decimal PriorDeposit = 0, EditCategory Edit = EditCategory.Document)
 {
     public static string Clean(string? value)
     {
@@ -34,14 +35,14 @@ public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, str
     // cannot disclose data excluded when the transaction committed.
     public BotSnapshot Filter(BotOptions o) => this with
     {
-        Customer = o.Customer ? Clean(Customer) : null,
-        Phone = o.Phone ? MaskPhone(Phone, o.Mask) : null,
+        Customer = Kind != "Edit" && o.Customer ? Clean(Customer) : null,
+        Phone = Kind != "Edit" && o.Phone ? MaskPhone(Phone, o.Mask) : null,
         Actor = o.Staff ? Clean(Actor) : "",
-        Products = o.Products ? Products.Select(Clean).ToArray() : [],
-        Machines = Machines.Select(m => new BotMachine(o.Products ? Clean(m.Model) : "",
+        Products = Kind != "Edit" && o.Products ? Products.Select(Clean).ToArray() : [],
+        Machines = Kind == "Edit" ? [] : Machines.Select(m => new BotMachine(o.Products ? Clean(m.Model) : "",
             o.Services ? Clean(m.Request) : null, o.Products ? Clean(m.Accessories) : null,
             o.Services ? m.Services.Select(Clean).ToArray() : [], o.Staff ? Clean(m.Technician) : null)).ToArray(),
-        Sources = Sources.Select(s => s with { Name = o.Sources ? Clean(s.Name) : "", Amount = o.Money ? s.Amount : 0 }).ToArray(),
+        Sources = Kind == "Edit" ? [] : Sources.Select(s => s with { Name = o.Sources ? Clean(s.Name) : "", Amount = o.Money ? s.Amount : 0 }).ToArray(),
         Total = o.Money ? Total : 0, Discount = o.Money ? Discount : 0,
         Deposit = o.Money ? Deposit : 0, PriorDeposit = o.Money ? PriorDeposit : 0,
         Previous = o.Money ? Previous : 0, Settled = o.Money ? Settled : 0
@@ -58,13 +59,26 @@ public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, str
             "Sale" => "🟢 HÓA ĐƠN BÁN HÀNG", "Intake" => "🔵 TIẾP NHẬN SỬA CHỮA",
             "Ready" => "🟣 SỬA XONG – CHỜ KHÁCH NHẬN", "Pickup" => "✅ ĐÃ TRẢ MÁY",
             "Trade" => "🟠 PHIẾU THU HÀNG", "Payment" => "💳 THU TIỀN CÔNG NỢ",
-            "Cancel" => "⛔ HỦY HÓA ĐƠN", _ => throw new ArgumentException(nameof(Kind))
+            "Cancel" => "⛔ HỦY HÓA ĐƠN", "Edit" => "✏️ ĐÃ CHỈNH SỬA PHIẾU", _ => throw new ArgumentException(nameof(Kind))
         };
         var head = new StringBuilder(title).AppendLine().AppendLine().AppendLine($"🧾 {Number}");
         if (x.Actor.Length > 0) head.AppendLine($"👤 Nhân viên: {x.Actor}");
         if (!string.IsNullOrEmpty(x.Customer)) head.AppendLine($"👥 {(Kind == "Trade" ? "Người bán" : "Khách hàng")}: {x.Customer}");
         if (!string.IsNullOrEmpty(x.Phone)) head.AppendLine($"📞 {x.Phone}");
         var body = new StringBuilder();
+        if (Kind == "Edit")
+        {
+            // Only enum labels. Never forward free-form reasons, notes, contacts or payment references.
+            body.AppendLine(Edit switch
+            {
+                EditCategory.Payment => "Điều chỉnh khoản thu hoặc nguồn tiền",
+                EditCategory.Appointment => "Đổi lịch hẹn trả máy",
+                EditCategory.Status => "Cập nhật tiến độ sửa chữa",
+                EditCategory.Note => "Cập nhật ghi chú",
+                EditCategory.Admin => "Điều chỉnh quản trị",
+                _ => "Cập nhật nội dung phiếu"
+            });
+        }
         if (x.Products.Length > 0) body.AppendLine("📦 SẢN PHẨM");
         foreach (var p in x.Products) body.AppendLine("• " + p);
         for (int i = 0; i < x.Machines.Length; i++)
@@ -78,7 +92,14 @@ public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, str
         }
         var tail = new StringBuilder();
         if (Kind == "Pickup") tail.AppendLine($"Đã trả đợt này: {Machines.Length} máy · Còn giữ: {Held} máy");
-        if (options.Money)
+        if (Kind == "Edit")
+        {
+            if (options.Money && Edit == EditCategory.Payment)
+                tail.AppendLine($"Đã thu trước và sau điều chỉnh: {Vnd(x.Previous)} → {Vnd(x.Settled)}");
+            else if (options.Money && Edit == EditCategory.Document)
+                tail.AppendLine($"Giá trị phiếu: {Vnd(x.Total)}");
+        }
+        else if (options.Money)
         {
             var label = Kind switch { "Intake" => "Dự kiến", "Trade" => "Giá trị thu", "Cancel" => "Giá trị phiếu hủy", _ => "Tổng tiền" };
             tail.AppendLine($"💰 {label}: {Vnd(x.Total)}");
@@ -101,7 +122,7 @@ public record BotSnapshot(Guid Id, string Kind, string Number, string Actor, str
             tail.AppendLine($"📅 Hẹn trả: {Appointment.Value.ToOffset(TimeSpan.FromHours(7)):dd/MM/yyyy}");
         if (Kind != "Trade") tail.AppendLine("Ngày lập: " + Stamp(Date));
         var when = Kind switch { "Ready" => "Hoàn thành", "Payment" => "Thu tiền", "Trade" => "Ngày thu hàng",
-            "Pickup" => "Bàn giao", "Intake" => "Tiếp nhận", "Cancel" => "Đã hủy", _ => "Ghi nhận" };
+            "Pickup" => "Bàn giao", "Intake" => "Tiếp nhận", "Cancel" => "Đã hủy", "Edit" => "Chỉnh sửa", _ => "Ghi nhận" };
         tail.AppendLine($"🕐 {when}: {Stamp(At)}");
         if (options.Link && Id != Guid.Empty)
             tail.Append($"🔗 https://admin.mtl.vn/{(Kind == "Trade" ? "trade-ins" : "sales")}?detail={Id:D}");

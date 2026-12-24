@@ -168,7 +168,7 @@ public sealed partial class SalesController(
 
     public sealed record Appointment(DateTimeOffset Due, DateTimeOffset Updated);
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = InvoiceEditPolicy)]
     [HttpPut("{id:guid}/appointment")]
     public async Task<IActionResult> SetAppointment(Guid id, Appointment request, CancellationToken ct)
     {
@@ -186,11 +186,16 @@ public sealed partial class SalesController(
             EntityType = nameof(SalesInvoice), EntityId = id.ToString(),
             ChangesJson = System.Text.Json.JsonSerializer.Serialize(new { previous = invoice.ExpectedReturnAtUtc, due })
         });
+        var appointmentChanged = invoice.ExpectedReturnAtUtc != due || invoice.Repairs.Any(r =>
+            r.Status is not (RepairStatus.Delivered or RepairStatus.Returned or RepairStatus.Cancelled) &&
+            r.ExpectedReturnAtUtc != due);
         invoice.ExpectedReturnAtUtc = due;
         foreach (var repair in invoice.Repairs.Where(r => r.Status is not (RepairStatus.Delivered or RepairStatus.Returned or RepairStatus.Cancelled)))
             repair.ExpectedReturnAtUtc = due;
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
+        if (bot != null && appointmentChanged)
+            await bot.Edited(invoice, invoice.UpdatedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture), StaffBot.EditCategory.Appointment, ct);
         await tx.CommitAsync(ct);
         return Ok(new { due });
     }
@@ -1601,7 +1606,7 @@ public sealed partial class SalesController(
             invoice.PaymentDueDateUtc));
     }
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = InvoiceEditPolicy)]
     [HttpPut("{id:guid}")]
     public async Task<ActionResult<SalesInvoiceDetails>> Update(
         Guid id,
@@ -1629,7 +1634,11 @@ public sealed partial class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        if (await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken))
+            return Conflict(new { message = "Không sửa phiếu đã lưu trữ." });
         var previousPaidForBot = invoice.PaidAmount;
+        if (!financialPayments.IsFinancialCoreWriter && invoice.Payments.Count != 0 && request.Payments.Count == 0)
+            return Conflict(new { message = "Phiếu đã có thanh toán trên sổ cũ. Hãy kiểm tra lịch sử trước khi sửa để tránh mất khoản thu." });
         var wasReady = invoice.RepairStatus is RepairStatus.ReadyForReturn or RepairStatus.AwaitingPickup;
         // Mobile intake edits must never fall through to the legacy delete/rebuild path.
         if (request.IntakeEdit && (!financialPayments.IsFinancialCoreWriter || invoice.Type != SalesInvoiceType.Repair ||
@@ -1713,6 +1722,7 @@ public sealed partial class SalesController(
         if (financialPayments.IsFinancialCoreWriter && invoice.Type == SalesInvoiceType.Repair &&
             !await LockRepairEditAsync(invoice, request, cancellationToken))
             return Conflict(new { message = "Phiếu vừa được cập nhật. Hãy mở lại phiếu trước khi lưu." });
+        var editStamp = bot == null ? null : new StaffBot.InvoiceEditStamp(invoice);
         var oldTotal = invoice.TotalAmount;
         var oldWasProcessed = IsRevenueEligible(invoice);
         var oldCustomer = invoice.CustomerId.HasValue
@@ -2100,6 +2110,10 @@ public sealed partial class SalesController(
             await bot.Invoice(invoice, "Ready", cancellationToken, selection: invoice.Repairs.Select(r => r.Id));
         if (bot != null && invoice.PaidAmount > previousPaidForBot)
             await bot.Invoice(invoice, "Payment", cancellationToken, existingCoreState);
+        else if (bot != null && editStamp != null && editStamp.Change(invoice) is { } edit &&
+            (wasReady || invoice.RepairStatus is not (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn)))
+            await bot.Edited(invoice, documentClaim?.Id.ToString() ?? invoice.UpdatedAtUtc.UtcTicks.ToString(CultureInfo.InvariantCulture),
+                edit, cancellationToken, editStamp.Paid);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -2161,6 +2175,7 @@ public sealed partial class SalesController(
             return Conflict(new { message = "Phiếu vừa được cập nhật. Hãy mở lại phiếu để kiểm tra trước khi lưu." });
         state = await financialPayments.GetSalesAsync(invoice.Id, cancellationToken);
         var beforeEditPayment = state;
+        var editStamp = bot == null ? null : new StaffBot.InvoiceEditStamp(invoice);
         var wasReady = invoice.RepairStatus is RepairStatus.ReadyForReturn or RepairStatus.AwaitingPickup;
         var quoteError = await UpdateRepairQuoteAsync(invoice, request, state, cancellationToken);
         if (quoteError != null) return Conflict(new { message = quoteError, code = "repair_quote_conflict" });
@@ -2230,6 +2245,9 @@ public sealed partial class SalesController(
             await bot.Invoice(invoice, "Ready", cancellationToken, selection: invoice.Repairs.Select(r => r.Id));
         if (bot != null && additionalAmount > 0)
             await bot.Invoice(invoice, "Payment", cancellationToken, beforeEditPayment);
+        else if (bot != null && editStamp != null && editStamp.Change(invoice) is { } edit &&
+            (wasReady || invoice.RepairStatus is not (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn)))
+            await bot.Edited(invoice, claim.Id.ToString(), edit, cancellationToken, beforeEditPayment.SettledAmount);
         await transaction.CommitAsync(cancellationToken);
 
         db.ChangeTracker.Clear();
@@ -2315,7 +2333,7 @@ public sealed partial class SalesController(
     public Task<ActionResult<SalesInvoiceDetails>> StartRepair(Guid id, RepairWorkflowRequest request, CancellationToken ct) =>
         TransitionRepairAsync(id, request, RepairStatus.InProgress, Permissions.RepairDiagnose, ct);
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = InvoiceEditPolicy)]
     [HttpPost("{id:guid}/repairs/note")]
     public Task<ActionResult<SalesInvoiceDetails>> AddRepairNote(Guid id, RepairWorkflowRequest request, CancellationToken ct) =>
         TransitionRepairAsync(id, request, null, Permissions.SalesManage, ct);
@@ -2352,6 +2370,8 @@ public sealed partial class SalesController(
         if (invoice.Type != SalesInvoiceType.Repair)
             return BadRequest(new { message = "Chứng từ không phải phiếu sửa chữa." });
 
+        if (await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken))
+            return Conflict(new { message = "Không sửa phiếu đã lưu trữ." });
         var selectedIds = request.RepairOrderIds?.Distinct().ToHashSet() ?? [];
         var repairs = selectedIds.Count == 0
             ? invoice.Repairs.ToList()
@@ -2389,6 +2409,9 @@ public sealed partial class SalesController(
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, invoice.Id, cancellationToken);
         if (bot != null && target is (RepairStatus.AwaitingPickup or RepairStatus.ReadyForReturn))
             await bot.Invoice(invoice, "Ready", cancellationToken, selection: repairs.Select(r => r.Id), effective: effectiveAtUtc);
+        else if (bot != null)
+            await bot.Edited(invoice, claim.Id.ToString(), target == null ? StaffBot.EditCategory.Note : StaffBot.EditCategory.Status,
+                cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -2739,6 +2762,8 @@ public sealed partial class SalesController(
         await db.SaveChangesAsync(cancellationToken);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, cancellationToken);
         if (bot != null && request.Cancel) await bot.Invoice(invoice, "Cancel", cancellationToken);
+        else if (bot != null)
+            await bot.Edited(invoice, claim.Id.ToString(), StaffBot.EditCategory.Status, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         db.ChangeTracker.Clear();
         return await GetById(id, cancellationToken);
@@ -3223,14 +3248,29 @@ public sealed partial class SalesController(
         return NoContent();
     }
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = InvoiceEditPolicy)]
     [HttpPost("{id:guid}/payments")]
     public async Task<ActionResult<SalesInvoiceDetails>> AddPayment(
         Guid id,
         AddSalesPaymentRequest request,
         CancellationToken cancellationToken)
     {
+        if (currentUser.CompanyId is not Guid company || currentUser.UserId is not Guid actor ||
+            !CanPerformExact(Permissions.PaymentsPost)) return Forbid();
+        if (request.Method is not (PaymentMethod.Cash or PaymentMethod.BankTransfer) ||
+            request.Amount != decimal.Truncate(request.Amount) || request.Amount <= 0)
+            return BadRequest(new { message = "Kiểm tra số tiền và phương thức thanh toán." });
+        var now = DateTimeOffset.UtcNow;
+        var paymentEffectiveAtUtc = (request.PaidAtUtc ?? now).ToUniversalTime();
+        if (paymentEffectiveAtUtc == default || paymentEffectiveAtUtc > now)
+            return BadRequest(new { message = "Kiểm tra thời điểm thu tiền." });
+        var zone = GetBusinessTimeZone();
+        if (TimeZoneInfo.ConvertTime(paymentEffectiveAtUtc, zone).Date < TimeZoneInfo.ConvertTime(now, zone).Date &&
+            !CanPerformExact(Permissions.PaymentsBackdate)) return Forbid();
+
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
         var invoice = await db.SalesInvoices
+            .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} AND \"CompanyId\" = {company} FOR UPDATE")
             .Include(x => x.Lines)
             .Include(x => x.Discounts)
             .Include(x => x.Payments).ThenInclude(x => x.PaymentAccount)
@@ -3239,8 +3279,8 @@ public sealed partial class SalesController(
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
         var netTotal = await NetTotalAsync(invoice, cancellationToken);
-        if (invoice.Status == InvoiceStatus.Cancelled) return Conflict(new { message = "Phiếu đã hủy." });
-        var paymentEffectiveAtUtc = (request.PaidAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        if (BlocksReceipt(invoice) || await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken))
+            return Conflict(new { message = "Trạng thái phiếu không cho phép thu thêm." });
         FinancialDocumentPaymentState? coreState = null;
         if (financialPayments.IsFinancialCoreWriter)
         {
@@ -3261,54 +3301,66 @@ public sealed partial class SalesController(
                 return Conflict(new { message = writeDecision.Message, code = writeDecision.Code });
         }
 
-        if (invoice.IsInstallment)
-            return BadRequest(new { message = "Nguồn tiền trả góp đã được hệ thống tự động phân bổ. Hãy sửa hóa đơn nếu cần đổi tiền trả trước, tài khoản hoặc ngày nhận tiền góp." });
-        var settledAmount = coreState?.SettledAmount ?? invoice.PaidAmount;
-        if (request.Amount <= 0 ||
-            (!financialPayments.IsFinancialCoreWriter && request.Amount > netTotal - settledAmount))
-            return BadRequest(new { message = "Số tiền thu không hợp lệ hoặc vượt quá công nợ." });
+        if (!financialPayments.IsFinancialCoreWriter && request.Amount > netTotal - invoice.PaidAmount)
+            return BadRequest(new { message = "Số tiền thu vượt quá công nợ." });
 
         PaymentAccount? account = null;
         if (request.Method == PaymentMethod.BankTransfer)
         {
             if (!request.PaymentAccountId.HasValue) return BadRequest(new { message = "Hãy chọn tài khoản ngân hàng nhận tiền." });
-            account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.Id == request.PaymentAccountId && x.IsActive && x.AccountType != FinancialAccountType.Cash, cancellationToken);
+            account = await db.PaymentAccounts.SingleOrDefaultAsync(x => x.CompanyId == company && x.Id == request.PaymentAccountId && x.IsActive && x.AccountType == FinancialAccountType.Bank && x.Currency == "VND", cancellationToken);
             if (account is null) return BadRequest(new { message = "Tài khoản ngân hàng không hợp lệ." });
         }
 
         if (financialPayments.IsFinancialCoreWriter)
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-            var state = await financialPayments.PostSalesAsync(
-                new FinancialSalesPaymentRequest(
-                    invoice.Id,
-                    invoice.CustomerId,
-                    invoice.CustomerName,
-                    invoice.Number,
-                    invoice.Type == SalesInvoiceType.Repair
-                        ? FinancialBusinessSource.Repair
-                        : FinancialBusinessSource.Sale,
-                    FinancialPaymentPurpose.DebtCollection,
-                    [ToFinancialDraft(new CreateSalesPaymentRequest(
-                        request.Method,
-                        request.PaymentAccountId,
-                        request.Amount,
-                        paymentEffectiveAtUtc,
-                        request.Reference,
-                        request.Notes))],
-                    GetFinancialIdempotencyKey()!,
-                    HttpContext.TraceIdentifier),
-                cancellationToken);
-            invoice.ConcurrencyToken = Guid.NewGuid();
-            invoice.PaidAmount = state.SettledAmount;
-            invoice.Status = ResolveStatus(netTotal, state.SettledAmount);
-            await db.SaveChangesAsync(cancellationToken);
-            if (bot != null) await bot.Invoice(invoice, "Payment", cancellationToken, coreState, net: netTotal);
-            await transaction.CommitAsync(cancellationToken);
+            try
+            {
+                var claim = await financialPayments.BeginDocumentRequestAsync($"sales-payment:{id:N}:{actor:N}",
+                    GetFinancialIdempotencyKey()!, request, cancellationToken);
+                if (claim.IsReplay)
+                {
+                    await tx.CommitAsync(cancellationToken);
+                    db.ChangeTracker.Clear();
+                    return await GetById(id, cancellationToken);
+                }
+                var state = await financialPayments.PostSalesAsync(
+                    new FinancialSalesPaymentRequest(
+                        invoice.Id,
+                        invoice.CustomerId,
+                        invoice.CustomerName,
+                        invoice.Number,
+                        invoice.Type == SalesInvoiceType.Repair
+                            ? FinancialBusinessSource.Repair
+                            : FinancialBusinessSource.Sale,
+                        FinancialPaymentPurpose.DebtCollection,
+                        [ToFinancialDraft(new CreateSalesPaymentRequest(
+                            request.Method,
+                            request.PaymentAccountId,
+                            request.Amount,
+                            paymentEffectiveAtUtc,
+                            request.Reference,
+                            request.Notes))],
+                        GetFinancialIdempotencyKey()!,
+                        HttpContext.TraceIdentifier),
+                    cancellationToken);
+                if (state.SettledAmount > netTotal)
+                    return Conflict(new { message = "Số tiền thu vượt quá công nợ." });
+                invoice.ConcurrencyToken = Guid.NewGuid();
+                invoice.PaidAmount = state.SettledAmount;
+                invoice.Status = ResolveStatus(netTotal, state.SettledAmount);
+                await db.SaveChangesAsync(cancellationToken);
+                if (bot != null) await bot.Invoice(invoice, "Payment", cancellationToken, coreState, net: netTotal);
+                await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, cancellationToken);
+            }
+            catch (FinancialServiceException)
+            {
+                return Conflict(new { message = "Kiểm tra khoản thu, quyền và kỳ chốt quỹ.", code = "receipt_conflict" });
+            }
+            await tx.CommitAsync(cancellationToken);
             return Ok(await ToDetailsAsync(invoice, cancellationToken));
         }
 
-        await using var legacyTx = await db.Database.BeginTransactionAsync(cancellationToken);
         var payment = new SalesPayment
         {
             CompanyId = invoice.CompanyId,
@@ -3323,11 +3375,12 @@ public sealed partial class SalesController(
             Notes = Clean(request.Notes)
         };
         invoice.Payments.Add(payment);
+        invoice.ConcurrencyToken = Guid.NewGuid();
         invoice.PaidAmount += payment.Amount;
         invoice.Status = ResolveStatus(netTotal, invoice.PaidAmount);
         await db.SaveChangesAsync(cancellationToken);
         if (bot != null) await bot.Invoice(invoice, "Payment", cancellationToken, net: netTotal, legacyPayment: payment.Id);
-        await legacyTx.CommitAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
         return Ok(await ToDetailsAsync(invoice, cancellationToken));
     }
 

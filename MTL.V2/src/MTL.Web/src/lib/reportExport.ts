@@ -5,13 +5,20 @@ const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
 
 function xml(value: string) {
   return value.replace(/_(?=x[\da-f]{4}_)/gi, '_x005F_')
-    .replace(/[\u0000-\u0008\u000b-\u000d\u000e-\u001f\ufffe\uffff]/g,
-      c => '_x' + c.charCodeAt(0).toString(16).padStart(4, '0') + '_')
+    .replace(/[\p{Cc}\ufffe\uffff]/gu, c => {
+      const code = c.charCodeAt(0)
+      if (code === 9 || code === 10 || (code >= 32 && code < 0xfffe)) return c
+      return '_x' + code.toString(16).padStart(4, '0') + '_'
+    })
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 }
 
+function cleanName(value: string, replacement: string) {
+  return Array.from(value, c => c.charCodeAt(0) < 32 ? replacement : c).join('')
+}
+
 function sheetName(name: string, used: Set<string>) {
-  const base = name.replace(/[\u0000-\u001f\\/?*:[\]]/g, ' ').trim().replace(/^'+|'+$/g, '') || 'Báo cáo'
+  const base = cleanName(name, ' ').replace(/[\\/?*:[\]]/g, ' ').trim().replace(/^'+|'+$/g, '') || 'Báo cáo'
   for (let i = 1; ; i++) {
     const suffix = i === 1 ? '' : ' (' + i + ')'
     const candidate = base.slice(0, 31 - suffix.length).replace(/[\ud800-\udbff]$/, '').replace(/'+$/, '') + suffix
@@ -110,7 +117,7 @@ export function exportWorkbook(title: string, sheets: { name: string; rows: (str
     ['xl/_rels/workbook.xml.rels', links + '</Relationships>'],
   )
   const link = document.createElement('a')
-  link.download = (title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'Báo cáo') + '.xlsx'
+  link.download = (cleanName(title, '_').replace(/[<>:"/\\|?*]/g, '_').trim() || 'Báo cáo') + '.xlsx'
   link.href = URL.createObjectURL(zip(files))
   try {
     link.click()

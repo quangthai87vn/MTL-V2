@@ -8,8 +8,20 @@ export function salePermissions(roles:string[], has:(key:string)=>boolean) {
     reserve: inventory || has('sales.inventory.reserve'),
     debt: manager || has('sales.orders.deliver_with_debt'),
     confirm: manager || has('sales.orders.confirm') || has('sales.manage'),
-    collect: has('sales.manage'),
+    collect: has('sales.manage') || (roles.includes('Administrator') && has('sales.read')),
+    postReceipt: roles.includes('Administrator') || has('finance.payments.post'),
   }
+}
+
+export function canEditExistingInvoice(
+  row: Pick<SalesInvoiceDetails, 'type' | 'repairStatus' | 'salesOrderStatus' | 'archived'>,
+  administrator: boolean, manage: boolean,
+) {
+  if (row.archived) return false
+  if (administrator) return true
+  return manage && (row.type === 'Repair'
+    ? !['Stopped', 'Cancelled'].includes(row.repairStatus ?? '')
+    : !['Cancelled', 'Returned'].includes(row.salesOrderStatus ?? ''))
 }
 
 type Access = { sale?: ReturnType<typeof salePermissions>; edit: boolean; pickup: boolean; archived: boolean; waiting: boolean }
@@ -26,14 +38,15 @@ export function invoiceAction(row: SalesInvoiceDetails, { edit, pickup, archived
       return {mode:'confirm',label:'Xác nhận đơn'}
     if (row.repairWorkflowEnabled && ['Confirmed','AwaitingDelivery'].includes(status) && sale.deliver)
       return {mode:'deliver',label:row.outstandingAmount > 0 && !row.isInstallment ? 'Bàn giao & thu tiền' : 'Bàn giao'}
-    if (status === 'Delivered' && sale.collect && !row.isInstallment && row.outstandingAmount > 0)
+    if (status === 'Delivered' && sale.collect && (!row.repairWorkflowEnabled || sale.postReceipt) &&
+      !row.isInstallment && row.outstandingAmount > 0)
       return {mode:'collect',label:'Thu tiền'}
     return details
   }
   if (repair && pickup) return { mode: 'pickup', label: 'Trả máy' }
   if (!edit) return details
   if (status === 'Delivered') {
-    return row.outstandingAmount > 0 ? { mode: 'collect', label: 'Thu tiền' } : details
+    return row.outstandingAmount > 0 && (!sale || sale.postReceipt) ? { mode: 'collect', label: 'Thu tiền' } : details
   }
   if (!repair || !status || ['Cancelled', 'Returned', 'Stopped'].includes(status)) return details
   if (waiting && !row.repairPendingCount) return details

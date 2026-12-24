@@ -4,7 +4,7 @@ import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { InvoiceCards, InvoicePreview } from '../mobile/Orders'
 import { invoiceListParams, searchTerm } from '../mobile/search'
-import { invoiceAction, salePermissions } from '../mobile/invoiceAction'
+import { canEditExistingInvoice, invoiceAction, salePermissions } from '../mobile/invoiceAction'
 import { PhoneSummary } from '../components/PhoneSummary'
 import type { PickupDraft } from '../lib/pickupTime'
 import { paymentMethodLabel, receivedSources, sourceFilters } from '../lib/invoicePayment'
@@ -14,7 +14,7 @@ import { useResultMotion } from '../lib/useResultMotion'
 import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { invoiceSearch, withInvoicePeriod } from '../lib/invoiceSearch'
 import { currency, formatDateTime } from '../lib/displayFormat'
-import { MoneyInput } from '../components/InvoiceMoneyInput'
+import { SourceChange } from '../components/ReceiptCorrection'
 import { PaymentHistory } from '../components/PaymentHistory'
 import type { SalesInvoiceDetails } from '../types'
 import type { CustomerLookup } from '../types'
@@ -385,11 +385,7 @@ export function SalesPage() {
   const isAdministrator = user?.roles.includes('Administrator') ?? false
   const canManageInvoices = isAdministrator || hasPermission('sales.manage')
   function canEditInvoice(row: SalesInvoice) {
-    if(row.archived || recordView === 'archived')return false
-    if(isAdministrator)return true
-    return canManageInvoices && (row.type === 'Repair'
-      ? !['Stopped', 'Cancelled'].includes(row.repairStatus ?? '')
-      : !['Cancelled', 'Returned'].includes(row.salesOrderStatus ?? ''))
+    return recordView !== 'archived' && canEditExistingInvoice(row, isAdministrator, canManageInvoices)
   }
   function openInvoice(row: SalesInvoice) {
     setActionId('')
@@ -678,11 +674,23 @@ export function SalesPage() {
         sale:salePermissions(user?.roles ?? [], hasPermission),
         edit, pickup: canPickup(row), archived: recordView === 'archived' || !!row.archived, waiting: awaitsPickup(row.repairStatus),
       })
+      const active = edit && row.repairWorkflowEnabled && !row.isInstallment && !['Cancelled','Refunded'].includes(row.status) &&
+        (row.type === 'Repair' ? !['Cancelled','Stopped'].includes(row.repairStatus ?? '')
+          : !['Draft','Cancelled','Returned'].includes(row.salesOrderStatus ?? ''))
+      const collect = active && (isAdministrator || hasPermission('finance.payments.post')) &&
+        row.outstandingAmount > 0 && next.mode !== 'collect'
+      const correct = active && isAdministrator && row.paidAmount > 0
       function more(mode: string) {
         setPreview(null)
         inspect(row, mode)
       }
       return <>
+        {(collect || correct) && <div className="bill-money-tools" role="group" aria-label="Thanh toán trên phiếu">
+          {collect && <button type="button" onClick={() => more('collect')}>
+            <Banknote size={17}/>{row.paidAmount > 0 ? 'Thu thêm' : 'Thu tiền'}
+          </button>}
+          {correct && <button type="button" onClick={() => more('method')}><Pencil size={16}/>Sửa khoản thu</button>}
+        </div>}
         {edit && <button type="button" onClick={() => { setPreview(null); openInvoice(row) }}><Pencil size={16}/> {row.type === 'Repair' ? 'Sửa phiếu' : 'Sửa'}</button>}
         <button type="button" onClick={() => { setPreview(null); setPrinting({id: row.id}) }}><Printer size={17}/> {row.type === 'Repair' ? 'In lại' : 'In phiếu'}</button>
         <button type="button" className="bill-next" onClick={() => {
@@ -845,12 +853,6 @@ function InvoiceSources({id}: {id: string}) {
   return <PaymentHistory payments={details.data.payments}/>
 }
 
-function maskAccountNumber(value: string) {
-  const compact = value.replace(/\s+/g, '')
-  return compact.length <= 6 ? compact : `•••• ${compact.slice(-6)}`
-}
-
-
 function paginationItems(current: number, total: number): Array<number | '…'> {
   if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
   if (current <= 4) return [1, 2, 3, 4, 5, '…', total]
@@ -858,117 +860,6 @@ function paginationItems(current: number, total: number): Array<number | '…'> 
   return [1, '…', current - 1, current, current + 1, '…', total]
 }
 
-
-type ReceiptSources = {
-  invoiceVersion: string
-  totalAmount: number
-  paidAmount: number
-  receipts: { id: string; amount: number; paidAtUtc: string; financialAccountId: string; name: string; bankName: string }[]
-  accounts: { id: string; name: string; bankName: string; accountNumber: string; cash: boolean }[]
-}
-type ReceiptRow = { key: string; accountId: string; amount: number }
-
-function SourceChange({id, done}: {id: string; done: () => void}) {
-  const [open, setOpen] = useState(false)
-  const path = '/api/sales/' + id + '/sources'
-  const sources = useQuery({
-    queryKey: ['receipt-editor', id],
-    enabled: open,
-    gcTime: 0,
-    staleTime: Infinity,
-    queryFn: () => api.get<ReceiptSources>(path)
-  })
-  if (!open) return <button className="pickup-link" onClick={() => setOpen(true)}>Điều chỉnh khoản thu</button>
-  if (sources.isError) return <p role="alert">{sources.error.message}</p>
-  if (!sources.data) return <p>Đang tải khoản thu…</p>
-  if (!sources.data.receipts.length) return <p>Không có khoản thu đủ điều kiện.</p>
-  return <ReceiptEditor sources={sources.data} path={path} done={done}/>
-}
-
-function ReceiptEditor({sources, path, done}: {sources: ReceiptSources; path: string; done: () => void}) {
-  const {receipts, accounts, invoiceVersion, paidAmount, totalAmount} = sources
-  const [edits, setEdits] = useState<Record<string, ReceiptRow[]>>({})
-  const [reason, setReason] = useState('')
-  const [key, setKey] = useState(() => crypto.randomUUID())
-  const groups = receipts.map(receipt => {
-    const original = {key: receipt.id, amount: receipt.amount, accountId: receipt.financialAccountId}
-    const rows = edits[receipt.id] ?? [original]
-    const changed = rows.length !== 1 || rows[0]?.accountId !== original.accountId || rows[0]?.amount !== original.amount
-    return {receipt, original, rows, changed}
-  })
-  const modified = groups.filter(group => group.changed)
-  const changes = modified.map(({receipt, rows}) => ({
-    paymentId: receipt.id,
-    parts: rows.map(({accountId, amount}) => ({accountId, amount}))
-  }))
-  const paid = modified.reduce((sum, {receipt, rows}) =>
-    sum - receipt.amount + rows.reduce((subtotal, row) => subtotal + row.amount, 0), paidAmount)
-  const due = totalAmount - paid
-  const invalid = modified.some(({rows}) => rows.some(row => !Number.isSafeInteger(row.amount) ||
-    row.amount <= 0 || !accounts.some(account => account.id === row.accountId)))
-  const canSave = changes.length > 0 && !invalid && due >= 0 && paid >= 0 && Boolean(reason.trim())
-  const change = useMutation({
-    mutationFn: () => api.post(path, {changes, reason: reason.trim(), key, invoiceVersion}),
-    onSuccess: done
-  })
-  function update(id: string, rows: ReceiptRow[]) {
-    change.reset()
-    setKey(crypto.randomUUID())
-    setEdits(previous => ({...previous, [id]: rows}))
-  }
-  return <form className="receipt-correction" onSubmit={event => {
-    event.preventDefault()
-    if (!canSave || change.isPending) return
-    const removed = modified.filter(group => !group.rows.length).length
-    if (removed && !window.confirm('Xác nhận xóa ' + removed + ' khoản thu đã ghi nhận? Còn phải thu ' + currency.format(due))) return
-    change.mutate()
-  }}>
-    <strong>Điều chỉnh khoản thu</strong>
-    {groups.map(({receipt, original, rows, changed}) => {
-      const id = receipt.id
-      function patch(row: ReceiptRow, values: Partial<ReceiptRow>) {
-        update(id, rows.map(item => item.key === row.key ? {...item, ...values} : item))
-      }
-      return <fieldset key={id} disabled={change.isPending} className="receipt-group">
-        <legend>{formatDateTime(receipt.paidAtUtc)} · {receipt.bankName || receipt.name} · {currency.format(receipt.amount)}</legend>
-        {rows.map((row, index) => <div key={row.key} className="receipt-row">
-          <label>Nguồn tiền
-            <select required value={row.accountId} onChange={event => patch(row, {accountId: event.target.value})}>
-              <option value="">Chọn nguồn tiền</option>
-              {row.accountId && !accounts.some(x => x.id === row.accountId) && <option disabled value={row.accountId}>{receipt.name} (ngừng dùng)</option>}
-              {accounts.map(x => <option key={x.id} value={x.id}>{x.cash ? 'Tiền mặt' : x.bankName + ' ' + maskAccountNumber(x.accountNumber || '')} · {x.name}</option>)}
-            </select>
-          </label>
-          <label>Số tiền
-            <MoneyInput value={row.amount} onChange={amount => patch(row, {amount})} ariaLabel={'Số tiền dòng ' + (index + 1)}/>
-          </label>
-          <button type="button" className="receipt-remove" onClick={() => update(id, rows.filter(item => item.key !== row.key))}>Xóa</button>
-        </div>)}
-        {!rows.length && <p role="status">Khoản thu này sẽ được xóa khi lưu.</p>}
-        <div className="receipt-actions">
-          <button type="button" onClick={() => update(id, [...rows, {key: crypto.randomUUID(), accountId: '', amount: Math.max(0, due)}])}>
-            <Plus size={16}/> Thêm nguồn tiền
-          </button>
-          {changed && <button type="button" onClick={() => update(id, [original])}>Hoàn tác</button>}
-        </div>
-      </fieldset>
-    })}
-    <div className="receipt-balance" role="status">
-      <span>Đã thu sau điều chỉnh</span><strong>{currency.format(paid)}</strong>
-      <span>{due < 0 ? 'Vượt tổng hóa đơn' : 'Còn phải thu'}</span><strong>{currency.format(Math.abs(due))}</strong>
-    </div>
-    {invalid && <p role="alert">Chọn nguồn tiền đang hoạt động và nhập số tiền lớn hơn 0 cho từng dòng.</p>}
-    {due < 0 && <p role="alert">Giảm số tiền hoặc xóa dòng nhập thừa trước khi lưu.</p>}
-    <label>Lý do điều chỉnh (bắt buộc)
-      <input required maxLength={500} disabled={change.isPending} placeholder="Ví dụ: Nhập nhầm toàn bộ là tiền mặt" value={reason}
-        onChange={event => { setReason(event.target.value); setKey(crypto.randomUUID()); change.reset() }}/>
-    </label>
-    {change.error && <p role="alert">{change.error.message}</p>}
-    <button className="primary-button" disabled={change.isPending || !canSave}>
-      {change.isPending ? 'Đang lưu…' : 'Xác nhận điều chỉnh'}
-    </button>
-  </form>
-}
 
 type InvoiceEvent={occurredAtUtc:string;action:string;actor:string;subject:string;changesJson?:string}
 const fieldLabels:Record<string,string>={

@@ -1582,7 +1582,12 @@ public sealed partial class FinancialServicesPostgresTests
     public Task RepairWorkflow_StaffRecordsYesterdayPickupAndCollectsToday() =>
         VerifyRepairSettlementAsync(200_000m, late: true);
 
-    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false, bool adjustPosted = false, bool late = false)
+    [PostgresFact]
+    public Task RepairWorkflow_CollectBeforePickup_ReplayAndStaleToken_DoNotDoubleCollect() =>
+        VerifyRepairSettlementAsync(0m, standaloneReceipt: true);
+
+    private async Task VerifyRepairSettlementAsync(decimal deposit, bool quick = false, bool adjustPosted = false, bool late = false,
+        bool standaloneReceipt = false)
     {
         var seed = await ResetDatabaseAsync();
         await using var db = CreateContext(seed);
@@ -1656,6 +1661,38 @@ public sealed partial class FinancialServicesPostgresTests
         Assert.Equal(RepairStatus.Received, created.RepairStatus);
         Assert.Equal(deposit, created.PaidAmount);
         Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+
+        if (standaloneReceipt)
+        {
+            var when = DateTimeOffset.UtcNow.AddSeconds(-1);
+            var mixed = new SalesController.CollectBalanceRequest(created.ConcurrencyToken,
+                500_000m, when, 80_000m, 120_000m, seed.BankAccountId, "Khách đặt cọc");
+            controller.Request.Headers["Idempotency-Key"] = "mix-independent-receipt";
+            async Task<SalesInvoiceDetails> Collect(SalesController.CollectBalanceRequest request) =>
+                Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+                    (await controller.CollectBalance(created.Id, request, default)).Result).Value);
+
+            var partial = await Collect(mixed);
+            Assert.Equal(200_000m, partial.PaidAmount);
+            Assert.Equal(300_000m, partial.OutstandingAmount);
+            Assert.Equal(RepairStatus.Received, partial.RepairStatus);
+            Assert.Equal(200_000m, (await Collect(mixed)).PaidAmount);
+            controller.Request.Headers["Idempotency-Key"] = "mix-stale-version";
+            Assert.IsType<ConflictObjectResult>((await controller.CollectBalance(created.Id, mixed, default)).Result);
+            db.ChangeTracker.Clear();
+            var rest = mixed with { InvoiceVersion = partial.ConcurrencyToken, ExpectedBalance = 300_000m,
+                Cash = 300_000m, Transfer = 0m, BankId = null };
+            controller.Request.Headers["Idempotency-Key"] = "mix-overpayment";
+            Assert.IsType<ConflictObjectResult>((await controller.CollectBalance(created.Id, rest with { Cash = 300_001m }, default)).Result);
+            db.ChangeTracker.Clear();
+            controller.Request.Headers["Idempotency-Key"] = "mix-remaining-only";
+            var paid = await Collect(rest);
+            Assert.Equal(500_000m, paid.PaidAmount);
+            Assert.Equal(0m, paid.OutstandingAmount);
+            Assert.Equal(RepairStatus.Received, paid.RepairStatus);
+            Assert.Equal(0, await db.RevenueEvents.CountAsync(item => item.SalesInvoiceId == created.Id));
+            return;
+        }
 
         if (quick)
         {
@@ -2107,6 +2144,12 @@ public sealed partial class FinancialServicesPostgresTests
         Assert.Equal(paid,reopened.PaidAmount);
         Assert.Equal("Reopened",reopened.Notes);
         Assert.Null(reopened.DeliveredAtUtc);
+        var auditCount = await db.AuditLogs.CountAsync(x => x.EntityId == id.ToString() && x.Action == "AdminRevision");
+        var replay = Assert.IsType<SalesInvoiceDetails>(Assert.IsType<OkObjectResult>(
+            (await controller.Revise(id, revision, default)).Result).Value);
+        Assert.Equal(reopened.ConcurrencyToken, replay.ConcurrencyToken);
+        Assert.Equal(paid, replay.PaidAmount);
+        Assert.Equal(auditCount, await db.AuditLogs.CountAsync(x => x.EntityId == id.ToString() && x.Action == "AdminRevision"));
         if (device != null)
         {
             Assert.Equal(RepairStatus.Stopped, reopened.RepairStatus);
@@ -2134,6 +2177,8 @@ public sealed partial class FinancialServicesPostgresTests
         }
         else Assert.Equal(SalesOrderStatus.Confirmed,reopened.SalesOrderStatus);
         Assert.Equal(paymentId, await db.FinancialPayments.Select(x=>x.Id).SingleAsync());
+        // A new command based on the pre-revision token must still fail.
+        controller.Request.Headers["Idempotency-Key"] = Guid.NewGuid().ToString("N");
         Assert.IsType<ConflictObjectResult>((await controller.Revise(id,revision,default)).Result);
         return reopened;
 

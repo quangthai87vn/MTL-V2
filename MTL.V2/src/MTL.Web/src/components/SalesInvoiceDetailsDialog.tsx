@@ -1,3 +1,5 @@
+import { InvoiceCollection } from './InvoiceCollection'
+import { canEditExistingInvoice } from '../mobile/invoiceAction'
 import { SaleActions } from '../mobile/SaleActions'
 import { MobileLayout } from '../mobile/layout'
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
@@ -76,9 +78,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
   const allowSaleDelete = invoice?.type === 'Sale' && !invoice.payments.length && !invoice.paidAmount &&
     ['Draft', 'Confirmed', 'AwaitingDelivery'].includes(invoice.salesOrderStatus ?? '') &&
     (!invoice.archiveOnDelete || isAdministrator)
-  const canEdit = invoice && (isAdministrator || hasPermission('sales.manage')) && (invoice.type === 'Repair'
-    ? !stopped && invoiceRepairStatus !== 'Cancelled'
-    : !['Cancelled', 'Returned'].includes(invoice.salesOrderStatus ?? ''))
+  const canEdit = invoice && canEditExistingInvoice(
+    { ...invoice, repairStatus: invoiceRepairStatus }, isAdministrator, hasPermission('sales.manage'),
+  )
   const canReturnSale = isAdministrator || (hasPermission('finance.payments.refund') && hasPermission('finance.adjustments.approve') && (hasPermission('inventory.manage') || hasPermission('sales.manage')))
   const canAdjust = isAdministrator || hasPermission('finance.adjustments.approve')
   const canRefund = isAdministrator || hasPermission('finance.payments.refund')
@@ -217,6 +219,9 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
     mutationFn: () => api.post(`/api/sales/${invoiceId}/archive`, {}),
     onSuccess: () => { onChanged(); onClose() },
   })
+  if (drawer==='collect' && invoice?.repairWorkflowEnabled)
+    return <InvoiceCollection key={invoice.id} invoice={invoice} canPost={!deleting && !workflowMutation.isPending}
+      directClose={onClose} done={()=>{onChanged();onClose()}}/>
   if (compact) {
     const busy = workflowMutation.isPending || archive.isPending || deleting || inline?.deleting
     const repair = invoice?.type === 'Repair'
@@ -243,7 +248,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
       </>}
     </dialog>
   }
-  const canAct = hasPermission('sales.manage') || (!drawer && invoice?.type !== 'Repair')
+  const canAct = isAdministrator || hasPermission('sales.manage') || (!drawer && invoice?.type !== 'Repair')
   const confirmAction = (action: Parameters<typeof workflowMutation.mutate>[0], description:string) => {
     if (!drawer || (drawer==='status' && action==='startRepair') || window.confirm(invoice?.number+' · '+description+'?')) workflowMutation.mutate(action)
   }

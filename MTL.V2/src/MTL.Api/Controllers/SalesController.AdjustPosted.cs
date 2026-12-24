@@ -19,7 +19,7 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class SalesController
 {
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = SalesController.InvoiceEditPolicy)]
     [HttpPut("{id:guid}/adjust")]
     public async Task<ActionResult<SalesInvoiceDetails>> AdjustPosted(
         Guid id, CreateSalesInvoiceRequest request, CancellationToken ct)
@@ -43,14 +43,16 @@ public sealed partial class SalesController
             .Include(x => x.Lines).Include(x => x.Discounts).Include(x => x.ServiceTypes)
             .Include(x => x.Repairs).ThenInclude(x => x.ServiceTypes)
             .AsSplitQuery().SingleOrDefaultAsync(ct);
-        if (invoice == null) return NotFound();
+        if (invoice == null || invoice.CompanyId != currentUser.CompanyId) return NotFound();
+        if (await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct))
+            return Conflict(new { message = "Phiếu đã lưu trữ. Hãy kiểm tra lịch sử trước khi điều chỉnh." });
         if (invoice.ConcurrencyToken != request.RepairEditToken)
             return Conflict(new { message = "Phiếu vừa thay đổi. Hãy mở lại trước khi điều chỉnh." });
         var recognized = IsRevenueEligible(invoice) && !invoice.CancelledAtUtc.HasValue;
         if (invoice.Type != request.Type || (!admin && (!recognized ||
-            await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct) ||
             await db.RepairStatusHistories.AnyAsync(x => x.RepairOrder.SalesInvoiceId == id && x.ToStatus == RepairStatus.Stopped, ct))))
             return Conflict(new { message = "Chỉ điều chỉnh hóa đơn đã giao hoặc phiếu đã trả máy còn hiệu lực." });
+        var editStamp = bot == null ? null : new StaffBot.InvoiceEditStamp(invoice);
         var previous = invoice.TotalAmount;
         var reason = Clean(request.AdjustmentReason);
         var fields = new List<string>();
@@ -130,6 +132,8 @@ public sealed partial class SalesController
             if (error != null) return Conflict(new { message = error });
         }
         await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, ct);
+        if (bot != null && editStamp != null && editStamp.Change(invoice) is { } edit)
+            await bot.Edited(invoice, claim.Id.ToString(), edit, ct, editStamp.Paid);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return await GetById(id, ct);

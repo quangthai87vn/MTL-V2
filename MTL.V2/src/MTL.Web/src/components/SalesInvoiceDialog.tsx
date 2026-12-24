@@ -1,3 +1,4 @@
+import { InvoiceCollection } from './InvoiceCollection'
 import {customerSearch} from '../lib/customerSearch'
 import { composeRepairNote, manualRepairNote, repairSummary } from '../lib/repairNotes'
 import { SaleWizard } from '../mobile/SaleWizard'
@@ -181,7 +182,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const [manualDiscountAmount, setManualDiscountAmount] = useState(0)
   const [discounts, setDiscounts] = useState<DiscountDraft[]>([])
   const [payments, setPayments] = useState<PaymentDraft[]>([newPayment()])
-  const [paymentReceivedAt, setPaymentReceivedAt] = useState(()=>mobile && initialType==='Sale' ? pickupNow() : toDateTimeLocal(new Date()))
+  const [paymentReceivedAt, setPaymentReceivedAt] = useState(()=>pickupNow())
   const [paymentMode, setPaymentMode] = useState<PaymentMode>('Cash')
   const [salesOrderStatus, setSalesOrderStatus] = useState<SalesOrderStatus>('Delivered')
   const [settlementMode, setSettlementMode] = useState<SalesSettlementMode>(initialType === 'Repair' ? 'PayLater' : 'FullPayment')
@@ -363,8 +364,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     setPayments([newPayment()])
     const latestActualPayment = [...immediatePayments].sort((left, right) => right.paidAtUtc.localeCompare(left.paidAtUtc))[0]
     setPaymentReceivedAt(invoice.paidAmount >= invoice.totalAmount && latestActualPayment
-      ? toDateTimeLocal(new Date(latestActualPayment.paidAtUtc))
-      : toDateTimeLocal(new Date()))
+      ? new Date(Date.parse(latestActualPayment.paidAtUtc) + 7 * 3600000).toISOString().slice(0,16)
+      : pickupNow())
     setPaymentMode('Cash')
     setSalesOrderStatus(invoice.salesOrderStatus ?? 'Delivered')
     setSettlementMode(invoice.type === 'Repair' ? 'PayLater' : invoice.paymentStatus === 'Paid'
@@ -454,9 +455,9 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   const acceptsImmediatePayment = true
   const partialMode = invoiceType === 'Sale' && salesOrderStatus === 'Delivered' ? 'PartialPayment' : 'Deposit'
   const isPartialReceipt = settlementMode === 'Deposit' || settlementMode === 'PartialPayment'
-  const canCollectPayment = acceptsImmediatePayment && receiptOutstanding > 0
+  const canCollectPayment = acceptsImmediatePayment && receiptOutstanding > 0 && !posted && !editingIntake && !editingSale
   const resolvedPayments = useMemo(() => {
-    if (posted || editingSale) return []
+    if (posted || editingSale || editingIntake) return []
     const cash = payments.find((payment) => payment.method === 'Cash') ?? newPayment('Cash')
     const bank = payments.find((payment) => payment.method === 'BankTransfer') ?? newPayment('BankTransfer')
     if (isInstallment) return invoiceId ? [] : [{ ...cash, amount: Math.max(0, cash.amount || 0), reference: '' }]
@@ -469,7 +470,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     if (paymentMode === 'BankTransfer') return [{ ...bank, amount: targetAmount, reference: '' }]
     const cashAmount = Math.min(targetAmount, Math.max(0, cash.amount || 0))
     return [{ ...cash, amount: cashAmount, reference: '' }, { ...bank, amount: targetAmount - cashAmount, reference: '' }]
-  }, [posted, editingSale, invoiceId, isInstallment, paymentMode, payments, receiptAmount, receiptOutstanding, settlementMode])
+  }, [posted, editingSale, editingIntake, invoiceId, isInstallment, paymentMode, payments, receiptAmount, receiptOutstanding, settlementMode])
   const requestedPaymentTotal = resolvedPayments.reduce((sum, payment) => sum + Math.max(0, payment.amount || 0), 0)
   const paid = existingSettledAmount + requestedPaymentTotal
   const outstanding = Math.max(0, total - paid)
@@ -803,7 +804,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
           method: payment.method,
           paymentAccountId: payment.method === 'BankTransfer' ? payment.paymentAccountId || null : null,
           amount: payment.amount,
-          paidAtUtc: mobileSale ? pickupUtc(paymentReceivedAt) : fromDateTimeLocal(paymentReceivedAt),
+          paidAtUtc: pickupUtc(paymentReceivedAt),
           reference: null,
           notes: payment.notes.trim() || null,
         })),
@@ -855,6 +856,12 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     editorForm.current?.requestSubmit()
   }
 
+  function paymentIssue() {
+    if (posted || editingIntake || editingSale) return ''
+    if (invoiceType==='Repair' && total===0 && settlementMode!=='PayLater') return 'Chưa có giá trị thu. Chọn Thanh toán sau.'
+    return validateReceipt()
+  }
+
   function getSubmitError() {
     if (locked) return 'Bạn không thể chỉnh sửa phiếu này.'
     if ((posted || editingIntake || editingSale) && (!saved || saved.concurrencyToken !== editToken.current || !editToken.current)) return 'Phiếu đã thay đổi. Hãy mở lại trước khi lưu.'
@@ -883,11 +890,14 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         return `Máy ${invalidIndex + 1}: hãy nhập model máy.`
       }
     }
-    if (posted || editingIntake || editingSale) return ''
+    return paymentIssue()
+  }
+
+  function validateReceipt() {
     if (mobileSale && isInstallment && (!installmentProvidersQuery.data?.some(x=>x.isActive && x.name===installmentProvider)
       || !accountsQuery.data?.some(a=>a.id===installmentPaymentAccountId && a.isActive)))
       return 'Chọn đơn vị trả góp và tài khoản nhận đang hoạt động.'
-    if (mobileSale && newReceiptAmount > 0) {
+    if (newReceiptAmount > 0) {
       const dateError = receiptError(paymentReceivedAt, resolvedPayments.find(x=>x.amount > 0)?.notes ?? '', canBackdate)
       if (dateError) return dateError
       const account = isInstallment ? installmentPaymentAccountId : resolvedPayments.find(x=>x.method==='BankTransfer')?.paymentAccountId
@@ -910,7 +920,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     if (isInstallment && outstanding <= 0) return 'Tiền trả trước phải nhỏ hơn tổng hóa đơn trả góp.'
     if (isInstallment && outstanding > 0 && !installmentPaymentAccountId) return 'Hãy chọn tài khoản sẽ nhận tiền góp.'
     if (isInstallment && outstanding > 0 && !paymentDueDate) return 'Hãy chọn ngày dự kiến nhận tiền góp.'
-    if (canCollectPayment && !isInstallment && (!mobileSale || settlementMode !== 'PayLater') && paymentMode === 'Mixed') {
+    if (canCollectPayment && !isInstallment && settlementMode !== 'PayLater' && paymentMode === 'Mixed') {
       const cashAmount = resolvedPayments.find((payment) => payment.method === 'Cash')?.amount ?? 0
       if (cashAmount <= 0 || cashAmount >= newReceiptAmount) return 'Thanh toán kết hợp cần số tiền mặt lớn hơn 0 và nhỏ hơn khoản thu lần này.'
     }
@@ -987,6 +997,11 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     {voucherMutation.isError && <div className="inline-note danger">{voucherMutation.error.message}</div>}
   </section>
 
+  const savedPayment = (canPost: boolean) => saved && invoiceId ? (
+    <InvoiceCollection key={saved.id} invoice={saved} canPost={canPost && !progressBusy && !createMutation.isPending && !deleting}
+      beforeOpen={()=>mobile || !dirty.current}
+      done={()=>onCreated(saved.id, undefined, saved.type, mobile?'view':'close')}/>
+  ) : null
   const paymentSection = <section className="sales-summary-card summary-payment-card">
     <div className="summary-payment-title"><span><Banknote size={18} /></span><div><h3>Nguồn tiền thanh toán</h3></div></div>
     {invoiceType === 'Sale' && <div className="sales-workflow-controls">
@@ -1003,7 +1018,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       <strong>Thanh toán lần này</strong>
       <div className="settlement-mode-options" data-type={invoiceType} role="group" aria-label="Mức thanh toán">
         <button type="button" className={settlementMode === 'FullPayment' ? 'is-active' : ''} onClick={() => changeSettlementMode('FullPayment')}>Thanh toán đủ</button>
-        <button type="button" className={isPartialReceipt ? 'is-active' : ''} onClick={() => changeSettlementMode(partialMode)}>{partialMode === 'Deposit' ? 'Nhận đặt cọc' : 'Thu một phần'}</button>
+        <button type="button" className={isPartialReceipt ? 'is-active' : ''} onClick={() => {changeSettlementMode(partialMode); if (!isPartialReceipt) setReceiptAmount(0)}}>{partialMode === 'Deposit' ? 'Nhận đặt cọc' : 'Thu một phần'}</button>
         <button type="button" className={settlementMode === 'PayLater' ? 'is-active' : ''} onClick={() => changeSettlementMode('PayLater')}>Thanh toán sau</button>
       </div>
       {(settlementMode === 'Deposit' || settlementMode === 'PartialPayment') && <label className="payment-backdate-reason"><span>Số tiền thực nhận *</span><MoneyInput value={receiptAmount} onChange={setReceiptAmount} ariaLabel="Số tiền thực nhận lần này" /><small>Chỉ khoản tiền này được ghi tăng quỹ/tài khoản khi lưu.</small></label>}
@@ -1079,7 +1094,9 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     const accounts = accountsQuery.data ?? []
     const accountName = (id:string) => accounts.find(a=>a.id===id)?.name
     const dueChanged = paymentDueCustomized.current
-    return <SaleWizard cardProps={cardProps} original={original} copy={!!copyFrom} readonly={!!readonly} notesOnly={notesOnly}
+    return <>
+    <SaleWizard adminRevision={administrator && original && !original.archived ? () => showRevision(true) : undefined}
+      cardProps={cardProps} original={original} copy={!!copyFrom} readonly={!!readonly} notesOnly={notesOnly}
       canSearch={hasPermission('products.read')} canManageCustomer={hasPermission('customers.manage')}
       customer={{id:customerId,name:customerName,phone:customerPhone}}
       customerExtra={customerId && hasPermission('customers.read') && <>
@@ -1125,6 +1142,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         setInvoiceDate(invoiceDate);setNotes(notes);setPrintNotes(printNotes)
       }}
       total={total} received={requestedPaymentTotal} outstanding={outstanding} status={salesOrderStatus}
+      savedPayment={original?.repairWorkflowEnabled ? savedPayment : undefined}
       payment={original ? <section className="ri-card"><strong>Thanh toán</strong>
         <p>Đã ghi nhận {currency.format(original.paidAmount)} · Còn {currency.format(original.outstandingAmount)}</p>
         {original.isInstallment && <p>Trả góp · {original.installmentProvider} · {original.installmentReference}</p>}
@@ -1178,11 +1196,21 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
           void client.invalidateQueries({queryKey:[key]})
         return result
       }} onClose={onClose} onNew={startNew} finish={(id,action)=>onCreated(id,undefined,'Sale',action)}/>
+    {revision && administrator && original && !original.archived &&
+      <AdminRevision invoice={original} close={()=>showRevision(false)}
+        saleWorkflow={onOverview ? () => { showRevision(false); onOverview(original) } : undefined}
+        done={updated=>{
+          showRevision(false)
+          client.setQueryData(['sales-invoice',updated.id],updated)
+          void client.invalidateQueries()
+          onCreated(updated.id, undefined, 'Sale', 'view')
+        }}/>}
+    </>
   }
 
   if (intake) {
     const original: SalesInvoiceDetails | undefined = editingIntake ? saved : undefined
-    const readOnly = !!original && (locked || !hasPermission('sales.manage') || !original.repairWorkflowEnabled ||
+    const readOnly = !!original && (locked || original.archived || (!administrator && !hasPermission('sales.manage')) || !original.repairWorkflowEnabled ||
       !savedMachines.length || (!administrator && (['Stopped','Cancelled'].includes(repairStatus) ||
         savedMachines.some(m => m.statusHistory?.some(h => h.toStatus === 'Stopped')))))
     const quoteLocked = !!original && !adjusting && (notesOnly || !!original.inventoryPostedAtUtc ||
@@ -1197,6 +1225,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     canAddMachine={!quoteLocked && !allHandedOver}
     initialPhotos={original ? savedPhotos(original.id, slots.data ?? []) : {}}
     canChangeCustomer={!original || adjusting} canSearch={hasPermission('products.read')}
+    adminRevision={administrator && original && !original.archived ? () => showRevision(true) : undefined}
     extra={changed => <>
       {customerId && hasPermission('customers.read') && <>
         <p>{customerName} · {customerPhone}</p>
@@ -1204,7 +1233,6 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         <button onClick={() => setOrdersFor(ordersFor ? '' : customerId)}>Lịch sử mua hàng</button>
         {!!ordersFor && <CustomerOrders key={customerId} customerId={customerId}/>}
       </>}
-      {administrator && original && <button disabled={changed} onClick={() => showRevision(true)}>Điều chỉnh quản trị</button>}
       {onOverview && original && <button disabled={changed} onClick={() => onOverview(original)}>Tiến độ và thanh toán</button>}
       {pickupReady && <button disabled={changed} onClick={pickupFromEditor}>Trả máy</button>}
       {changed && original && <small>Lưu thay đổi trước khi chuyển nghiệp vụ.</small>}
@@ -1264,7 +1292,17 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       {repairNoteField}
       <label>Ghi chú trên phiếu in<textarea value={printNotes} placeholder="Thông tin dành cho khách" maxLength={2000} onChange={e => setPrintNotes(e.target.value)} rows={2}/></label>
     </>}
-    payment={original ? null : paymentSection} repairSubtotal={repairSubtotal} saleSubtotal={saleSubtotal} reduction={reduction} products={productSection} promotions={discountSection}
+    savedPayment={original ? savedPayment : undefined}
+    payment={original ? null : paymentSection}
+    paymentError={original ? '' : paymentIssue()}
+    paymentSummary={<>
+      <p>{!requestedPaymentTotal ? 'Thanh toán sau' : outstanding > 0 ? 'Nhận đặt cọc' : 'Thu đủ'}</p>
+      {resolvedPayments.filter(x=>x.amount>0).map(x=><p key={x.key}>
+        {x.method==='Cash'?'Tiền mặt':accountsQuery.data?.find(a=>a.id===x.paymentAccountId)?.bankName || 'Chuyển khoản'} · {currency.format(x.amount)}
+      </p>)}
+      {!!requestedPaymentTotal && <small>Thực nhận · {paymentReceivedAt.replace('T',' ')} (giờ Việt Nam)</small>}
+    </>}
+    repairSubtotal={repairSubtotal} saleSubtotal={saleSubtotal} reduction={reduction} products={productSection} promotions={discountSection}
     lines={cart} discounts={resolvedDiscounts} subtotal={subtotal} total={total} paid={paid} outstanding={outstanding}
     voucherBusy={voucherMutation.isPending} paymentMode={settlementMode}
     pendingLine={showManualLine && !!(manualLineName.trim() || manualLinePrice)}
@@ -1296,7 +1334,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       onCreated(invoice.id, undefined, 'Repair', action)
     }}/>
     </IntakeHistory.Provider>
-    {revision && original && <AdminRevision invoice={original} close={() => showRevision(false)}
+    {revision && administrator && original && !original.archived && <AdminRevision invoice={original} close={() => showRevision(false)}
       pickup={pickupReady ? pickupFromEditor : undefined}
       cancelRepair={actionAvailable && !deliveredIds.size && onOverview ? () => onOverview(original) : undefined}
       saleWorkflow={onOverview ? () => onOverview(original) : undefined}
@@ -1310,7 +1348,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   return <><div className="sales-editor-backdrop">
     <form onChangeCapture={event => {
       setSavedMessage('')
-      if (!(event.target instanceof Element && event.target.closest('.inline-repair-progress'))) dirty.current = true
+      if (!(event.target instanceof Element && event.target.closest('.inline-repair-progress, .mtl-balance'))) dirty.current = true
     }} ref={editorForm} className="sales-editor" onSubmit={event => { if (progressBusy || reviewing || deleting || createMutation.isPending) event.preventDefault(); else submit(event) }} noValidate>
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
@@ -1337,7 +1375,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       {createMutation.isError && <div className="form-alert sales-editor-alert">{createMutation.error.message}</div>}
 
       <div ref={actionPanel} className="sales-editor-layout invoice-workspace" onClickCapture={event => {
-        if (event.target instanceof Element && event.target.closest('button:not(.status-link)') && !event.target.closest('.purchase-log, .orders-toggle, .inline-repair-progress, .repair-stop, .model-expand, .model-history-hint, .model-history, .past-repair-dialog')) dirty.current = true
+        if (event.target instanceof Element && event.target.closest('button:not(.status-link)') && !event.target.closest('.mtl-balance, .purchase-log, .orders-toggle, .inline-repair-progress, .repair-stop, .model-expand, .model-history-hint, .model-history, .past-repair-dialog')) dirty.current = true
       }}>
         <aside className="sales-editor-summary" inert={reviewing}>
           <div className="sales-summary-card">
@@ -1410,6 +1448,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
             </div>
           </div>
           {!posted && !invoiceId && invoiceType==='Repair' && paymentSection}
+          {invoiceId && saved?.repairWorkflowEnabled && savedPayment(true)}
         </aside>
         <main className="sales-editor-main">
           {invoiceType === 'Sale' && invoiceQuery.data && !notesOnly && onDelete &&
@@ -1652,7 +1691,7 @@ function datePartFromLocalDateTime(value: string) {
 
 function isPastLocalBusinessDate(value: string) {
   const selectedDate = datePartFromLocalDateTime(value)
-  const today = datePartFromLocalDateTime(toDateTimeLocal(new Date()))
+  const today = datePartFromLocalDateTime(pickupNow())
   return Boolean(selectedDate && selectedDate < today)
 }
 

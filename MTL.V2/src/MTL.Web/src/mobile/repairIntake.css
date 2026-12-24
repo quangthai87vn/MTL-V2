@@ -99,6 +99,20 @@
   .ri-root .sales-section button:not(.sale-product-results button),.ri-root .summary-payment-card button { border:1px solid var(--line); width:auto; padding:8px; height:auto; font-size:14px }
   .ri-root .sales-section .primary-button,.ri-root .summary-payment-card button.is-active { color:white; background:var(--red) }
   .ri-root .sales-section .primary-button svg,.ri-root .summary-payment-card button.is-active strong { color:inherit }
+  .ri-root .ri-balance .ri-totals { border:0; padding:0 }
+  .ri-root .ri-balance b { text-align:right; font-variant-numeric:tabular-nums }
+  .ri-root .ri-checkout :is(.settlement-control,.payment-simple-grid,.payment-backdate-reason) {
+    display:grid; grid-template-columns:minmax(0,1fr); gap:9px; margin:0; width:100%
+  }
+  .ri-root .ri-checkout .settlement-mode-options[data-type=Repair] { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .ri-root .ri-checkout .payment-mode-options { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px }
+  .ri-root .ri-checkout .payment-mode-options > button:last-child { grid-column:1/-1 }
+  .ri-root .ri-checkout .summary-payment-card button { width:100%; padding:9px 5px; min-height:46px }
+  .ri-root .ri-checkout .payment-mode-options strong { font-size:14px }
+  .ri-root .ri-payment-review .ri-totals { margin-top:10px }
+  @media (max-width:360px) {
+    .ri-root .ri-checkout :is(.settlement-mode-options[data-type=Repair],.payment-mode-options) { grid-template-columns:minmax(0,1fr) }
+  }
   .ri-root .sales-cart article { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; padding:10px 0; border-top:1px solid var(--line) }
   .ri-root .sales-cart article > * { grid-column:auto; width:auto; max-width:100% }
   .ri-root .sales-cart article .sales-cart-name { grid-column:1/-1 }

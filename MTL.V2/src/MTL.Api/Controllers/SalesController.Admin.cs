@@ -14,15 +14,17 @@ namespace MTL.Api.Controllers;
 
 public sealed partial class SalesController
 {
+    public const string InvoiceEditPolicy = "sales.edit-existing";
+
     public record AdminRevision(Guid Token, string? Reason, DateTimeOffset InvoiceDate, DateTimeOffset? Expected,
         Guid? MachineId, string Stage, DateTimeOffset? Received, DateTimeOffset? Started,
         DateTimeOffset? Completed, DateTimeOffset? Delivered, string? Notes, string? PrintNotes);
 
-    [Authorize(Roles = SystemRoles.Administrator, Policy = Permissions.SalesManage)]
+    [Authorize(Roles = SystemRoles.Administrator, Policy = InvoiceEditPolicy)]
     [HttpPut("{id:guid}/admin-revision")]
     public async Task<ActionResult<SalesInvoiceDetails>> Revise(Guid id, AdminRevision input, CancellationToken ct)
     {
-        if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
+        if (!User.IsInRole(SystemRoles.Administrator) || currentUser.UserId is not Guid actor) return Forbid();
         var reason = Clean(input.Reason) ?? "Cập nhật phiếu qua Điều chỉnh quản trị";
         var key = GetFinancialIdempotencyKey();
         if (reason.Length > 400 || key is null || input.Notes?.Length > 2000 || input.PrintNotes?.Length > 2000)
@@ -31,10 +33,24 @@ public sealed partial class SalesController
         if (input.InvoiceDate == default || input.InvoiceDate > now)
             return BadRequest(new { message = "Ngày lập không hợp lệ." });
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        Guid? claimId = null;
+        if (financialPayments.IsFinancialCoreWriter)
+        {
+            var claim = await financialPayments.BeginDocumentRequestAsync($"admin-revision:{id:N}:{actor:N}", key, input, ct);
+            if (claim.IsReplay)
+            {
+                await tx.CommitAsync(ct);
+                db.ChangeTracker.Clear();
+                return await GetById(id, ct);
+            }
+            claimId = claim.Id;
+        }
         var invoice = await db.SalesInvoices
             .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
             .Include(x => x.Repairs).Include(x => x.Lines).AsSplitQuery().SingleOrDefaultAsync(ct);
         if (invoice == null || invoice.CompanyId != currentUser.CompanyId) return NotFound();
+        if (await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct))
+            return Conflict(new { message = "Phiếu đã lưu trữ. Hãy kiểm tra lịch sử trước khi điều chỉnh." });
         if (invoice.ConcurrencyToken != input.Token)
             return Conflict(new { message = "Phiếu đã thay đổi. Vui lòng mở lại." });
         var repair = invoice.Type == SalesInvoiceType.Repair;
@@ -47,6 +63,7 @@ public sealed partial class SalesController
                 r.CompletedAtUtc, r.DeliveredAtUtc }).ToArray()
         };
         var before = Snapshot();
+        var editStamp = bot == null ? null : new StaffBot.InvoiceEditStamp(invoice);
         var oldDelivery = invoice.DeliveredAtUtc;
         var wasPosted = IsRevenueEligible(invoice) && !invoice.CancelledAtUtc.HasValue;
         var reopen = input.Stage != "keep";
@@ -128,6 +145,8 @@ public sealed partial class SalesController
             invoice.ExpectedReturnAtUtc = input.Expected?.ToUniversalTime();
             foreach (var r in invoice.Repairs) r.ExpectedReturnAtUtc = invoice.ExpectedReturnAtUtc;
         }
+        if (!reopen && JsonSerializer.Serialize(before) == JsonSerializer.Serialize(Snapshot()))
+            return BadRequest(new { message = "Chưa có thay đổi trên phiếu." });
         if (wasPosted && (reopen || oldDelivery != invoice.DeliveredAtUtc))
         {
             if (!financialPayments.IsFinancialCoreWriter || revenueRecognition == null ||
@@ -169,6 +188,9 @@ public sealed partial class SalesController
             ChangesJson=JsonSerializer.Serialize(new {reason,before,after=Snapshot()})
         });
         await db.SaveChangesAsync(ct);
+        if (claimId is Guid pending) await financialPayments.CompleteDocumentRequestAsync(pending, id, ct);
+        if (bot != null && editStamp?.Change(invoice) != null)
+            await bot.Edited(invoice, invoice.ConcurrencyToken.ToString("N"), StaffBot.EditCategory.Admin, ct);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return await GetById(id,ct);

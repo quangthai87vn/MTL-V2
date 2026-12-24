@@ -18,6 +18,7 @@ import './repairIntake.css'
 import './saleWizard.css'
 
 type Props = {
+  adminRevision?: () => void
   cardProps:React.ComponentProps<typeof CustomerCard>
   original?:SalesInvoiceDetails; copy:boolean; readonly:boolean; notesOnly:boolean; canSearch:boolean; canManageCustomer:boolean
   customer:Client; customerExtra:ReactNode; selectCustomer:(c:CustomerDetails)=>void
@@ -26,6 +27,7 @@ type Props = {
   offers:ReactNode; discounts:DiscountDraft[]; voucherBusy:boolean; offerError:string; resetVouchers:()=>void
   recheck:()=>Promise<void>; snapshot:string; restore:()=>void
   total:number; received:number; outstanding:number; status:SalesOrderStatus
+  savedPayment?: (canPost:boolean)=>ReactNode
   payment:ReactNode; summary:ReactNode; info:ReactNode; validate:()=>string
   save:(retry:boolean)=>Promise<SalesInvoiceDetails>; onClose:()=>void; onNew:()=>void; finish:(id:string,action:'view'|'close')=>void
 }
@@ -204,6 +206,10 @@ export function SaleWizard(p:Props) {
     <b>{sum(l)}</b></div>)
   const offers=discounts.map(d=><p key={d.key}>{d.name} · {d.amount?'−'+money(d.amount):'Tặng kèm'}</p>)
   const summary=<>
+    {original && p.adminRevision && <section className="ri-card ri-group">
+      <button className="ri-outline" type="button" disabled={changed || working || pending} onClick={p.adminRevision}>Điều chỉnh quản trị</button>
+      {changed && <small>Lưu thay đổi trên phiếu trước khi điều chỉnh ngày hoặc trạng thái.</small>}
+    </section>}
     {original && restricted && <p className="sw-info">{p.readonly?'Phiếu đã khóa. Chỉ có thể xem thông tin.':'Phiếu đã ghi sổ. Bạn chỉ có thể sửa ghi chú trong Thông tin khác.'}</p>}
     <section className="ri-card"><div className="ri-row"><h2>1 · Khách hàng</h2>
       {!original && <button onClick={()=>start(1)}>Sửa</button>}</div>
@@ -212,8 +218,8 @@ export function SaleWizard(p:Props) {
       {!restricted && <button onClick={()=>start(2)}>Sửa</button>}</div>
       {goods}{offers}<div className="ri-row sw-total"><strong>Tổng cộng</strong><b>{money(p.total)}</b></div>
     </section>
-    <section className="ri-card"><div className="ri-row"><h2>3 · Giao hàng & thu tiền</h2>
-      <button onClick={()=>start(3)}>{original?'Xem':'Sửa'}</button></div>
+    <section className="ri-card"><div className="ri-row"><h2>3 · Khách hàng thanh toán</h2>
+      <button onClick={()=>start(3)}>{original?'Thanh toán':'Sửa'}</button></div>
       <strong>{status}</strong>{p.summary}
       {original && <button className="ri-text" disabled={changed} onClick={()=>p.finish(original.id,'view')}>Xem phiếu và thao tác</button>}
     </section>
@@ -292,7 +298,7 @@ export function SaleWizard(p:Props) {
               {step===3 && <>
                 <button className="ri-card ri-collapsed" onClick={()=>group && original?finishGroup():move(2)}><strong>{count} món · {money(p.total)}</strong><ChevronRight size={17}/></button>
                 {original && <strong>{status}</strong>}
-                {p.payment}{!original && more}
+                {original && p.savedPayment ? p.savedPayment(!changed && !working && !pending) : p.payment}{!original && more}
               </>}
             </>}
           </div>

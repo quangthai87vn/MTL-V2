@@ -113,6 +113,7 @@ public sealed partial class SalesController
             state.SettledAmount > 0 || state.Items.Count > 0 ||
             await db.StockMovements.AnyAsync(m => m.ReferenceId == id && m.ReferenceType == nameof(SalesInvoice), ct))
             return Conflict(new { message = "Cần điều chỉnh riêng cho đơn đã ghi sổ.", code = "posted_financial_records_are_immutable" });
+        var editStamp = bot == null ? null : new StaffBot.InvoiceEditStamp(invoice);
         var previous = invoice.TotalAmount;
         var error = await CheckSaleStockAsync(request, invoice, ct) ?? await ApplyInvoiceLinesAsync(invoice, request, ct, false);
         if (error != null) return Conflict(new { message = error });
@@ -142,6 +143,8 @@ public sealed partial class SalesController
         });
         await db.SaveChangesAsync(ct);
         await financialPayments.CompleteDocumentRequestAsync(claim.Id,id,ct);
+        if (bot != null && editStamp != null && editStamp.Change(invoice) is { } edit)
+            await bot.Edited(invoice, claim.Id.ToString(), edit, ct, editStamp.Paid);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
         return await GetById(id,ct);

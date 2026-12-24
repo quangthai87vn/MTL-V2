@@ -235,6 +235,9 @@
   .bill-body dt { color:var(--muted) }
   .bill-body dl > div:last-child dd { font-size:18px; color:var(--money); font-weight:750 }
   .bill-preview footer { flex:none; padding-top:15px; gap:6px }
+  .bill-preview footer:has(.bill-money-tools) { flex-wrap:wrap; padding-top:9px }
+  .bill-preview .bill-money-tools { display:flex; flex:0 0 100%; gap:6px }
+  .bill-preview .bill-money-tools button { min-width:0; color:var(--accent-text); border-color:currentColor }
   .bill-preview footer button {
     display:flex; flex:1 1 auto; align-items:center; justify-content:center; gap:5px;
     min-height:46px; border-radius:10px; padding:7px; font-size:14px; font-weight:650;

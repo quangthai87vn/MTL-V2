@@ -7,7 +7,7 @@ namespace MTL.Api.StaffBot;
 
 public sealed partial class StaffBotController
 {
-    static readonly string[] Kinds = ["Sale","Intake","Ready","Pickup","Payment","Cancel","Trade","Daily"];
+    static readonly string[] Kinds = ["Sale","Intake","Ready","Pickup","Payment","Edit","Cancel","Trade","Daily"];
 
     [HttpGet("log")]
     public async Task<IActionResult> Log([FromQuery] string? search, [FromQuery] string? kind,
@@ -87,6 +87,12 @@ public sealed partial class StaffBotController
             if (!DailyReport.ValidTime(options.DailyTime)) return BadRequest(new { message = "Kiểm tra giờ báo cáo." });
             var sample = new DailyReport(DailyReport.Day(now), options.DailyTime, 12900000, 10700000, 4600000, 7, 5, 4);
             return Ok(new { text = sample.Render(options.Money) });
+        }
+        if (kind == "Edit")
+        {
+            var sample = new BotSnapshot(Guid.Empty, kind, "SC-MẪU", "Nhân viên mẫu", null, null,
+                now.AddDays(-1), now, null, 2530000, 0, 500000, 300000, [], [], [], 0, Edit: EditCategory.Payment);
+            return Ok(new { text = sample.Render(options) });
         }
         var demo = new BotSnapshot(Guid.Empty, kind, "PHIẾU MẪU", "Nhân viên mẫu", "Khách mẫu", "0900000000",
             now.AddDays(-1), now, now.AddDays(2), 900000, 0, 600000, kind is "Payment" or "Pickup" ? 200000 : 0,

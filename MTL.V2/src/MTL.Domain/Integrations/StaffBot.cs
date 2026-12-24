@@ -5,12 +5,12 @@ public sealed record BotOptions(
     bool Payment = true, bool Cancel = true, bool Trade = true,
     bool Customer = false, bool Phone = false, bool Mask = true, bool Products = true,
     bool Services = true, bool Money = true, bool Sources = true, bool Staff = true, bool Link = true,
-    bool Daily = false, string DailyTime = "21:00", DateOnly? DailyFrom = null)
+    bool Daily = false, string DailyTime = "21:00", DateOnly? DailyFrom = null, bool Edit = true)
 {
     public bool Allows(string kind) => kind switch
     {
         "Sale" => Sale, "Intake" => Intake, "Ready" => Ready, "Pickup" => Pickup,
-        "Payment" => Payment, "Cancel" => Cancel, "Trade" => Trade, "Daily" => Daily, _ => false
+        "Payment" => Payment, "Cancel" => Cancel, "Trade" => Trade, "Daily" => Daily, "Edit" => Edit, _ => false
     };
 }
 

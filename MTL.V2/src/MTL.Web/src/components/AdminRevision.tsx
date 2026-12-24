@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useRef, useState} from 'react'
 import {api} from '../lib/api'
 import {repairStatusLabel} from './repairLabels'
 import {awaitsPickup} from '../lib/invoiceStatus'
@@ -28,6 +28,7 @@ export function AdminRevision({invoice,close,done,pickup,cancelRepair,saleWorkfl
   const machine=machines[index]
   const [stage,select]=useState('keep')
   const [busy,wait]=useState(false)
+  const request=useRef<{payload:string;key:string}|null>(null)
   const [error,fail]=useState('')
   const repair=invoice.type==='Repair'
   const posted=repair?['Delivered','Returned'].includes(invoice.repairStatus??''):invoice.salesOrderStatus==='Delivered'
@@ -56,13 +57,17 @@ export function AdminRevision({invoice,close,done,pickup,cancelRepair,saleWorkfl
       if(reopening&&!confirm('Mở lại phiếu và đảo doanh thu, hoàn kho hàng đã xuất? Tiền đã thu vẫn giữ trên phiếu.'))return
       wait(true)
       try{
-        const result=await api.put<SalesInvoiceDetails>('/api/sales/'+invoice.id+'/admin-revision',{
+        const body={
+          reason:read('reason').trim() || null,
           token:invoice.concurrencyToken,machineId:machine?.id,stage,
           invoiceDate:utc(read('date'),invoice.invoiceDateUtc),expected:utc(read('expected'),invoice.expectedReturnAtUtc),
           received:utc(read('received'),machine?.receivedAtUtc),started:utc(read('started'),startValue),
           completed:utc(read('completed'),finishValue),delivered:utc(read('delivered'),delivery),
           notes:read('notes'),printNotes:read('printNotes')
-        },{idempotencyKey:crypto.randomUUID()})
+        }
+        const payload=JSON.stringify(body)
+        if(request.current?.payload!==payload)request.current={payload,key:crypto.randomUUID()}
+        const result=await api.put<SalesInvoiceDetails>('/api/sales/'+invoice.id+'/admin-revision',body,{idempotencyKey:request.current.key})
         done(result)
       }catch(err){fail((err as Error).message);wait(false)}
     }}>
@@ -104,6 +109,8 @@ export function AdminRevision({invoice,close,done,pickup,cancelRepair,saleWorkfl
         {stage==='keep'&&delivery&&time('delivered',repair?'Khách nhận máy':'Giao hàng',delivery,true)}
         <label className="wide">Nội dung nội bộ<textarea name="notes" maxLength={2000} defaultValue={invoice.notes??''}/></label>
         <label className="wide">Ghi chú trên phiếu in<textarea name="printNotes" maxLength={2000} defaultValue={invoice.printNotes??''}/></label>
+        {!workflow&&<label className="wide">Lý do điều chỉnh{reopening ? ' *' : ''}<input name="reason" maxLength={400}
+          placeholder="Ghi lý do để đối chiếu lịch sử" required={reopening} pattern={reopening ? '.*\\S.*' : undefined}/></label>}
         {reopening&&<strong className="wide">Mở lại sẽ đảo doanh thu và hoàn kho cả phiếu. Khoản đã thu được giữ nguyên.</strong>}
         {error&&<div className="form-alert wide" role="alert">{error}</div>}
         <button className="secondary-button" type="button" onClick={close}>Đóng</button>

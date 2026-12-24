@@ -42,6 +42,9 @@ type Props = {
   invoiceDate: string; due: string; issuer: string; dates: ReactNode
   notes: string; internalNote: string; printNotes: string; notesFields: ReactNode
   payment: ReactNode; paymentMode: string; products: ReactNode; promotions: ReactNode
+  paymentSummary?: ReactNode; paymentError?: string
+  savedPayment?: (canPost: boolean) => ReactNode
+  adminRevision?: () => void
   lines: { key: string; productId?:string; name: string; quantity: number; unitPrice: number; discountAmount: number }[]
   discounts: {key: string; name: string; amount: number; voucherCode?: string}[]
   subtotal: number; total: number; paid: number; outstanding: number
@@ -51,7 +54,8 @@ type Props = {
   onClose: () => void; onFinish: (invoice: SalesInvoiceDetails, action:'view' | 'close') => void
 }
 
-const titles = ['Khách hàng', 'Thông tin máy', 'Dịch vụ dự kiến', 'Sản phẩm & ưu đãi', 'Ảnh khi nhận máy']
+const titles = ['Khách hàng', 'Thông tin máy', 'Dịch vụ dự kiến', 'Sản phẩm & ưu đãi', 'Ảnh khi nhận máy', 'Khách hàng thanh toán']
+const paymentStep = titles.length
 const date = (value: string) => value.split('T')[0]!.split('-').reverse().join('/')
 const money = (v: number) => currency.format(v)
 const message = (e: unknown) => e instanceof Error ? e.message : 'Không thể kết nối. Vui lòng thử lại.'
@@ -102,7 +106,7 @@ function MachineFields({ d, p }: { d: Device; p: Props }) {
   </>
 }
 
-function Totals({p}: {p: Props}) {
+function Totals({p, showBalance = true}: {p: Props; showBalance?: boolean}) {
   const old = p.original
   if (!old && !p.subtotal && !p.lines.length && !p.devices.some(d => d.services.length))
     return <strong className="ri-quote">Chưa báo giá</strong>
@@ -113,8 +117,12 @@ function Totals({p}: {p: Props}) {
     {!!old?.taxAmount && <div>Thuế<b>{money(old.taxAmount)}</b></div>}
     <div>Khách cần trả<b>{money(p.total)}</b></div>
     {old && old.totalAmount !== p.total && <div>So với phiếu đã lưu<b>{p.total > old.totalAmount ? '+' : ''}{money(p.total - old.totalAmount)}</b></div>}
-    {p.paid > 0 && <><div>{old ? 'Đã thu' : p.paymentMode === 'Deposit' ? 'Nhận cọc' : 'Thu lần này'}<b>{money(p.paid)}</b></div>
-      <div>Còn phải thu<b>{money(p.outstanding)}</b></div></>}
+    {showBalance && <>
+    <div>{old ? 'Đã thu' : p.paymentMode === 'Deposit' ? 'Nhận cọc' : 'Thu lần này'}<b>{money(p.paid)}</b></div>
+    {p.paid > p.total
+      ? <div className="ri-warning">Thu dư · Chưa hoàn<b>{money(p.paid - p.total)}</b></div>
+      : <div>Còn phải thu<b>{money(p.outstanding)}</b></div>}
+    </>}
   </div>
 }
 
@@ -133,7 +141,9 @@ function Review({p, photos, edit, changes, zoom}: {
 }) {
   function title(n:number, label:string, key?:string, action='Sửa') {
     const frozen = key && p.lockedMachines.includes(key)
-    const enabled = !p.readOnly && (n === 1 || n === 2 && !key ? true : !frozen && !p.quoteLocked)
+    // Collection is a separate operation. The saved-payment panel enforces its own permissions.
+    const enabled = n === paymentStep ? !p.original || !!p.savedPayment
+      : !p.readOnly && (n === 1 || n === 2 && !key ? true : !frozen && !p.quoteLocked)
     return <div className="ri-row">
       <strong>{label}{p.original && changes[n-1] && <small className="ri-modified">Đã sửa</small>}</strong>
       {enabled && <button onClick={() => edit(n,key)}>{action}</button>}
@@ -181,7 +191,11 @@ function Review({p, photos, edit, changes, zoom}: {
           <button key={photo.id} onClick={() => zoom(photo.image)}><img src={photo.image} alt={'Ảnh ' + d.deviceModel}/></button>)}</div>
       </div>)}
     </section>
-    <Totals p={p}/>
+    <section className="ri-payment-review">
+      {title(paymentStep, paymentStep + ' · Khách hàng thanh toán', undefined, p.original ? 'Mở' : 'Sửa')}
+      {!p.original && (p.paymentSummary ?? <p>{!p.paid ? 'Thanh toán sau' : p.outstanding ? 'Trả trước một phần' : 'Thanh toán đủ'}</p>)}
+      <Totals p={p}/>
+    </section>
   </>
 }
 
@@ -191,7 +205,7 @@ export function RepairIntake(p: Props) {
   const updating = !!p.original
   const [voiceInvoice,voiceSaved]=useState<SalesInvoiceDetails>()
   const [voice,toggleVoice]=useState(!updating && p.startVoice)
-  const [step, setStep] = useState(updating ? 5 : 1)
+  const [step, setStep] = useState(updating ? paymentStep : 1)
   const [review, setReview] = useState(updating)
   const [initial] = useState(() => groups(p,p.initialPhotos))
   const restoreGroup = useRef<(() => void) | null>(null)
@@ -222,14 +236,15 @@ export function RepairIntake(p: Props) {
   const waiting = busy || p.voucherBusy
   const frozen = p.quoteLocked || p.lockedMachines.includes(current.key)
   const changes = groups(p,photos).map((value,i) => value !== initial[i])
-  const validation = p.validate()
+  const paymentIssue = updating ? '' : p.paymentError ?? ''
+  const validation = paymentIssue || p.validate()
   const invalid = validation || (p.pendingLine || p.pendingOffer ? 'Hãy hoàn tất dòng đang nhập ở bước 4.' : '')
   const files = uploadsFor(p.devices, photos)
   const hasItems = !!(p.lines.length || p.discounts.length)
   const hasOffers = p.discounts.length > 0
   const voucherNotice = !updating && p.discounts.some(d => d.voucherCode)
     ? 'Khi đổi số tiền hoặc giỏ hàng, cần nhập lại voucher ở bước 4.' : ''
-  const voiceAvailable=!updating && p.voiceAllowed && step===1 && !hasItems && !files.length && p.devices.length===1 &&
+  const voiceAvailable=!updating && p.voiceAllowed && step===1 && p.paymentMode==='PayLater' && !hasItems && !files.length && p.devices.length===1 &&
     !current.deviceModel && !current.serialNumber && !current.customerRequest && !current.deviceCondition &&
     !accessoryText(current) && !requestText(current) && !current.services.length && !p.notes && !p.printNotes && !p.paid && !p.pendingLine && !p.pendingOffer
   const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
@@ -263,10 +278,10 @@ export function RepairIntake(p: Props) {
     if (cancel) restoreGroup.current?.()
     restoreGroup.current = null
     setError(''); setEditing(false); setReview(true)
-    if (!updating) setStep(5)
+    if (!updating) setStep(paymentStep)
   }
   function editGroup(n:number, key?:string) {
-    restoreGroup.current = () => {
+    restoreGroup.current = updating && n === paymentStep ? null : () => {
       p.restore(); setPhotos(photos); setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name)
     }
     setEditing(true); expand(n === 2 && !key); visit(n,key)
@@ -338,7 +353,8 @@ export function RepairIntake(p: Props) {
 
   function next() {
     if (waiting) return
-    if (step === 2 || editing || step === 5) {
+    if (step === paymentStep && updating) return summary()
+    if (step === 2 || editing || step === paymentStep) {
       const problem = machineError(p.devices, p.invoiceDate, p.due || (updating && !p.original?.expectedReturnAtUtc ? p.invoiceDate : ''))
       if (problem) {
         visit(2,problem.key)
@@ -347,14 +363,15 @@ export function RepairIntake(p: Props) {
         return
       }
     }
-    if (step === 4 || editing || step === 5) {
+    if (step === 4 || editing || step === paymentStep) {
       if (p.pendingLine || p.pendingOffer || p.lines.some(l => !Number.isInteger(l.quantity) || l.quantity < 1)) {
         visit(4)
         setError('Kiểm tra số lượng, thêm dòng đang nhập hoặc xóa nội dung chưa áp dụng.')
         return
       }
     }
-    if (!editing && step < 5) { visit(step + 1); return }
+    if (!editing && step < paymentStep) { visit(step + 1); return }
+    if (paymentIssue) { visit(paymentStep); return }
     if (!updating && validation) { visit(2); expand(true); setError(validation); return }
     summary()
   }
@@ -372,7 +389,7 @@ export function RepairIntake(p: Props) {
   }
   async function submit(withPrint: boolean) {
     if (lock.current || waiting || saved) return
-    const issue = p.validate()
+    const issue = paymentIssue || p.validate()
     if (!pending.current && issue) return setError(issue)
     lock.current = true
     setBusy(true)
@@ -438,16 +455,17 @@ export function RepairIntake(p: Props) {
     </button>)}
   </section>
   const overlay = !!question || !!zoom || review || printing || picker
-  const action = editing ? 'Xong' : step === 5 ? 'Xem phiếu' : 'Tiếp tục'
+  const savedPaymentStep = step === paymentStep && updating
+  const action = savedPaymentStep ? 'Về phiếu' : editing ? 'Xong' : step === paymentStep ? 'Xem phiếu' : 'Tiếp tục'
   return createPortal(<>
     <div ref={root} tabIndex={-1} className="ri-root no-print" role="dialog" aria-modal="true" aria-label="Phiếu tiếp nhận" onChangeCapture={() => mark(true)}>
       <div className="ri-frame" inert={overlay}>
         <header className="ri-head">
           {!saved && <button aria-label="Quay lại" disabled={waiting} onClick={back}><ArrowLeft/></button>}
           <h1>{saved ? 'Phiếu tiếp nhận' : voiceAvailable && voice ? 'Tiếp nhận nhanh' : titles[step-1]}</h1>
-          {!saved && <span>Bước {step}/5</span>}
+          {!saved && <span>Bước {step}/{titles.length}</span>}
           <button aria-label="Đóng phiếu" disabled={waiting} onClick={close}><X/></button>
-          {!saved && <progress max={5} value={step} aria-label="Tiến trình tiếp nhận"/>}
+          {!saved && <progress max={titles.length} value={step} aria-label="Tiến trình tiếp nhận"/>}
         </header>
         <div className="ri-scroll" ref={scroll} inert={waiting}>
           <div className="ri-content" key={saved?.id ?? step}>
@@ -455,6 +473,7 @@ export function RepairIntake(p: Props) {
             <ClipboardCheck size={40}/>
             <h2>Đã lưu phiếu {saved.number}</h2>
             <p>{saved.customerName} · {p.devices.length} máy</p>
+            <p>Đã thu {money(saved.paidAmount)} · Còn phải thu {money(saved.outstandingAmount)}</p>
             {busy ? <p role="status">Đang gửi ảnh…</p> : failed.length > 0 ? <>
               <p role="alert">Chưa gửi được {failed.length} ảnh. Phiếu đã lưu, không cần lập lại.</p>
               {failed.map(f => <div className="ri-row" key={f.id}>
@@ -522,10 +541,6 @@ export function RepairIntake(p: Props) {
               {expanded && <>
                 <small>{p.original?.number ?? 'Mã tự sinh khi lưu'} · {p.issuer}</small>
                 {!p.notesOnly && p.dates}{p.notesFields}
-                {p.payment && <details open={p.paymentMode !== 'PayLater' || undefined}>
-                  <summary>Đặt cọc & thanh toán<ChevronDown size={17}/></summary>
-                  {p.payment}
-                </details>}
               </>}
             </section>
           </>}
@@ -562,17 +577,30 @@ export function RepairIntake(p: Props) {
           </>}
           {step === 5 && <>{chooser}{frozen ? <p>Máy đã khóa ảnh.</p> : <IntakePhotos key={current.key} photos={photos[current.key] ?? []} busy={setBusy}
             zoom={setZoom} error={setError} change={list => setPhotos({...photos,[current.key]:list})}/>}</>}
+          {step === paymentStep && !review && <>
+            <section className="ri-card ri-balance" aria-live="polite">
+              <Totals p={p} showBalance={!updating || !p.savedPayment || changed}/>
+              {updating && changed && <p className="ri-warning">Về phiếu và lưu thay đổi trước khi ghi nhận tiền.</p>}
+            </section>
+            {updating ? p.savedPayment?.(!changed && !waiting && !unknown)
+              : <section className="ri-card ri-checkout">
+                  {p.total <= 0 && <p>Chưa có số tiền cần thu. Có thể lưu phiếu và thu tiền sau khi báo giá.</p>}
+                  {(p.total > 0 || p.paymentMode !== 'PayLater') && p.payment}
+                  <small>Khoản thu chỉ được ghi nhận khi lưu phiếu.</small>
+                </section>}
+          </>}
           </>}
           </div>
         </div>
         {!saved && <footer className="ri-foot">
           {step === 1 && <div ref={setCustomerFooter}/>}
           {error && <p role="alert">{error}</p>}
+          {step === paymentStep && paymentIssue && <p role="alert">{paymentIssue}</p>}
           {busy && <p role="status">Đang xử lý…</p>}
           {step === 1 && editing && <button onClick={() => summary(true)} disabled={waiting}>Hủy</button>}
           {step > 1 && <div>
-            {editing && <button disabled={waiting} onClick={() => summary(true)}>Hủy</button>}
-            <button className="ri-primary" disabled={waiting} onClick={next}>{action}<ChevronRight size={18}/></button>
+            {editing && !savedPaymentStep && <button disabled={waiting} onClick={() => summary(true)}>Hủy</button>}
+            <button className="ri-primary" disabled={waiting || (step === paymentStep && !!paymentIssue)} onClick={next}>{action}<ChevronRight size={18}/></button>
           </div>}
         </footer>}
       </div>
@@ -582,21 +610,25 @@ export function RepairIntake(p: Props) {
       {review && <div className={'ri-overlay' + (updating ? ' ri-edit' : '')}>
         <div className="ri-sheet" tabIndex={-1} role="dialog" aria-modal="true" aria-label={updating ? 'Sửa phiếu' : 'Xác nhận tiếp nhận'}>
           <div className="ri-row"><h2>{p.original ? (p.readOnly ? 'Xem phiếu ' : 'Sửa phiếu ') + p.original.number : 'Xác nhận tiếp nhận'}</h2>
-            <button disabled={waiting} aria-label={updating ? 'Đóng bản sửa' : 'Quay lại ảnh'} onClick={back}><X/></button></div>
+            <button disabled={waiting} aria-label={updating ? 'Đóng bản sửa' : 'Quay lại thanh toán'} onClick={back}><X/></button></div>
           <div className="ri-review" inert={waiting || unknown}>
+            {updating && p.adminRevision && <>
+              <button type="button" className="ri-outline" disabled={changed} onClick={p.adminRevision}>Điều chỉnh quản trị</button>
+              {changed && <small>Lưu thay đổi trước khi điều chỉnh quản trị.</small>}
+            </>}
             {updating && <details className="ri-extra"><summary>Thông tin khách & thao tác khác<ChevronDown size={17}/></summary>{p.extra(changed)}</details>}
             <Review p={p} photos={photos} changes={changes} zoom={setZoom} edit={editGroup}/>
           </div>
           <footer className="ri-foot">
             {error && <p role="alert">{error}</p>}
             {waiting && <p role="status">Đang lưu phiếu…</p>}
-            {updating && changed && invalid && <p role="alert">{invalid}</p>}
+            {!unknown && (!updating || changed) && invalid && <p role="alert">{invalid}</p>}
             {updating ? <div>
-              {!p.readOnly && !p.notesOnly && <button disabled={waiting} onClick={() => {setEditing(false); visit(1)}}>Duyệt 5 bước</button>}
+              {!p.readOnly && !p.notesOnly && <button disabled={waiting} onClick={() => {setEditing(false); visit(1)}}>Duyệt {titles.length} bước</button>}
               {!p.readOnly && <button className="ri-primary" disabled={waiting || !changed || !!invalid} onClick={() => void submit(false)}>Lưu thay đổi</button>}
             </div> : <><div>{unknown ? <button className="ri-primary" disabled={waiting} onClick={() => void submit(false)}>Kiểm tra và thử lại</button> : <>
-              <button disabled={waiting} onClick={() => void submit(false)}>Chỉ lưu</button>
-              <button className="ri-primary" disabled={waiting} onClick={() => void submit(true)}><Printer size={18}/>Lưu & in phiếu</button>
+              <button disabled={waiting || !!invalid} onClick={() => void submit(false)}>Chỉ lưu</button>
+              <button className="ri-primary" disabled={waiting || !!invalid} onClick={() => void submit(true)}><Printer size={18}/>Lưu & in phiếu</button>
             </>}</div></>}
           </footer>
         </div>

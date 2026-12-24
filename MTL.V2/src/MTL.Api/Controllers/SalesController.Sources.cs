@@ -37,14 +37,13 @@ public sealed partial class SalesController
                 (manager || (x.ConfirmedByUserId == currentUser.UserId && x.PaidAtUtc >= start && x.PaidAtUtc < end)));
     }
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = SalesController.InvoiceEditPolicy)]
     [HttpGet("{id:guid}/sources")]
     public async Task<IActionResult> Sources(Guid id, CancellationToken ct)
     {
         if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
         var invoice = await db.SalesInvoices.AsNoTracking()
-            .Where(x => x.Id == id && x.CompanyId == currentUser.CompanyId)
-            .Select(x => new { x.ConcurrencyToken, x.TotalAmount }).SingleOrDefaultAsync(ct);
+            .SingleOrDefaultAsync(x => x.Id == id && x.CompanyId == currentUser.CompanyId, ct);
         if (invoice == null) return NotFound();
         var state = await financialPayments.GetSalesAsync(id, ct);
         var receipts = await Receipts(id).OrderByDescending(x => x.PaidAtUtc)
@@ -53,16 +52,18 @@ public sealed partial class SalesController
             x.Currency == "VND" && (x.AccountType == FinancialAccountType.Cash || x.AccountType == FinancialAccountType.Bank))
             .OrderBy(x => x.DisplayOrder).Select(x => new { x.Id, x.Name, x.BankName, x.AccountNumber,
                 cash = x.AccountType == FinancialAccountType.Cash }).ToListAsync(ct);
-        return Ok(new { receipts, accounts, invoiceVersion = invoice.ConcurrencyToken, invoice.TotalAmount, paidAmount = state.SettledAmount });
+        return Ok(new { receipts, accounts, invoiceVersion = invoice.ConcurrencyToken, totalAmount = await NetTotalAsync(invoice, ct), paidAmount = state.SettledAmount });
     }
 
-    [Authorize(Policy = Permissions.SalesManage)]
+    [Authorize(Policy = SalesController.InvoiceEditPolicy)]
     [HttpPost("{id:guid}/sources")]
     public async Task<IActionResult> ChangeSource(Guid id, SourceChange request,
         [FromServices] IPaymentAdjustmentService adjustments, [FromServices] IPaymentService payments, CancellationToken ct)
     {
         if (!User.IsInRole(SystemRoles.Administrator)) return Forbid();
         if (currentUser.UserId is not Guid actor || currentUser.CompanyId is not Guid company) return Forbid();
+        if (!financialPayments.IsFinancialCoreWriter)
+            return Conflict(new { message = "Chỉ điều chỉnh khoản thu trên Financial Core." });
         if (request.Key == Guid.Empty || string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 500)
             return BadRequest("Vui lòng nhập lý do điều chỉnh.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -76,6 +77,8 @@ public sealed partial class SalesController
                     .FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
                     .SingleOrDefaultAsync(x => x.CompanyId == company, ct);
                 if (invoice == null) return NotFound();
+                if (BlocksReceipt(invoice) || await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct))
+                    return Conflict(new { message = "Trạng thái phiếu không cho phép điều chỉnh khoản thu." });
                 if (request.Changes != null && request.InvoiceVersion != invoice.ConcurrencyToken)
                     return Conflict(new { message = "Phiếu đã thay đổi. Đóng và mở lại để xem khoản thu mới nhất." });
 
@@ -99,7 +102,8 @@ public sealed partial class SalesController
                 var before = await financialPayments.GetSalesAsync(id, ct);
                 decimal Delta(ReceiptChange change) => change.Parts.Sum(p => p.Amount) - receipts[change.PaymentId].Amount;
                 var expected = before.SettledAmount + changes.Sum(Delta);
-                if (expected < 0 || expected > invoice.TotalAmount)
+                var net = await NetTotalAsync(invoice, ct);
+                if (expected < 0 || expected > net)
                     return Conflict(new { message = "Tổng thực nhận sau điều chỉnh phải nằm trong giá trị hóa đơn." });
 
                 var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { id, actor, request })));
@@ -129,10 +133,12 @@ public sealed partial class SalesController
                     return Conflict(new { message = "Tổng thu chưa khớp. Vui lòng tải lại hóa đơn." });
                 invoice.PaidAmount = state.SettledAmount;
                 if (invoice.Status is not (InvoiceStatus.Cancelled or InvoiceStatus.Refunded))
-                    invoice.Status = ResolveStatus(invoice.TotalAmount, state.SettledAmount);
+                    invoice.Status = ResolveStatus(net, state.SettledAmount);
                 invoice.ConcurrencyToken = Guid.NewGuid();
                 await db.SaveChangesAsync(ct);
                 await financialPayments.CompleteDocumentRequestAsync(claim.Id, id, ct);
+                if (bot != null)
+                    await bot.Edited(invoice, claim.Id.ToString(), StaffBot.EditCategory.Payment, ct, before.SettledAmount);
             }
             await tx.CommitAsync(ct);
             return Ok(new { id });
