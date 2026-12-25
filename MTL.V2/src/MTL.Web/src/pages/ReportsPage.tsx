@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { ExecutiveReport } from '../components/ExecutiveReport'
 import '../executive.css'
 import { currency, formatDateTime } from '../lib/displayFormat'
@@ -260,7 +261,7 @@ export function ReportsPage({mobile=false}:{mobile?:boolean}={}) {
           <table className="data-table report-table">
             <thead><tr><th>Ngày lập</th><th>Hóa đơn</th><th>Khách hàng</th><th>Nghiệp vụ</th><th>Nguồn tiền</th><th className="money-head">Tổng tiền</th><th className="money-head">Thực thu</th><th className="money-head">Còn lại</th><th>Người lập</th></tr></thead>
             <tbody>
-              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td>{hasPermission('sales.read')?<a href={'/sales?invoice='+encodeURIComponent(invoice.number)}>{invoice.number}</a>:invoice.number}</td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
+              {report?.invoices.map((invoice) => <tr key={invoice.id}><td className="date-cell">{formatDateTime(invoice.invoiceDateUtc)}</td><td>{hasPermission('sales.read')?<Link to={'/sales?invoice='+encodeURIComponent(invoice.number)}>{invoice.number}</Link>:invoice.number}</td><td>{invoice.customerName}</td><td><span className={`report-type-tag ${invoice.type === 'Repair' ? 'is-repair' : 'is-sale'}`}>{invoice.type === 'Repair' ? 'Sửa chữa' : 'Bán sản phẩm'}</span></td><td>{invoice.paymentSource}</td><td className="money">{currency.format(invoice.totalAmount)}</td><td className="money report-collected-money">{currency.format(invoice.collectedAmount)}</td><td className="money">{currency.format(invoice.outstandingAmount)}</td><td>{invoice.createdByName}</td></tr>)}
               {!reportQuery.isLoading && report?.invoices.length === 0 && <tr><td colSpan={9} className="empty-cell"><BarChart3 size={22} /> Chưa có hóa đơn phù hợp trong khoảng thời gian này.</td></tr>}
             </tbody>
           </table>

@@ -1,3 +1,4 @@
+import { usePhoneLayout } from './layout'
 import { useWizardBack } from './useWizardBack'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -22,7 +23,7 @@ import './repairIntake.css'
 type Device = RepairDeviceDraft
 type Props = {
   cardProps:React.ComponentProps<typeof CustomerCard>
-  voiceAllowed:boolean; startVoice:boolean; setDue:(value:string)=>void
+  voiceAllowed:boolean; startVoice?:string; setDue:(value:string)=>void
   original?: SalesInvoiceDetails; initialPhotos: Photos
   quoteLocked: boolean; lockedMachines:string[]; canAddMachine:boolean
   canChangeCustomer:boolean; canSearch:boolean; readOnly:boolean; notesOnly:boolean
@@ -204,7 +205,7 @@ type Question = { text: string; detail: string; accept: string; action: () => vo
 export function RepairIntake(p: Props) {
   const updating = !!p.original
   const [voiceInvoice,voiceSaved]=useState<SalesInvoiceDetails>()
-  const [voice,toggleVoice]=useState(!updating && p.startVoice)
+  const [voice,toggleVoice]=useState(!updating && !!p.startVoice)
   const [step, setStep] = useState(updating ? paymentStep : 1)
   const [review, setReview] = useState(updating)
   const [initial] = useState(() => groups(p,p.initialPhotos))
@@ -248,6 +249,11 @@ export function RepairIntake(p: Props) {
     !current.deviceModel && !current.serialNumber && !current.customerRequest && !current.deviceCondition &&
     !accessoryText(current) && !requestText(current) && !current.services.length && !p.notes && !p.printNotes && !p.paid && !p.pendingLine && !p.pendingOffer
   const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
+
+  const wide = !usePhoneLayout() && !editing && !saved && !review && !(voiceAvailable && voice)
+  const show = (n:number) => step === n || wide
+  const contactReady = Boolean(p.customer.phone && p.customer.name && phone === p.customer.phone && !changing)
+  const direct = wide && step !== 1 && contactReady
 
   function visit(value: number, key?: string) {
     setStep(value)
@@ -314,7 +320,7 @@ export function RepairIntake(p: Props) {
   }
 
   // A single same-route history entry consumes Back without remounting the sales page.
-  useWizardBack(root, back)
+  useWizardBack(root, back, saved ? !!failed.length : changed || unknown || waiting)
   useEffect(() => {
     const dialog = root.current?.querySelector<HTMLElement>('.ri-overlay:last-child [role=dialog]')
     ;(dialog ?? root.current)?.focus({preventScroll:true})
@@ -336,7 +342,7 @@ export function RepairIntake(p: Props) {
         try {
           if (different && hasOffers) await p.recheckOffers()
           p.selectCustomer(value)
-          setPhone(value.phone!)
+          changeCustomer(false); setPhone(value.phone!)
           setName(value.id ? '' : value.fullName)
           if (different) mark(true)
           if (editing) summary()
@@ -353,8 +359,9 @@ export function RepairIntake(p: Props) {
 
   function next() {
     if (waiting) return
+    if (direct && updating) return summary()
     if (step === paymentStep && updating) return summary()
-    if (step === 2 || editing || step === paymentStep) {
+    if (direct || step === 2 || editing || step === paymentStep) {
       const problem = machineError(p.devices, p.invoiceDate, p.due || (updating && !p.original?.expectedReturnAtUtc ? p.invoiceDate : ''))
       if (problem) {
         visit(2,problem.key)
@@ -363,14 +370,14 @@ export function RepairIntake(p: Props) {
         return
       }
     }
-    if (step === 4 || editing || step === paymentStep) {
+    if (direct || step === 4 || editing || step === paymentStep) {
       if (p.pendingLine || p.pendingOffer || p.lines.some(l => !Number.isInteger(l.quantity) || l.quantity < 1)) {
         visit(4)
         setError('Kiểm tra số lượng, thêm dòng đang nhập hoặc xóa nội dung chưa áp dụng.')
         return
       }
     }
-    if (!editing && step < paymentStep) { visit(step + 1); return }
+    if (!direct && !editing && step < paymentStep) { visit(step + 1); return }
     if (paymentIssue) { visit(paymentStep); return }
     if (!updating && validation) { visit(2); expand(true); setError(validation); return }
     summary()
@@ -448,27 +455,27 @@ export function RepairIntake(p: Props) {
     } finally { setBusy(false); lock.current = false }
   }
 
-  const chooser = <section className="ri-card ri-switch">
+  const chooser = (service:boolean) => <section className="ri-card ri-switch">
     {p.devices.map((d,i) => <button aria-pressed={current.key === d.key} key={d.key} onClick={() => { setActive(d.key); setError('') }}>
       <Laptop size={19}/><strong>{p.devices.length > 1 && (i+1) + ' · '}{d.deviceModel}</strong>
-      <span>{step === 3 ? d.services.length + ' mục' : (photos[d.key]?.length ?? 0) + ' ảnh'}</span>
+      <span>{service ? d.services.length + ' mục' : (photos[d.key]?.length ?? 0) + ' ảnh'}</span>
     </button>)}
   </section>
   const overlay = !!question || !!zoom || review || printing || picker
   const savedPaymentStep = step === paymentStep && updating
   const action = savedPaymentStep ? 'Về phiếu' : editing ? 'Xong' : step === paymentStep ? 'Xem phiếu' : 'Tiếp tục'
   return createPortal(<>
-    <div ref={root} tabIndex={-1} className="ri-root no-print" role="dialog" aria-modal="true" aria-label="Phiếu tiếp nhận" onChangeCapture={() => mark(true)}>
+    <div ref={root} tabIndex={-1} data-wide={wide || undefined} className="ri-root ri-adaptive no-print"  role="dialog" aria-modal="true" aria-label="Phiếu tiếp nhận" onChangeCapture={() => mark(true)}>
       <div className="ri-frame" inert={overlay}>
         <header className="ri-head">
           {!saved && <button aria-label="Quay lại" disabled={waiting} onClick={back}><ArrowLeft/></button>}
-          <h1>{saved ? 'Phiếu tiếp nhận' : voiceAvailable && voice ? 'Tiếp nhận nhanh' : titles[step-1]}</h1>
+          <h1>{saved ? 'Phiếu tiếp nhận' : voiceAvailable && voice ? 'Tiếp nhận nhanh' : wide ? (p.original?.number ?? 'Tiếp nhận sửa chữa') : titles[step-1]}</h1>
           {!saved && <span>Bước {step}/{titles.length}</span>}
           <button aria-label="Đóng phiếu" disabled={waiting} onClick={close}><X/></button>
           {!saved && <progress max={titles.length} value={step} aria-label="Tiến trình tiếp nhận"/>}
         </header>
         <div className="ri-scroll" ref={scroll} inert={waiting}>
-          <div className="ri-content" key={saved?.id ?? step}>
+          <div className="ri-content" key={saved?.id}>
           {saved ? <section className="ri-card ri-done">
             <ClipboardCheck size={40}/>
             <h2>Đã lưu phiếu {saved.number}</h2>
@@ -488,6 +495,8 @@ export function RepairIntake(p: Props) {
             <button className="ri-outline" disabled={busy} onClick={() => print(true)}><Printer size={18}/> In lại</button>
             <button className="ri-primary" disabled={busy} onClick={() => finish('view')}>Xem phiếu</button>
           </section> : <>
+          <div className="ri-left">
+          <div className="ri-stage"><h2>Khách hàng</h2>
           {(step>1 || (step===1&&!changing&&p.customer.id)) && <CustomerCard {...p.cardProps} source="repair"
             save={(row,old)=>{p.cardProps.save(row,old);setPhone(row.phone??'')}}
             change={p.canChangeCustomer?()=>{visit(1);changeCustomer(true);setPhone('');setName('')}:undefined}/>}
@@ -495,9 +504,9 @@ export function RepairIntake(p: Props) {
             <button className="ri-primary" onClick={() => editing ? summary() : visit(2)}>{editing ? 'Xong' : 'Tiếp tục'}</button>
           </section>}
           {step === 1 && (!updating || changing) && p.customer.phone && phone !== p.customer.phone && <button className="ri-outline" onClick={() => {
-            setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name); if (editing) summary(true); else visit(2)
+            changeCustomer(false); setPhone(p.customer.phone); setName(p.customer.id ? '' : p.customer.name); if (editing) summary(true); else visit(2)
           }}>Giữ khách hiện tại · {p.customer.name}</button>}
-          {voiceAvailable && <VoicePanel phone={phone} open={voice} toggle={toggleVoice}
+          {voiceAvailable && <VoicePanel link={p.startVoice} phone={phone} open={voice} toggle={toggleVoice}
             saved={voiceSaved} finish={async id=>p.onFinish(await api.get<SalesInvoiceDetails>('/api/sales/'+id),'view')}
             apply={async d=>{
               const value:Selected=d.customerId?await api.post<CustomerLookup>('/api/customers/lookup',{phone:d.phone,customerId:d.customerId}):{phone:d.phone,fullName:d.name}
@@ -512,7 +521,8 @@ export function RepairIntake(p: Props) {
             }}/>}
           {step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
             setPhone={s => { setPhone(s); setError(''); if (p.customer.id) setName('') }}/>}
-          {step === 2 && <>
+          </div>
+          {show(2) && <div className="ri-stage"><h2>Thông tin máy</h2>
             {p.devices.map((d,i) => d.key !== current.key
               ? <button key={d.key} className="ri-card ri-collapsed" onClick={() => setActive(d.key)}>
                 <Laptop size={20}/><strong>Máy {i+1} · {d.deviceModel || 'Chưa nhập model'}</strong><ChevronRight size={18}/>
@@ -543,8 +553,10 @@ export function RepairIntake(p: Props) {
                 {!p.notesOnly && p.dates}{p.notesFields}
               </>}
             </section>
-          </>}
-          {step === 3 && <>{chooser}
+          </div>}
+          </div>
+          <div className="ri-center">
+          {show(3) && <div className="ri-stage"><h2>Dịch vụ dự kiến</h2>{chooser(true)}
             {frozen ? <p>Máy đã khóa dịch vụ.</p> : <section className="ri-card">
               <strong>Loại dịch vụ dự kiến</strong>
               {p.services.isLoading && <p>Đang tải dịch vụ…</p>}
@@ -563,8 +575,8 @@ export function RepairIntake(p: Props) {
             </section>}
             {p.internalNote && <section className="ri-card"><strong>Ghi chú nội bộ</strong>
               <p style={{ whiteSpace:'pre-line' }}>{p.internalNote}</p></section>}
-          </>}
-          {step === 4 && <>
+          </div>}
+          {show(4) && <div className="ri-stage"><h2>Sản phẩm & ưu đãi</h2>
             {p.quoteLocked ? <p>Phiếu đã khóa báo giá.</p> : <section className="ri-card ri-addons">
               {p.canSearch && <button className="ri-outline" onClick={() => openPicker(true)}><PackagePlus size={19}/>Thêm sản phẩm</button>}
               {voucherNotice && <p>{voucherNotice}</p>}
@@ -574,10 +586,11 @@ export function RepairIntake(p: Props) {
               {!offers && p.discounts.map(d => <p key={d.key}>{d.name} {d.voucherCode} · −{money(d.amount)}</p>)}
             </section>}
             {(hasItems || p.subtotal > 0) && <section className="ri-card"><Totals p={p}/></section>}
-          </>}
-          {step === 5 && <>{chooser}{frozen ? <p>Máy đã khóa ảnh.</p> : <IntakePhotos key={current.key} photos={photos[current.key] ?? []} busy={setBusy}
-            zoom={setZoom} error={setError} change={list => setPhotos({...photos,[current.key]:list})}/>}</>}
-          {step === paymentStep && !review && <>
+          </div>}
+          {show(5) && <div className="ri-stage"><h2>Ảnh khi nhận máy</h2>{chooser(false)}{frozen ? <p>Máy đã khóa ảnh.</p> : <IntakePhotos key={current.key} photos={photos[current.key] ?? []} busy={setBusy}
+            zoom={setZoom} error={setError} change={list => setPhotos({...photos,[current.key]:list})}/>}</div>}
+          </div>
+          {show(paymentStep) && !review && <div className="ri-right ri-stage"><h2>Khách hàng thanh toán</h2>
             <section className="ri-card ri-balance" aria-live="polite">
               <Totals p={p} showBalance={!updating || !p.savedPayment || changed}/>
               {updating && changed && <p className="ri-warning">Về phiếu và lưu thay đổi trước khi ghi nhận tiền.</p>}
@@ -588,19 +601,22 @@ export function RepairIntake(p: Props) {
                   {(p.total > 0 || p.paymentMode !== 'PayLater') && p.payment}
                   <small>Khoản thu chỉ được ghi nhận khi lưu phiếu.</small>
                 </section>}
-          </>}
+          </div>}
           </>}
           </div>
         </div>
         {!saved && <footer className="ri-foot">
-          {step === 1 && <div ref={setCustomerFooter}/>}
+          {step === 1 && <div ref={setCustomerFooter}>
+            {wide && !updating && !contactReady && <small>Chọn khách hoặc nhập số điện thoại và tên để tiếp tục.</small>}
+          </div>}
           {error && <p role="alert">{error}</p>}
-          {step === paymentStep && paymentIssue && <p role="alert">{paymentIssue}</p>}
+          {show(paymentStep) && paymentIssue && <p role="alert">{paymentIssue}</p>}
           {busy && <p role="status">Đang xử lý…</p>}
           {step === 1 && editing && <button onClick={() => summary(true)} disabled={waiting}>Hủy</button>}
           {step > 1 && <div>
+            {!editing && <span className="ri-running">Tổng tiền<strong>{p.total || hasItems ? money(p.total) : 'Chưa báo giá'}</strong></span>}
             {editing && !savedPaymentStep && <button disabled={waiting} onClick={() => summary(true)}>Hủy</button>}
-            <button className="ri-primary" disabled={waiting || (step === paymentStep && !!paymentIssue)} onClick={next}>{action}<ChevronRight size={18}/></button>
+            <button className="ri-primary" disabled={waiting || (show(paymentStep) && !!paymentIssue)} onClick={next}>{direct ? (updating ? 'Về phiếu' : 'Kiểm tra phiếu') : action}<ChevronRight size={18}/></button>
           </div>}
         </footer>}
       </div>

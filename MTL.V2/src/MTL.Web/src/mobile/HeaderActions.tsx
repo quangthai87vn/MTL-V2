@@ -2,7 +2,7 @@ import { useQuoteOptions } from '../lib/quoteOptions'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { Mic, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
+import { Users, Mic, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
 import { ScanDialog } from '../components/SaleScanner'
 import { api } from '../lib/api'
 import { useVoice } from '../components/useVoice'
@@ -11,6 +11,8 @@ import type { Launch } from './layout'
 const actions = [
   ['sales', 'Sale', 'Lập hóa đơn bán hàng', ReceiptText],
   ['sales', 'Repair', 'Tiếp nhận sửa chữa', Wrench],
+  ['products', 'product', 'Thêm sản phẩm', PackageOpen],
+  ['customers', 'customer', 'Thêm khách hàng', Users],
   ['tradeins', 'trade', 'Tạo phiếu thu hàng', PackageOpen],
 ] as const
 
@@ -37,7 +39,8 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
   }
   function go(route: string, launch: Launch) {
     close()
-    navigate(route, { state: { launch } })
+    if ('invoice' in launch) navigate('/sales?detail=' + encodeURIComponent(launch.invoice))
+    else navigate(route, { state: { launch } })
   }
   async function lookup(code: string) {
     request.current?.abort()

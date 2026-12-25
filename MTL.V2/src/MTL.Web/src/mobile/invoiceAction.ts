@@ -26,7 +26,10 @@ export function canEditExistingInvoice(
 
 type Access = { sale?: ReturnType<typeof salePermissions>; edit: boolean; pickup: boolean; archived: boolean; waiting: boolean }
 
-export function invoiceAction(row: SalesInvoiceDetails, { edit, pickup, archived, waiting, sale }: Access) {
+type ActionRow = Pick<SalesInvoiceDetails, 'type' | 'archived' | 'salesOrderStatus' | 'repairStatus' |
+  'repairDeviceCount' | 'isInstallment' | 'outstandingAmount' | 'repairPendingCount'> & {repairWorkflowEnabled?:boolean}
+
+export function invoiceAction(row: ActionRow, { edit, pickup, archived, waiting, sale }: Access) {
   const details = { mode: 'details', label: 'Chi tiết' }
   if (archived) return details
   const repair = row.type === 'Repair'

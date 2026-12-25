@@ -1,6 +1,6 @@
-import {useQueryClient} from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, ApiError, resetCsrfToken } from '../lib/api'
+import { api, apiFetch, ApiError, resetCsrfToken } from '../lib/api'
 import type { UserSession } from '../types'
 
 type AuthContextValue = {
@@ -14,21 +14,73 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null)
 
-export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<UserSession | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+const authKey = ['session']
+const client = new QueryClient({
+  defaultOptions: { queries: { retry: false, gcTime: 0, networkMode: 'always' } },
+})
 
+// A new cache for each signed-in workspace keeps data separate on shared phones.
+function workspaceClient() {
+  function onError(error: unknown) {
+    if (!(error instanceof ApiError)) return
+    if (error.status === 401) setSession(null)
+    if (error.status === 403) void client.invalidateQueries({ queryKey: authKey })
+  }
+  return new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
+    defaultOptions: {
+      queries: { retry: false, staleTime: 30_000, networkMode: 'always', refetchOnWindowFocus: false, refetchOnReconnect: false },
+      mutations: { retry: false, networkMode: 'always' },
+    },
+  })
+}
+
+function setSession(user: UserSession | null) {
+  resetCsrfToken()
+  void client.cancelQueries({ queryKey: authKey })
+  client.setQueryData(authKey, user)
+}
+
+async function session(signal: AbortSignal) {
+  try {
+    return await apiFetch<UserSession>('/api/auth/me', { signal, cache: 'no-store' })
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return null
+    throw error
+  }
+}
+
+function Workspace({user, children}: {user: UserSession | null; children: ReactNode}) {
+  const [cache] = useState(workspaceClient)
+  return <QueryClientProvider client={cache}>
+    <SessionProvider user={user} setUser={setSession} isLoading={false}>{children}</SessionProvider>
+  </QueryClientProvider>
+}
+
+function Session({children}: {children: ReactNode}) {
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: authKey, queryFn: ({signal}) => session(signal), refetchOnWindowFocus:false,
+  })
   useEffect(() => {
-    api
-      .get<UserSession>('/api/auth/me')
-      .then(setUser)
-      .catch((error: unknown) => {
-        if (!(error instanceof ApiError) || error.status !== 401) console.error(error)
-      })
-      .finally(() => setIsLoading(false))
-  }, [])
+    function resume(event: PageTransitionEvent) {
+      if (event.persisted) {
+        resetCsrfToken()
+        void refetch()
+      }
+    }
+    window.addEventListener('pageshow', resume)
+    return () => window.removeEventListener('pageshow', resume)
+  }, [refetch])
+  if (isPending) return <div className="app-loader" role="status">Đang mở MTL TECHNOLOGY…</div>
+  if (isError && data === undefined) return <div className="pwa-ui"><div className="notice" role="alert">
+    Không có kết nối với MTL. <button onClick={() => void refetch()}>Thử lại</button>
+  </div></div>
+  return <Workspace key={data ? data.companyId + ':' + data.id : 'login'} user={data ?? null}>{children}</Workspace>
+}
 
-  return <SessionProvider user={user} setUser={setUser} isLoading={isLoading}>{children}</SessionProvider>
+export function AuthProvider({children}: {children:ReactNode}) {
+  return <QueryClientProvider client={client}><Session>{children}</Session></QueryClientProvider>
 }
 
 export function SessionProvider({ user, setUser, isLoading, children }: {

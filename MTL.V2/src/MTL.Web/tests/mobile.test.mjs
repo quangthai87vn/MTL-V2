@@ -41,13 +41,18 @@ test('installed app launches in its own scope and includes square PNG icons', ()
   const manifest = JSON.parse(asset('/mobile/manifest.webmanifest'))
   assert.equal(manifest.name, 'MTL TECHNOLOGY')
   assert.equal(manifest.short_name, manifest.name)
-  assert.equal(manifest.id, manifest.scope)
+  assert.equal(manifest.id, '/mobile/')
   const html = readFileSync(new URL('../mobile/index.html', import.meta.url), 'utf8')
   assert.ok(html.includes('<title>' + manifest.name + '</title>'))
   assert.ok(html.includes('name="apple-mobile-web-app-title" content="' + manifest.name + '"'))
   assert.ok(asset('/mobile/sw.js').toString().includes(manifest.name))
-  assert.equal(manifest.scope, '/mobile/')
-  assert.equal(manifest.start_url, manifest.scope)
+  assert.equal(manifest.scope, '/')
+  assert.equal(manifest.start_url, '/sales')
+  for (const entry of ['../index.html','../mobile/index.html']) {
+    const text = readFileSync(new URL(entry, import.meta.url), 'utf8')
+    assert.match(text, /rel="manifest" href="\/mobile\/manifest.webmanifest"/)
+    assert.ok(text.includes('viewport-fit=cover'))
+  }
   assert.equal(manifest.display, 'standalone')
   for (const size of [180, 192, 512]) {
     const path = '/mobile/icon-' + size + '.png'
@@ -72,4 +77,46 @@ test('quick preview respects edit and delivery permissions and only collects del
   assert.equal(invoiceAction({...repair, repairStatus: 'Received'}, {edit: true}).label, 'Bắt đầu sửa')
   assert.equal(invoiceAction({...repair, repairStatus: 'Repairing'}, {edit: true}).label, 'Sửa xong')
   assert.equal(invoiceAction({...repair, repairDeviceCount: 2, repairPendingCount: 1}, {edit: true, waiting: true}).label, 'Tiến độ')
+})
+
+import { destination } from '../src/mobile/routes.ts'
+import { runInNewContext } from 'node:vm'
+
+test('internal destinations only, preserve invoice, quotation and Zalo intents', () => {
+  const id='ab123456-1234-abcd-efab-000000000001'
+  for (const url of ['/sales','/reports','/customers','/products','/trade-ins','/sales?invoice=SC20261225-003',
+    '/sales?detail='+id,'/sales?invoice='+id,'/sales/quotes?new=1','/sales/quotes?customer='+id,
+    '/sales/quotes?id='+id,'/sales?voice=new','/sales?voice='+id]) {
+    assert.equal(destination(url,true),url)
+    assert.equal(destination(url),url)
+  }
+  for (const url of ['https://outside.test','//outside.test','/sales?next=https://outside.test',
+    '/sales?voice=bad','/sales?detail=%2F%2Fevil','/sales/../evil','javascript:alert(1)','/unknown'])
+    assert.equal(destination(url,true),'/sales')
+  assert.equal(destination('/settings',true),'/sales')
+  assert.equal(destination('/sales/quotes?new=0&customer=bad',true),'/sales/quotes')
+  assert.equal(destination('//outside.test'),'/')
+})
+
+test('worker only catches an internal document navigation, never replay or cache',async () => {
+  let handler, response
+  const origin='https://mtl.test'
+  runInNewContext(readFileSync(new URL('../public/mobile/sw.js', import.meta.url),'utf8'), {
+    self:{ location:{origin}, addEventListener:(event,cb)=>{assert.equal(event,'fetch');handler=cb} },
+    URL,Response,fetch:()=>Promise.reject(new Error('offline'))
+  })
+  function dispatch(path,options) {
+    response=null
+    handler({request:{mode:'navigate',method:'GET',url:new URL(path,origin).href,...options},respondWith:r=>response=r})
+    return response
+  }
+  for (const url of ['/api/sales','/api/woo-progress','/mobile/icon-512.png','/assets/foo.js','https://outside.test/sales'])
+    assert.equal(dispatch(url),null)
+  assert.equal(dispatch('/sales',{method:'POST'}),null)
+  assert.equal(dispatch('/sales',{mode:'cors'}),null)
+  for (const url of ['/mobile/','/sales?detail=123','/sales/quotes']) {
+    const r=await dispatch(url)
+    assert.equal(r.headers.get('Cache-Control'),'no-store')
+    assert.match(await r.text(),/Không có kết nối/)
+  }
 })

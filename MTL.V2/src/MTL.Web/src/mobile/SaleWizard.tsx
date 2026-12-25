@@ -1,3 +1,4 @@
+import { usePhoneLayout } from './layout'
 import { useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, CircleCheck, Minus, Plus, Printer, ScanBarcode, Search, Trash2, X } from 'lucide-react'
 import { api, ApiError } from '../lib/api'
@@ -95,8 +96,14 @@ export function SaleWizard(p:Props) {
   const invalid=(!valid && !original && 'Chọn khách hàng có số điện thoại hợp lệ.') || (!restricted && cartError) || deliveryError || p.validate()
   const group = returnTo!==undefined
   const inReview = step===0 || confirm
+  const wide = !usePhoneLayout() && !saved && step>0 && !group && !restricted
+  const direct = wide && valid && phone===c.phone && step>1
+  const unsaved = changed || phone!==c.phone || !!line || !!p.offerError || pending
 
-  function move(n:number) {fail('');removed(undefined);go(n)}
+  function move(n:number) {
+    fail('');removed(undefined);go(n)
+    if(!wide) root.current?.querySelector('.ri-scroll')?.scrollTo(0,0)
+  }
   function start(n:number) {
     restore.current=p.restore
     target(inReview ? 0 : step)
@@ -114,7 +121,7 @@ export function SaleWizard(p:Props) {
   function close(){
     if(working)return
     if(saved)return p.finish(saved.id,'close')
-    if(!changed || window.confirm(pending?'Chưa xác minh kết quả. Đóng và kiểm tra danh sách trước khi tạo lại?':'Bỏ thay đổi chưa lưu?'))p.onClose()
+    if(!unsaved || window.confirm(pending?'Chưa xác minh kết quả. Đóng và kiểm tra danh sách trước khi tạo lại?':'Bỏ thay đổi chưa lưu?'))p.onClose()
   }
   function back(){
     if(working)return
@@ -130,7 +137,7 @@ export function SaleWizard(p:Props) {
     if(original && step===1)return move(0)
     close()
   }
-  useWizardBack(root,back)
+  useWizardBack(root,back,!saved && (unsaved || working))
   function clearVoucher(){
     if(discounts.some(d=>d.source==='Voucher')){
       p.resetVouchers()
@@ -158,7 +165,10 @@ export function SaleWizard(p:Props) {
     update(products.some(l=>l.key===row.key)?products.map(l=>l.key===row.key?row:l):[...products,row])
   }
   function advance(){
-    if(step===2 && cartError)return fail(cartError)
+    if((direct || step===2) && cartError){move(2);return fail(cartError)}
+    if(direct && !original && invalid){move(3);return fail(invalid)}
+    if(direct && !original){fail('');return review(true)}
+    if(direct && original)return move(0)
     if(group && step===3 && !original && invalid)return fail(invalid)
     if(group)return finishGroup()
     if(step<3)return move(step+1)
@@ -235,23 +245,23 @@ export function SaleWizard(p:Props) {
           <button className="ri-primary" disabled={working} onClick={()=>void submit(true)}><Printer size={18}/>Lưu & in phiếu</button></>}</div>
       : step===1 && !original && !valid && !group ? null
       : <div>{group && <button onClick={()=>finishGroup(true)} disabled={working}>Hủy</button>}
-        {!group && step===2 && <span>Tổng tạm tính<strong>{money(p.total)}</strong></span>}
-        {!group && !original && step===3 && <span>Dự thu lần này<strong>{money(p.received)}</strong><small>Còn lại {money(p.outstanding)}</small></span>}
+        {!group && step===2 && !direct && <span>Tổng tạm tính<strong>{money(p.total)}</strong></span>}
+        {!group && !original && (step===3 || direct) && <span>Dự thu lần này<strong>{money(p.received)}</strong><small>Còn lại {money(p.outstanding)}</small></span>}
         <button disabled={working || (step===1 && (!valid || phone!==c.phone)) || (step===2 && !products.length)}
-          className="ri-primary" onClick={advance}>{group?'Xong':step===3?(original?'Về tóm tắt':'Xem phiếu'):'Tiếp tục'}</button></div>}
+          className="ri-primary" onClick={advance}>{group?'Xong':direct || step===3?(original?'Về tóm tắt':'Xem phiếu'):'Tiếp tục'}</button></div>}
   </footer>
   const overlay=picker || !!line || scan || profile!==undefined || confirm
   return <>
-    <div className="ri-root sw-root no-print" role="dialog" aria-label="Hóa đơn bán hàng" ref={root} hidden={printing || profile!==undefined}>
+    <div data-wide={wide || undefined} className="ri-root ri-adaptive sw-root no-print" role="dialog" aria-label="Hóa đơn bán hàng" ref={root} hidden={printing || profile!==undefined}>
       <div className="ri-frame" inert={!saved && overlay}>
         <header className="ri-head">
           {!saved && step>0 && <button aria-label="Quay lại" disabled={working} onClick={back}><ArrowLeft/></button>}
-          <h1>{saved?'Hóa đơn bán hàng':step?titles[step]:'Sửa phiếu '+original?.number}</h1>
+          <h1>{saved || wide?'Hóa đơn bán hàng':step?titles[step]:'Sửa phiếu '+original?.number}</h1>
           {!saved && step>0 && <span>Bước {step}/3</span>}
           <button aria-label="Đóng phiếu" disabled={working} onClick={close}><X/></button>
           {!saved && step>0 && <progress max="3" value={step} aria-label="Tiến trình bán hàng"/>}
         </header>
-        <div className="ri-scroll" key={saved?.id??step} inert={working || pending}>
+        <div className="ri-scroll" key={saved?.id} inert={working || pending}>
           <div className="ri-content">
             {saved ? <section className="ri-card ri-done"><CircleCheck size={48}/><h2>Đã lưu {saved.number}</h2>
               <strong>{saved.customerName} · {money(saved.totalAmount)}</strong>
@@ -262,6 +272,7 @@ export function SaleWizard(p:Props) {
             </section> : <>
               {p.copy && step===1 && <p>Nhân bản thành đơn nháp · Kiểm tra lại khách và giá bán.</p>}
               {step===0 && summary}
+              <div className="ri-left ri-stage"><h2>Khách hàng</h2>
               {step===1 && (original ? <>{contact}{p.customerExtra}</> : <>
                 {valid && !group && contact}
                 <IntakeCustomer phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
@@ -269,7 +280,8 @@ export function SaleWizard(p:Props) {
               </>)}
               {step>1 && contact}
               {notice && <p role="status">{notice}</p>}
-              {step===2 && <>
+              </div>
+              {(wide || step===2) && <div className="ri-center ri-stage"><h2>Giỏ hàng & ưu đãi</h2>
                 {p.canSearch && <div className="sw-search">
                   <button onClick={()=>pick(true)}><Search size={18}/>Tìm tên hoặc mã sản phẩm</button>
                   <button onClick={()=>openScan(true)}><ScanBarcode size={19}/> Quét mã</button>
@@ -294,12 +306,12 @@ export function SaleWizard(p:Props) {
                 <details className="ri-card ri-addons"><summary>Ưu đãi & voucher</summary>{p.offers}</details>
                 {p.offerError && !error && <p role="alert">{p.offerError}</p>}
                 {offers}
-              </>}
-              {step===3 && <>
+              </div>}
+              {(wide || step===3) && <div className="ri-right ri-stage"><h2>Giao hàng & thu tiền</h2>
                 <button className="ri-card ri-collapsed" onClick={()=>group && original?finishGroup():move(2)}><strong>{count} món · {money(p.total)}</strong><ChevronRight size={17}/></button>
                 {original && <strong>{status}</strong>}
                 {original && p.savedPayment ? p.savedPayment(!changed && !working && !pending) : p.payment}{!original && more}
-              </>}
+              </div>}
             </>}
           </div>
         </div>

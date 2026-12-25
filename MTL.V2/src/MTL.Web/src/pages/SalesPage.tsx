@@ -1,3 +1,4 @@
+import { dialHref } from '../mobile/dial'
 import { useQuoteOptions } from '../lib/quoteOptions'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
@@ -38,15 +39,10 @@ import {
   Wrench,
 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useState, useEffect } from 'react'
+import { lazy, useContext, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
-import { RepairPickupDialog } from '../components/RepairPickupDialog'
-import { SalesInvoiceDetailsDialog } from '../components/SalesInvoiceDetailsDialog'
 import type { PrintMode } from '../components/StorePrint'
-import { InvoicePrintDialog } from '../components/InvoicePrintDialog'
-import { SalesInvoiceDialog } from '../components/SalesInvoiceDialog'
-import { SalesManagementDialog } from '../components/SalesManagementDialog'
 import '../components/invoiceColors.css'
 import { api } from '../lib/api'
 import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, SalesOrderStatus, SalesPaymentSource, SalesSummary, ServiceType } from '../types'
@@ -70,6 +66,12 @@ function period(range:string, from:string, to:string) {
   }
 }
 
+const SalesInvoiceDialog = lazy(() => import('../components/SalesInvoiceDialog').then(m => ({default:m.SalesInvoiceDialog})))
+const SalesInvoiceDetailsDialog = lazy(() => import('../components/SalesInvoiceDetailsDialog').then(m => ({default:m.SalesInvoiceDetailsDialog})))
+const RepairPickupDialog = lazy(() => import('../components/RepairPickupDialog').then(m => ({default:m.RepairPickupDialog})))
+const SalesManagementDialog = lazy(() => import('../components/SalesManagementDialog').then(m => ({default:m.SalesManagementDialog})))
+const InvoicePrintDialog = lazy(() => import('../components/InvoicePrintDialog').then(m => ({default:m.InvoicePrintDialog})))
+
 function actionName(invoice:SalesInvoice, archived:boolean) {
   const repair = invoice.type==='Repair'
   const closed = repair ? invoice.repairStatus==='Cancelled' : ['Cancelled','Returned'].includes(invoice.salesOrderStatus ?? '')
@@ -85,16 +87,20 @@ export function SalesPage() {
   const tablet = useContext(MobileLayout)==='tablet'
   const { user, hasPermission } = useAuth()
   const quotes = useQuoteOptions().data
-  const storageKey = (phone ? 'pwa-invoices:' : 'invoice-list-v2:') + user?.companyId+':'+user?.id
+  const storageKey = 'invoice-list-v2:' + user?.companyId+':'+user?.id
   const reportInvoice = new URLSearchParams(reportLocation.search).get('invoice')
+  const queryClient = useQueryClient()
+  // Search may contain a customer's phone. Keep the return position in this session only.
+  const [position] = useState(() => queryClient.getQueryData<{search:string; page:number; top:number; table:number}>(
+    ['invoice-position',reportLocation.key]))
   const [saved] = useState<Record<string,string>>(() => {
-    if(reportInvoice) return {search:reportInvoice,recordView:'all'} as Record<string,string>
+    if(reportInvoice && /^(?:(?:HD|SC|BH)[A-Z0-9-]{1,48}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i.test(reportInvoice)) return {search:reportInvoice,recordView:'all'} as Record<string,string>
     try { return JSON.parse(localStorage.getItem(storageKey) || '{}') || {} } catch { return {} }
   })
   const [small,setSmall]=useState(()=>window.innerWidth<1680)
-  const [narrow,setNarrow]=useState(()=>window.innerWidth<768)
+  const narrow = phone
   useEffect(()=>{
-    function resize(){setSmall(window.innerWidth<1680);setNarrow(window.innerWidth<768)}
+    function resize(){setSmall(window.innerWidth<1680)}
     window.addEventListener('resize',resize)
     return ()=>window.removeEventListener('resize',resize)
   },[])
@@ -102,7 +108,7 @@ export function SalesPage() {
   const widths:Record<string,number>=!small ? desktopWidths : compact
     ? {customer:122,completed:80,picked:80,status:130,total:98,paid:98,debt:98,method:88,creator:100,updated:96}
     : {customer:155,completed:123,picked:123,status:180,total:120,paid:120,debt:120,method:116,creator:112,updated:120}
-  const [sort,setSort]=useState(saved.sort || (phone ? 'date' : 'updated'))
+  const [sort,setSort]=useState(saved.sort || 'date')
   const [asc,setAsc]=useState(saved.asc==='true')
   const [preset,setPreset]=useState<CustomerLookup>()
   const [historyFilter,setHistoryFilter]=useState('all')
@@ -180,7 +186,7 @@ export function SalesPage() {
     if(mode==='date') setDue(new Date(new Date(row.expectedReturnAtUtc || now).getTime()+7*3600000).toISOString().slice(0,16))
     setPanel({row,mode})
   }
-  const [search, setSearch] = useState(saved.search||'')
+  const [search, setSearch] = useState(position?.search ?? (reportInvoice ? saved.search || '' : ''))
   const deferredSearch = useDebouncedSearch(search.trim())
   const lookup = withInvoicePeriod(invoiceSearch(deferredSearch), ...period(range, from, to))
   const { from: start, to: end } = lookup
@@ -198,7 +204,7 @@ export function SalesPage() {
   const [paymentAccountId, setPaymentAccountId] = useState(saved.paymentAccountId || '')
   const [showColumns,setShowColumns] = useState(false)
   const [showFilters, setShowFilters] = useState(false)
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(position?.page ?? 1)
   const [pageSize, setPageSize] = useState(Number(saved.pageSize)||25)
   const launch = useMobileLaunch()
   const detailParam = new URLSearchParams(reportLocation.search).get('detail')
@@ -207,19 +213,30 @@ export function SalesPage() {
     launch && 'invoice' in launch ? { id: launch.invoice } : linkedId ? { id: linkedId } : null)
   const [createType, setCreateType] = useState<'Sale' | 'Repair' | null>(
     launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')
-      ? launch.create : new URLSearchParams(reportLocation.search).has('voice') && hasPermission('sales.manage') ? 'Repair' : null)
+      ? launch.create : null)
   const [showManagement, setShowManagement] = useState(false)
+  const [voice, setVoice] = useState<string | undefined>(() => launch && 'create' in launch &&
+    launch.create === 'Repair' && hasPermission('customers.read') ? reportLocation.state?.voice : undefined)
   const [activeInvoice, setDocument] = useState<{
     id: string
     view: 'edit' | 'progress'
 
   } | null>(null)
 
-  const queryClient = useQueryClient()
+  // New intents on /sales must not rebuild the list, lose its filters, or replay on Back.
+  const [visit,setVisit] = useState(reportLocation.key)
+  if (visit !== reportLocation.key) {
+    setVisit(reportLocation.key)
+    setPreview(linkedId ? {id:linkedId} : null)
+    if (launch && 'create' in launch && (launch.create === 'Sale' || launch.create === 'Repair') && hasPermission('sales.manage')) {
+      setVoice(launch.create === 'Repair' && hasPermission('customers.read') ? reportLocation.state?.voice : undefined)
+      setCreateType(launch.create)
+    }
+  }
 
   useEffect(()=>{
     if(reportInvoice)return
-    try { localStorage.setItem(storageKey, JSON.stringify({tableOnPhone:String(tableOnPhone),pageSize:String(pageSize),search,compact:String(compact),sort,asc:String(asc),type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to, hidden:hidden.join(','), outstandingOnly:String(outstandingOnly)})) } catch { /* Storage unavailable */ }
+    try { localStorage.setItem(storageKey, JSON.stringify({tableOnPhone:String(tableOnPhone),pageSize:String(pageSize),compact:String(compact),sort,asc:String(asc),type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to, hidden:hidden.join(','), outstandingOnly:String(outstandingOnly)})) } catch { /* Storage unavailable */ }
   }, [reportInvoice,storageKey,tableOnPhone,pageSize,search,compact,sort,asc,type, serviceTypeId, repairProgress, recordView, businessStatus, paymentStatus, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, quick, range, from, to,hidden,outstandingOnly])
   function choose(key:string, metric=false) {
     setPage(1)
@@ -265,12 +282,12 @@ export function SalesPage() {
   const filterOptionsQuery = useQuery({ queryKey: ['sales-filter-options'], queryFn: () => api.get<SalesFilterOptions>('/api/sales/filter-options') })
   const waitingForSearch = search.trim() !== deferredSearch
   const invoicesQuery = useQuery({
-    queryKey: ['sales-invoices', phone, sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
+    queryKey: ['sales-invoices', sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
     enabled: !waitingForSearch && !lookup.error,
     queryFn: ({ signal }) => {
       const params = invoiceListParams({
         recordView, page, pageSize, sort, asc, from: start, to: end, type,
-        term: phone ? searchTerm(lookup.term) : lookup.term,
+        term: searchTerm(lookup.term),
       })
       params.set('quick',quick)
       if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
@@ -286,11 +303,19 @@ export function SalesPage() {
       return api.get<PagedResult<SalesInvoice> & {totals?: {totalAmount:number;paidAmount:number;outstandingAmount:number}}>(`/api/sales?${params.toString()}`, signal)
     },
   })
-  useEffect(()=>{
+  const restore = useRef(position)
+  const currentList = useRef({search,page})
+  useLayoutEffect(()=>{ currentList.current = {search,page} },[search,page])
+  useLayoutEffect(()=>()=>{
+    const table = document.querySelector('.invoice-index .sales-table-wrap')?.scrollTop ?? 0
+    queryClient.setQueryData(['invoice-position',reportLocation.key],{...currentList.current,top:window.scrollY,table})
+  },[queryClient,reportLocation.key])
+  useLayoutEffect(()=>{
     const wrap=document.querySelector('.invoice-index .sales-table-wrap')
-    if(wrap)wrap.scrollTop=0
-    if(phone) window.scrollTo(0, 0)
-  },[phone,page,pageSize,quick,sort,asc,range,deferredSearch,paymentMethod,outstandingOnly])
+    if(wrap)wrap.scrollTop=restore.current?.table ?? 0
+    window.scrollTo(0, restore.current?.top ?? 0)
+    restore.current=undefined
+  },[page,pageSize,quick,sort,asc,range,deferredSearch,paymentMethod,outstandingOnly])
   const deleteMutation = useMutation({
     mutationFn: ({id, key}: {id: string; key: string}) => api.delete(`/api/sales/${id}`, {idempotencyKey: key}),
     onSuccess: (_, {id}) => {
@@ -371,7 +396,7 @@ export function SalesPage() {
 
   function invoiceCreated(id: string, printMode?: PrintMode, kind?: 'Sale' | 'Repair', intakeAction?: 'view' | 'close') {
     setActionId('')
-    setCreateType(null); setCopy('')
+    setVoice(undefined); setCreateType(null); setCopy('')
     setPreset(undefined)
     if (kind !== 'Repair' && !intakeAction) queryClient.removeQueries({ queryKey: ['sales-invoice', id] })
     setDocument(kind === 'Repair' && !intakeAction ? {id,view:'edit'} : null)
@@ -387,6 +412,19 @@ export function SalesPage() {
   function canEditInvoice(row: SalesInvoice) {
     return recordView !== 'archived' && canEditExistingInvoice(row, isAdministrator, canManageInvoices)
   }
+  function nextAction(row:SalesInvoice) {
+    return invoiceAction(row, {
+      sale:salePermissions(user?.roles ?? [],hasPermission),
+      edit:canEditInvoice(row), pickup:canPickup(row), archived:recordView==='archived' || !!row.archived,
+      waiting:awaitsPickup(row.repairStatus),
+    })
+  }
+  function primaryAction(row:SalesInvoice) {
+    const next=nextAction(row)
+    if(next.mode==='details') return null
+    return <button className="row-next bill-primary" aria-label={next.label+' · '+row.number}
+      onClick={()=>next.mode==='pickup' ? startPickup(row) : inspect(row,next.mode)}>{next.label}</button>
+  }
   function openInvoice(row: SalesInvoice) {
     setActionId('')
     deleteMutation.reset()
@@ -395,7 +433,8 @@ export function SalesPage() {
 
   function refreshList() {
     void queryClient.invalidateQueries({ queryKey: ['sales-invoices'] })
-    void queryClient.invalidateQueries({ queryKey: ['sales-summary'] })
+    for (const key of ['sales-summary','dashboard-summary','report-panel','revenue-report'])
+      void queryClient.invalidateQueries({queryKey:[key]})
     void queryClient.invalidateQueries({ queryKey: ['customer-history'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
   }
@@ -412,13 +451,13 @@ export function SalesPage() {
   const catalogButton = hasPermission('sales.manage') && <button className="secondary-button sales-catalog" title="Danh mục bán hàng" aria-label="Danh mục bán hàng" onClick={() => { if (phone) setShowFilters(false); setShowManagement(true) }}><Settings2 size={18} /> <span>Danh mục bán hàng</span></button>
   const toolbarOptions = <>
     {!phone && <button className="secondary-button phone-layout" aria-pressed={tableOnPhone} onClick={()=>setTableOnPhone(!tableOnPhone)}>{tableOnPhone?'Xem thẻ':'Xem bảng'}</button>}
-    {!phone && <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>}
+    {!phone && !tablet && <button className="secondary-button table-density" aria-pressed={compact} onClick={()=>setCompact(!compact)}>{compact?'Gọn':'Tiêu chuẩn'}</button>}
     <select aria-label="Ngày lập phiếu"  value={range} onChange={e=>{setRange(e.target.value);setPage(1)}}>
       <option value="">Mọi ngày lập</option>
       {Object.entries(invoiceRanges).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
     </select>
     {range==='custom' && <><input type="date" aria-label="Từ ngày" value={from} max={to} onChange={e=>{setFrom(e.target.value);setPage(1)}}/><input type="date" aria-label="Đến ngày" value={to} min={from} onChange={e=>{setTo(e.target.value);setPage(1)}}/></>}
-    {!phone && <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>}
+    {!phone && !tablet && <button className="secondary-button column-toggle" onClick={()=>setShowColumns(!showColumns)} aria-expanded={showColumns}><Columns3 size={16}/> Cột</button>}
   </>
 
   function deleteInvoice(invoice: SalesInvoiceDetails) {
@@ -560,9 +599,13 @@ export function SalesPage() {
       {phone && catalogButton}
       </FilterSheet>}
 
-      {phone ? <InvoiceCards rows={invoices?.items} total={total} loading={loadingList}
+      {phone || tablet ? <InvoiceCards rows={invoices?.items} total={total} loading={loadingList}
         refreshing={invoicesQuery.isFetching} refresh={() => void invoicesQuery.refetch()}
-        canPickup={canPickup} pickup={startPickup}
+        actions={row=><>
+          {primaryAction(row)}
+          <button aria-label={'In phiếu '+row.number} onClick={()=>setPrinting({id:row.id})}><Printer size={18}/></button>
+          <button aria-label={'Thao tác khác '+row.number} onClick={()=>inspect(row,'menu')}><MoreHorizontal size={18}/></button>
+        </>}
         open={row => setPreview({id: row.id, row})} filtered={hasFilters} reset={clearFilters}
         sort={sort === 'date' && asc ? 'oldest' : sort}
         changeSort={value => {setSort(value === 'oldest' ? 'date' : value); setAsc(value === 'oldest'); setPage(1)}}/>
@@ -613,7 +656,7 @@ export function SalesPage() {
               {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
                 {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone}>
-                  <button className="phone-history" title="Xem hóa đơn của khách" onClick={()=>inspect(invoice,'customer')}>{invoice.customerPhone}</button>
+                  <a className="phone-history" href={dialHref(invoice.customerPhone) || undefined}>{invoice.customerPhone}</a>
                 </CustomerPhone>}</td>}
               {show('purpose')&&<td className="ic-purpose-cell">{repair&&<div className="repair-summary"><div className="repair-models" title={models}>
                 <b>{invoice.repairDeviceCount??invoice.machines?.length??0} máy</b> {models}
@@ -625,9 +668,7 @@ export function SalesPage() {
                 </details>
                 : <div className="ic-purpose" title={purpose}>{purpose}</div>)}</td>}
               {show('status')&&<td className="ic-status"><div className="row-state"><button type="button" className="ic-link ic-state" title="Xem tiến độ" onClick={()=>inspect(invoice,'status')}><span className="status-badge order-label">{state.label}</span></button>
-              {pickup && <button className="row-next take" onClick={()=>startPickup(invoice)}>Trả máy</button>}
-                {manage&&working?<button className="row-next" onClick={()=>inspect(invoice,'status')}>{invoice.repairDeviceCount>1?'Tiến độ':invoice.repairStatus==='Received'?'Bắt đầu sửa':['Quoted','AwaitingCustomerApproval'].includes(invoice.repairStatus??'')?'Duyệt sửa':'Sửa xong'}</button>:
-                manage&&!archived&&!closed&&invoice.outstandingAmount>0&&(invoice.salesOrderStatus==='Delivered'||invoice.repairStatus==='Delivered')?<button className="row-next" onClick={()=>inspect(invoice,'collect')}>Thu tiền</button>:null}</div>
+              {primaryAction(invoice)}</div>
               {repair && invoice.repairDeviceCount > 1 && !closed && <small>
                 Đang xử lý {invoice.repairPendingCount} · Chờ nhận {invoice.repairReadyCount} · Đã trả {invoice.repairReturnedCount}/{invoice.repairDeviceCount}
               </small>}
@@ -670,10 +711,7 @@ export function SalesPage() {
       // The detail endpoint omits list-only fields such as payment sources and update timestamps.
       const row = preview.row ? {...preview.row, ...details} : details
       const edit = canEditInvoice(row) && (row.type !== 'Repair' || row.repairWorkflowEnabled)
-      const next = invoiceAction(details, {
-        sale:salePermissions(user?.roles ?? [], hasPermission),
-        edit, pickup: canPickup(row), archived: recordView === 'archived' || !!row.archived, waiting: awaitsPickup(row.repairStatus),
-      })
+      const next = nextAction(row)
       const active = edit && row.repairWorkflowEnabled && !row.isInstallment && !['Cancelled','Refunded'].includes(row.status) &&
         (row.type === 'Repair' ? !['Cancelled','Stopped'].includes(row.repairStatus ?? '')
           : !['Draft','Cancelled','Returned'].includes(row.salesOrderStatus ?? ''))
@@ -714,7 +752,7 @@ export function SalesPage() {
       <header><strong id="invoice-action-title">{panel.mode==='customer'?'Lịch sử khách hàng':panel.row.number} · {panel.row.customerName}</strong><button disabled={appointment.isPending} onClick={()=>setPanel(null)}>Đóng</button></header>
       {panel.mode==='zalo' && <ZaloOrder key={panel.row.id} id={panel.row.id} settings={hasPermission('settings.manage')} />}
       {panel.mode==='menu' && <>
-        {(phone || (tablet && panel.row.type==='Sale')) && <>
+        {(phone || tablet) && <>
           <button onClick={()=>inspect(panel.row,'details')}>Chi tiết phiếu và thanh toán</button>
           {panel.row.customerId && <button onClick={()=>inspect(panel.row,'customer')}>Lịch sử khách hàng</button>}
           {panel.row.type==='Repair' && <>
@@ -805,7 +843,7 @@ export function SalesPage() {
         </div></>:'Phiếu chưa liên kết hồ sơ khách hàng.'}
       </>}
     </dialog>}
-    {createType && <SalesInvoiceDialog preset={preset} copyFrom={copy} initialType={createType} onClose={() => {setCreateType(null); setPreset(undefined);setCopy('')}} onCreated={invoiceCreated} />}
+    {createType && <SalesInvoiceDialog voice={voice} preset={preset} copyFrom={copy} initialType={createType} onClose={() => {setVoice(undefined);setCreateType(null); setPreset(undefined);setCopy('')}} onCreated={invoiceCreated} />}
     {showManagement && <SalesManagementDialog onClose={() => setShowManagement(false)} />}
     {activeInvoice?.view === 'edit' && <SalesInvoiceDialog key={activeInvoice.id} invoiceId={activeInvoice.id}
       showActions={false} deleteError={deleteMutation.error?.message}

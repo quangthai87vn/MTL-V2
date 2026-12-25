@@ -6,7 +6,7 @@ import { SalePayment } from '../mobile/SalePayment'
 import { salePermissions } from '../mobile/invoiceAction'
 import { needsSaleDebtApproval, settlementFor } from '../mobile/saleDraft'
 import { pickupNow, pickupUtc, receiptError, useCanBackdateReceipt } from '../lib/pickupTime'
-import { IntakeHistory, MobileLayout } from '../mobile/layout'
+import { IntakeHistory } from '../mobile/layout'
 import { accessoryFields, accessoryText, requestText, savedPhotos } from '../mobile/intakeDraft'
 import { useVoice } from './useVoice'
 import { RepairIntake } from '../mobile/RepairIntake'
@@ -117,16 +117,14 @@ export function SalesInvoiceDialog(props: Omit<Parameters<typeof InvoiceEditor>[
     startNew={() => restart(n => n+1)}/>
 }
 
-function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { startNew: () => void; preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: PrintMode, type?: SalesInvoiceType, intakeAction?: 'view' | 'close') => void }) {
+function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showActions = false, deleting = false, onDelete, deleteError, initialType = 'Sale', onOverview, onPrint, invoiceId, onClose, onCreated }: { voice?: string; startNew: () => void; preset?: CustomerLookup; copyFrom?: string; showActions?: boolean; deleting?: boolean; onDelete?: (invoice: SalesInvoiceDetails) => void; deleteError?: string; initialType?: SalesInvoiceType; onPickup?: (row:SalesInvoiceDetails)=>void; onOverview?: (row?:SalesInvoiceDetails) => void; onPrint?: () => void; invoiceId?: string; onClose: () => void; onCreated: (id: string, printMode?: PrintMode, type?: SalesInvoiceType, intakeAction?: 'view' | 'close') => void }) {
   const { user, hasPermission } = useAuth()
-  const mobile = useContext(MobileLayout) !== 'web'
   const canBackdate = useCanBackdateReceipt()
   const access = salePermissions(user?.roles ?? [], hasPermission)
   const parentIntake = useContext(IntakeHistory)
-  const [desktopVoice,setDesktopVoice]=useState(false)
   const enableVoice=!invoiceId && !copyFrom && initialType==='Repair' && hasPermission('customers.read') && !preset
   const voiceFeatures=useVoice(enableVoice)
-  const creatingIntake = (mobile||desktopVoice) && !invoiceId && !copyFrom && initialType === 'Repair'
+  const creatingIntake = !invoiceId && !copyFrom && initialType === 'Repair'
   const [hydrated, setHydrated] = useState('')
   const [revision,showRevision]=useState(false)
   const administrator = user?.roles.includes('Administrator') ?? false
@@ -207,9 +205,9 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
 
   const sourceId = invoiceId || copyFrom
   const sourceQuery = useQuery({
-    queryKey: [mobile && invoiceId ? 'mobile-editor' : 'sales-invoice', sourceId],
+    queryKey: [invoiceId ? 'mobile-editor' : 'sales-invoice', sourceId],
     queryFn: () => api.get<SalesInvoiceDetails>('/api/sales/' + sourceId), enabled: Boolean(sourceId),
-    ...(mobile && invoiceId && {gcTime:0, retry:false, refetchOnWindowFocus:false, refetchOnReconnect:false}),
+    gcTime:0, retry:false, refetchOnWindowFocus:false, refetchOnReconnect:false,
   })
   const invoiceQuery = copyFrom ? {...sourceQuery,data:undefined} : sourceQuery
   const saved = copyFrom ? undefined : sourceQuery.data
@@ -224,9 +222,10 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     ? savedMachines.every(machine => deliveredIds.has(machine.id))
     : ['Delivered', 'Returned'].includes(repairStatus))
   const repairLocked = allHandedOver || ((saved?.type ?? invoiceType) === 'Repair' && repairStatus === 'Cancelled')
-  const mobileSale = mobile && (sourceId ? sourceQuery.data?.type : initialType) === 'Sale'
-  const editingSale = mobileSale && !!invoiceId
-  const editingIntake = mobile && !!invoiceId && !copyFrom && saved?.type === 'Repair'
+  // Legacy writers keep their existing endpoint contract, regardless of viewport.
+  const saleWizard = (sourceId ? sourceQuery.data?.type : initialType) === 'Sale' && saved?.saleWizardEnabled !== false
+  const editingSale = saleWizard && !!invoiceId
+  const editingIntake = !!invoiceId && !copyFrom && saved?.type === 'Repair' && saved.repairWorkflowEnabled
   const intake = creatingIntake || editingIntake
   const slots = useQuery({
     queryKey: ['intake-photos', invoiceId], enabled: editingIntake, gcTime:0, retry:false,
@@ -317,7 +316,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     hydratedInvoiceId.current = invoice.id
     setHydrated(invoice.id)
     editToken.current = invoice.concurrencyToken
-    const retainLines = !copyFrom && (mobileSale || invoice.type === 'Repair' || invoice.salesOrderStatus === 'Delivered')
+    const retainLines = !copyFrom && (saleWizard || invoice.type === 'Repair' || invoice.salesOrderStatus === 'Delivered')
     setInvoiceType(invoice.type)
     setCustomerId(invoice.customerId)
     setCustomerName(invoice.customerName)
@@ -326,7 +325,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     setCustomerAddress(invoice.customerAddress ?? '')
     if (!copyFrom) setInvoiceDate(toDateTimeLocal(new Date(invoice.invoiceDateUtc)))
     setCart(invoice.lines.filter((line) => invoice.type !== 'Repair' || line.sku !== 'DICH-VU-SUA-CHUA').map((line) => ({
-      key: mobileSale && copyFrom ? crypto.randomUUID() : line.id,
+      key: saleWizard && copyFrom ? crypto.randomUUID() : line.id,
       reserved: editingSale && line.reserved,
       serialText: retainLines ? line.serialNumbers?.join(', ') : undefined,
       lineId: retainLines ? line.id : undefined,
@@ -336,7 +335,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       name: line.productName,
       quantity: line.quantity,
       unitName: line.unitName,
-      warrantyPeriod: editingIntake || mobileSale ? line.warrantyPeriod ?? '' : line.warrantyPeriod || '3 tháng',
+      warrantyPeriod: editingIntake || saleWizard ? line.warrantyPeriod ?? '' : line.warrantyPeriod || '3 tháng',
       unitPrice: line.unitPrice,
       discountAmount: line.discountAmount,
       serviceTypeId: invoice.serviceTypes?.find((item) => item.code === detectProductServiceTypeCode(line.productName))?.id ?? '',
@@ -407,7 +406,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         ? repair.services.map((service) => ({ serviceTypeId: service.id, notes: service.notes ?? '', warrantyPeriod: service.warrantyPeriod || '3 tháng', amount: service.amount }))
         : (repair.serviceTypes ?? []).map((service, index) => ({ serviceTypeId: service.id, notes: '', warrantyPeriod: '3 tháng', amount: index === 0 ? repair.estimatedCost : 0 })),
     })) : [newRepairDevice()])
-  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator, editingIntake, editingSale, mobileSale, autoRepairNote])
+  }, [sourceQuery.data, invoiceSettingsQuery.data, invoiceSettingsQuery.isLoading, copyFrom, administrator, editingIntake, editingSale, saleWizard, autoRepairNote])
 
   useEffect(() => {
     if (!invoiceSettingsQuery.data || invoiceId) return
@@ -541,7 +540,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   function productLine(product: Product): CartLine {
     const detectedCode = detectProductServiceTypeCode(product.name, product.categoryName)
     const serviceTypeId = serviceTypesQuery.data?.find(item => item.code === detectedCode)?.id ?? ''
-    return {key:crypto.randomUUID(), productId:product.id, sku:product.sku, name:product.name, quantity:1, unitName:mobileSale ? product.unit || 'Cái' : 'Cái', warrantyPeriod:'3 tháng', unitPrice:product.salePrice, discountAmount:0, serviceTypeId}
+    return {key:crypto.randomUUID(), productId:product.id, sku:product.sku, name:product.name, quantity:1, unitName:saleWizard ? product.unit || 'Cái' : 'Cái', warrantyPeriod:'3 tháng', unitPrice:product.salePrice, discountAmount:0, serviceTypeId}
   }
 
   function addProduct(product: Product) {
@@ -609,7 +608,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     setCustomerAddress(customer.address ?? '')
     setCustomerNotes(customer.notes ?? '')
     setShowCustomerEditor(false)
-    if (!mobileSale && customer.phone) lookupMutation.mutate({ phone: customer.phone, selectedCustomerId: customer.id })
+    if (!saleWizard && customer.phone) lookupMutation.mutate({ phone: customer.phone, selectedCustomerId: customer.id })
   }
 
   function updateCartLine(key: string, changes: Partial<CartLine>) {
@@ -757,7 +756,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       confirmedExcess: excess || undefined,
       type: invoiceType,
       intakeEdit: editingIntake || undefined,
-      saleWizard: mobileSale || undefined,
+      saleWizard: saleWizard || undefined,
       customerId,
       customerName,
       customerPhone,
@@ -817,7 +816,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         ? fromDateTimeLocal(paymentDueDate)
         : null,
       salesOrderStatus: invoiceType === 'Sale' ? salesOrderStatus : null,
-      settlementMode: editingSale ? 'PayLater' : mobileSale && !isInstallment
+      settlementMode: editingSale ? 'PayLater' : saleWizard && !isInstallment
         ? settlementFor(salesOrderStatus, settlementMode, receiptAmount, receiptOutstanding) : isInstallment ? 'Deposit' : isPartialReceipt ? partialMode : settlementMode,
       reserveInventory: invoiceType === 'Sale' && salesOrderStatus !== 'Delivered' && reserveInventory,
       deliveryDebtReason: editingSale ? saved?.deliveryDebtReason ?? null : invoiceType === 'Sale' && salesOrderStatus === 'Delivered' && outstanding > 0
@@ -829,7 +828,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       repairStatus,
       expectedReturnAtUtc: (posted || editingIntake) && saved?.expectedReturnAtUtc && expectedReturnAt===toDateTimeLocal(new Date(saved.expectedReturnAtUtc)) ? saved.expectedReturnAtUtc : invoiceType === 'Repair' && expectedReturnAt ? fromDateTimeLocal(expectedReturnAt) : null,
       repairEditToken: posted || editingSale || (invoiceId && invoiceType==='Repair') ? editToken.current : undefined,
-      expectedRepairTotal: notesOnly ? saved?.totalAmount : posted || mobileSale || (invoiceId && invoiceType==='Repair') ? total : null,
+      expectedRepairTotal: notesOnly ? saved?.totalAmount : posted || saleWizard || (invoiceId && invoiceType==='Repair') ? total : null,
       repairs: invoiceType === 'Repair' ? repairDevices.map((device) => ({
         id: creatingIntake ? device.key : device.id ?? null,
         newMachineId: editingIntake && !device.id ? device.key : undefined,
@@ -894,7 +893,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   }
 
   function validateReceipt() {
-    if (mobileSale && isInstallment && (!installmentProvidersQuery.data?.some(x=>x.isActive && x.name===installmentProvider)
+    if (saleWizard && isInstallment && (!installmentProvidersQuery.data?.some(x=>x.isActive && x.name===installmentProvider)
       || !accountsQuery.data?.some(a=>a.id===installmentPaymentAccountId && a.isActive)))
       return 'Chọn đơn vị trả góp và tài khoản nhận đang hoạt động.'
     if (newReceiptAmount > 0) {
@@ -910,8 +909,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     if (!isInstallment && (settlementMode === 'Deposit' || settlementMode === 'PartialPayment') && newReceiptAmount <= 0) {
       return partialMode === 'Deposit' ? 'Hãy nhập số tiền khách đặt cọc.' : 'Hãy nhập số tiền khách thanh toán lần này.'
     }
-    if (invoiceType === 'Sale' && needsSaleDebtApproval(salesOrderStatus, outstanding, mobileSale && isInstallment)) {
-      if (mobileSale && !access.debt) return 'Chưa có quyền giao nợ. Chọn Chờ giao hoặc Thu đủ.'
+    if (invoiceType === 'Sale' && needsSaleDebtApproval(salesOrderStatus, outstanding, saleWizard && isInstallment)) {
+      if (saleWizard && !access.debt) return 'Chưa có quyền giao nợ. Chọn Chờ giao hoặc Thu đủ.'
       if (!paymentDueDate) return 'Giao hàng còn công nợ cần ngày đến hạn thanh toán.'
       if (!deliveryDebtReason.trim()) return 'Giao hàng còn công nợ cần lý do được quản lý phê duyệt.'
     }
@@ -975,7 +974,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     <div className="sales-discount-grid">
       <label><span>Chương trình khuyến mãi</span><div className="discount-add-control"><span className="select-shell"><select value={promotionId} onChange={(event) => setPromotionId(event.target.value)}><option value="">Chọn chương trình…</option>{promotionsQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name} ({discountText(item.value, item.discountType)})</option>)}</select><ChevronDown size={15} /></span><button type="button" className="secondary-button" disabled={!selectedPromotion || subtotal < selectedPromotion.minimumOrderAmount || discounts.some((item) => item.source === 'Promotion' && item.promotionId === promotionId)} onClick={addPromotionDiscount}><Plus size={16} /> Thêm</button><button type="button" className="secondary-button manual-discount-button" onClick={() => setShowManualDiscount((current) => !current)}><Plus size={16} /> Thêm khuyến mãi nhập tay</button></div></label>
       <label><span>Mã voucher</span><div className="voucher-input"><input value={voucherCode} onChange={(event) => setVoucherCode(event.target.value.toUpperCase())} placeholder="Nhập mã…" /><button type="button" className="secondary-button" disabled={!voucherCode.trim() || subtotal <= 0 || voucherMutation.isPending || discounts.some((item) => item.source === 'Voucher' && item.voucherCode === voucherCode.trim())} onClick={() => voucherMutation.mutate()}>{voucherMutation.isPending ? 'Đang kiểm tra…' : 'Thêm voucher'}</button></div></label>
-      {(intake || mobileSale) && selectedPromotion && subtotal < selectedPromotion.minimumOrderAmount &&
+      {(intake || saleWizard) && selectedPromotion && subtotal < selectedPromotion.minimumOrderAmount &&
         <p role="alert">Đơn tối thiểu {currency.format(selectedPromotion.minimumOrderAmount)}</p>}
     </div>
     {showManualDiscount && <div className="manual-discount-entry">
@@ -987,8 +986,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       {resolvedDiscounts.map((discount) => <article key={discount.key}>
         <span className={`discount-source source-${discount.source.toLowerCase()}`}>{discount.source === 'Promotion' ? 'Khuyến mãi' : discount.source === 'Voucher' ? 'Voucher' : 'Nhập tay'}</span>
         <div><strong>{discount.name}</strong>{discount.voucherCode && <small>Mã: {discount.voucherCode}</small>}</div>
-        <b>{discount.amount === 0 ? (mobileSale ? 'Tặng kèm' : 'Quà tặng · 0 ₫') : '− ' + currency.format(discount.amount)}</b>
-        {(intake || mobileSale) && discount.source === 'Promotion' && promotionsQuery.data?.some(o => o.id === discount.promotionId && o.minimumOrderAmount > subtotal) &&
+        <b>{discount.amount === 0 ? (saleWizard ? 'Tặng kèm' : 'Quà tặng · 0 ₫') : '− ' + currency.format(discount.amount)}</b>
+        {(intake || saleWizard) && discount.source === 'Promotion' && promotionsQuery.data?.some(o => o.id === discount.promotionId && o.minimumOrderAmount > subtotal) &&
           <small role="alert">Chưa đủ giá trị đơn tối thiểu</small>}
         <button type="button" className="icon-button" onClick={() => setDiscounts((current) => current.filter((item) => item.key !== discount.key))} aria-label={`Xóa ${discount.name}`}><Trash2 size={16} /></button>
       </article>)}
@@ -999,8 +998,8 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
 
   const savedPayment = (canPost: boolean) => saved && invoiceId ? (
     <InvoiceCollection key={saved.id} invoice={saved} canPost={canPost && !progressBusy && !createMutation.isPending && !deleting}
-      beforeOpen={()=>mobile || !dirty.current}
-      done={()=>onCreated(saved.id, undefined, saved.type, mobile?'view':'close')}/>
+      beforeOpen={()=>canPost && (intake || saleWizard || !dirty.current)}
+      done={()=>onCreated(saved.id, undefined, saved.type, 'view')}/>
   ) : null
   const paymentSection = <section className="sales-summary-card summary-payment-card">
     <div className="summary-payment-title"><span><Banknote size={18} /></span><div><h3>Nguồn tiền thanh toán</h3></div></div>
@@ -1065,14 +1064,14 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     {newReceiptAmount > 0 && isPastLocalBusinessDate(paymentReceivedAt) && <label className="payment-backdate-reason"><span>Lý do nhập lùi ngày *</span><textarea rows={2} value={resolvedPayments.find((payment) => payment.amount > 0)?.notes ?? ''} onChange={(event) => setPayments((current) => current.map((payment) => ({ ...payment, notes: event.target.value })))} placeholder="Ví dụ: Nhập bổ sung giao dịch thực nhận ngày trước theo chứng từ đối soát" required /><small>Lý do này được lưu vào từng giao dịch thanh toán để phục vụ audit.</small></label>}
   </section>
 
-  if (mobile && (mobileSale || (copyFrom && initialType==='Sale')) &&
+  if ((saleWizard || (copyFrom && initialType==='Sale')) &&
     (invoiceSettingsQuery.isPending || invoiceSettingsQuery.isError || (sourceId && (hydrated!==sourceId || sourceQuery.isError)))) {
     return <div className="ri-root"><div className="ri-content ri-loading" role="dialog">
       {invoiceSettingsQuery.isError || sourceQuery.isError ? <><p>Chưa tải được dữ liệu bán hàng.</p>
         <button onClick={()=>void (invoiceSettingsQuery.isError ? invoiceSettingsQuery : sourceQuery).refetch()}>Thử lại</button></> : 'Đang mở hóa đơn…'}
       <button onClick={onClose}>Đóng</button></div></div>
   }
-  if (mobile && invoiceId && (sourceQuery.isError || !saved || saved.id !== invoiceId || hydrated !== invoiceId ||
+  if (invoiceId && (sourceQuery.isError || !saved || saved.id !== invoiceId || hydrated !== invoiceId ||
       (editingIntake && (slots.isError || !slots.data)))) {
     const failed = sourceQuery.isError || slots.isError || (saved && saved.id !== invoiceId)
     return <div className="ri-root"><div className="ri-content ri-loading" role="dialog">
@@ -1085,7 +1084,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
   if (sourceId && invoiceQuery.isLoading) return <div className="sales-editor-backdrop"><div className="sales-editor-loading">Đang tải hóa đơn để chỉnh sửa…</div></div>
   if (sourceId && invoiceQuery.isError) return <div className="sales-editor-backdrop"><div className="sales-editor-loading"><div className="form-alert">{invoiceQuery.error.message}</div><button className="secondary-button" disabled={progressBusy || deleting} onClick={onClose}>Đóng</button></div></div>
 
-  if (mobileSale) {
+  if (saleWizard) {
     const original = editingSale ? saved : undefined
     const readonly = (!administrator && !hasPermission('sales.manage')) || !!original && (!original.saleWizardEnabled || original.archived ||
       !original.salesOrderStatus || (notesOnly && original.salesOrderStatus !== 'Delivered') ||
@@ -1192,7 +1191,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
         if(!result.id || result.type!=='Sale' || (original && (result.id!==original.id || result.number!==original.number)))
           throw new Error('Phản hồi không khớp mã phiếu.')
         client.setQueryData(['sales-invoice',result.id],result)
-        for(const key of ['sales-invoices','sales-summary','customer-history','customers','intake-products','products','invoice-print'])
+        for(const key of ['sales-invoices','sales-summary','customer-history','customers','intake-products','products','invoice-print','dashboard-summary','report-panel','revenue-report'])
           void client.invalidateQueries({queryKey:[key]})
         return result
       }} onClose={onClose} onNew={startNew} finish={(id,action)=>onCreated(id,undefined,'Sale',action)}/>
@@ -1218,7 +1217,7 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
     return <>
     <IntakeHistory.Provider value={{Editor:SalesInvoiceDialog, openIds:[...(parentIntake?.openIds ?? []), ...(original ? [original.id] : [])]}}>
     <RepairIntake cardProps={cardProps} voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText||voiceFeatures.data?.zaloVoice))}
-    startVoice={desktopVoice||new URLSearchParams(location.hash.split('?')[1]).has('voice')}
+    startVoice={voice}
     setDue={value=>setExpectedReturnAt(toDateTimeLocal(new Date(value)))}
     original={original} readOnly={readOnly} notesOnly={notesOnly} quoteLocked={quoteLocked}
     lockedMachines={adjusting ? [] : savedMachines.filter(m => deliveredIds.has(m.id) || m.status === 'Stopped' || m.status === 'Cancelled').map(m => m.id)}
@@ -1353,7 +1352,6 @@ function InvoiceEditor({ startNew, preset, onPickup, copyFrom, showActions = fal
       <header className="sales-editor-head">
         <div><h2 className="invoice-page-title">{invoiceType === 'Sale' ? 'HÓA ĐƠN BÁN HÀNG' : allHandedOver ? 'HOÁ ĐƠN SỬA CHỮA' : 'PHIẾU TIẾP NHẬN'}</h2>{invoiceId && <strong>{invoiceQuery.data?.number}</strong>}</div>
         <div>
-          {enableVoice&&voiceFeatures.data?.pwa&&<button type="button" className="secondary-button" onClick={()=>{if(!dirty.current)setDesktopVoice(true);else window.alert("Đã có dữ liệu. Hãy hoàn tất phiếu đang nhập.")}}>Nhận máy bằng giọng nói</button>}
           {administrator&&saved&&<button type="button" className="secondary-button" disabled={progressBusy||createMutation.isPending} onClick={()=>{
             if(dirty.current){window.alert('Hãy lưu các thay đổi đang nhập trước khi điều chỉnh trạng thái.');return}
             showRevision(true)

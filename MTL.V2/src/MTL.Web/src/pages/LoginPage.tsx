@@ -1,3 +1,4 @@
+import { Install } from '../mobile/MobileApp'
 import { ArrowRight, CheckCircle2, LockKeyhole, PackageCheck, ShieldCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../auth/AuthProvider'
@@ -66,7 +67,7 @@ export function LoginPage() {
             {submitting ? 'Đang xác thực…' : 'Đăng nhập'} <ArrowRight size={18} />
           </button>
           <small className="security-note">Phiên làm việc được bảo vệ bằng cookie HttpOnly và CSRF token.</small>
-          <ReleaseInfo />
+          <ReleaseInfo /><div className="pwa-ui"><Install/></div>
         </form>
       </section>
     </div>

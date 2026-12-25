@@ -1,6 +1,15 @@
 import { useEffect, useRef, type RefObject } from 'react'
 
-export function useWizardBack(root: RefObject<HTMLDivElement | null>, back: () => void) {
+export function useWizardBack(root: RefObject<HTMLDivElement | null>, back: () => void, unsaved = false) {
+  useEffect(() => {
+    if (!unsaved) return
+    function warn(event:BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload',warn)
+    return () => window.removeEventListener('beforeunload',warn)
+  }, [unsaved])
   const handleBack = useRef(back)
   useEffect(() => { handleBack.current = back })
   useEffect(() => {

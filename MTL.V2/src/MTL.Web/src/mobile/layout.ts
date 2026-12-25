@@ -13,15 +13,16 @@ export const MobileLaunch = createContext<Launch | undefined>(undefined)
 export function useMobileLaunch() { return useContext(MobileLaunch) }
 
 const phoneMedia = '(max-width: 767px), (max-height: 500px) and (pointer: coarse)'
+const desktopMedia = '(min-width: 1024px)'
 function subscribe(notify: () => void) {
-  const media = window.matchMedia(phoneMedia)
-  media.addEventListener('change', notify)
-  return () => media.removeEventListener('change', notify)
+  const media = [phoneMedia, desktopMedia].map(query => window.matchMedia(query))
+  media.forEach(m => m.addEventListener('change', notify))
+  return () => media.forEach(m => m.removeEventListener('change', notify))
 }
 
 export function useMobileLayout() {
-  const phone = useSyncExternalStore(subscribe, () => window.matchMedia(phoneMedia).matches)
-  return phone ? 'phone' : 'tablet'
+  return useSyncExternalStore(subscribe, () => window.matchMedia(phoneMedia).matches
+    ? 'phone' as const : window.matchMedia(desktopMedia).matches ? 'web' as const : 'tablet' as const)
 }
 
 export function usePhoneLayout() {

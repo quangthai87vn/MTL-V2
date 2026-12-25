@@ -37,15 +37,14 @@ type ListProps = {
   refreshing: boolean
   refresh: () => void
   open: (row: SalesInvoice) => void
-  canPickup: (row: SalesInvoice) => boolean
-  pickup: (row: SalesInvoice) => void
+  actions: (row: SalesInvoice) => ReactNode
   reset: () => void
   filtered: boolean
   sort: string
   changeSort: (value: string) => void
 }
 
-export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, canPickup, pickup, reset, filtered, sort, changeSort }: ListProps) {
+export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, actions, reset, filtered, sort, changeSort }: ListProps) {
   const [receipt, setReceipt] = useState<SalesInvoice | null>(null)
   return <div className="bill-list" aria-busy={loading}>
     <div className="bill-count">
@@ -63,7 +62,6 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
       const summary = listSummary(row)
       const product = row.type === 'Sale' ? compactProductSummary(summary) : null
       const hint = invoicePaymentHint(row)
-      const ready = canPickup(row)
       return <article key={row.id} className="bill-card" data-order-tone={listStatus(row).tone}>
         <Contact row={row} icon/>
         <Reference row={row}/>
@@ -86,9 +84,8 @@ export function InvoiceCards({ rows, total, loading, refreshing, refresh, open, 
             </button>}
           </div>
           <b>{currency.format(row.totalAmount)}</b>
-          {ready && <button type="button" className="bill-pickup" aria-haspopup="dialog"
-            aria-label={'Trả máy · ' + row.number} onClick={() => pickup(row)}>Trả máy</button>}
         </footer>
+        <div className="bill-actions">{actions(row)}</div>
         <button type="button" className="bill-open" aria-label={'Xem phiếu ' + row.number + ' của ' + row.customerName}
           aria-haspopup="dialog" onClick={() => open(row)}/>
       </article>

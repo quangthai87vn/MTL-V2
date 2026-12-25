@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { currency } from '../lib/displayFormat'
 import { useState } from 'react'
@@ -83,7 +84,7 @@ export function ReportPanels({panel,title,closing,mobile=false}:{panel:Panel;tit
           {actionable&&<td>{action&&<PerformanceAction key={action.id+(action.revision??'')} action={action} row={cells}/>}</td>}
           {cells.map((v,j)=><td data-label={sheet.columns[j]} className={typeof v==='number'?'money':''} key={j}>
             {sheet.columns[j]==='Hóa đơn'&&v&&hasPermission('sales.read')
-              ?<a href={(mobile?'#':'')+'/sales?invoice='+encodeURIComponent(v)}>{v}</a>
+              ?<Link to={'/sales?invoice='+encodeURIComponent(v)}>{v}</Link>
               :sheet.columns[j]==='Điện thoại'&&typeof v==='string'&&hasPermission('customers.read')&&/^\+?[0-9 .()-]{7,20}$/.test(v)
                 ?<a href={'tel:'+v.replace(/[^0-9+]/g,'')}>{v}</a>:show(v)}
           </td>)}</tr>)}

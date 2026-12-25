@@ -1,47 +1,80 @@
-import { MarketingPage } from './pages/MarketingPage'
-import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
 import { AppShell } from './components/AppShell'
-import { CustomersPage } from './pages/CustomersPage'
-import { ChangePasswordPage } from './pages/ChangePasswordPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { EmployeesPage } from './pages/EmployeesPage'
-import { LoginPage } from './pages/LoginPage'
-import { ModulePlaceholderPage } from './pages/ModulePlaceholderPage'
-import { ProductsPage } from './pages/ProductsPage'
-import { PurchasesPage } from './pages/PurchasesPage'
-import { ReportsPage } from './pages/ReportsPage'
-import { QuotesPage } from './pages/QuotesPage'
-import { SalesPage } from './pages/SalesPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { TradeInsPage } from './pages/TradeInsPage'
+import { PageBoundary } from './mobile/MobileApp'
+import { MobileLaunch, MobileLayout, useMobileLayout, usePhoneLayout } from './mobile/layout'
+import { installEditorViewport } from './mobile/editorViewport'
+import { destination } from './mobile/routes'
+
+const MarketingPage = lazy(() => import('./pages/MarketingPage').then(m => ({ default: m.MarketingPage })))
+const CustomersPage = lazy(() => import('./pages/CustomersPage').then(m => ({ default: m.CustomersPage })))
+const ChangePasswordPage = lazy(() => import('./pages/ChangePasswordPage').then(m => ({ default: m.ChangePasswordPage })))
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ default: m.DashboardPage })))
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then(m => ({ default: m.EmployeesPage })))
+const LoginPage = lazy(() => import('./pages/LoginPage').then(m => ({ default: m.LoginPage })))
+const ModulePlaceholderPage = lazy(() => import('./pages/ModulePlaceholderPage').then(m => ({ default: m.ModulePlaceholderPage })))
+const ProductsPage = lazy(() => import('./pages/ProductsPage').then(m => ({ default: m.ProductsPage })))
+const PurchasesPage = lazy(() => import('./pages/PurchasesPage').then(m => ({ default: m.PurchasesPage })))
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then(m => ({ default: m.ReportsPage })))
+const QuotesPage = lazy(() => import('./pages/QuotesPage').then(m => ({ default: m.QuotesPage })))
+const SalesPage = lazy(() => import('./pages/SalesPage').then(m => ({ default: m.SalesPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })))
+const TradeInsPage = lazy(() => import('./pages/TradeInsPage').then(m => ({ default: m.TradeInsPage })))
+
+const permissions:Record<string,string> = {
+  '/sales':'sales.read', '/sales/quotes':'quotes.read', '/trade-ins':'tradeins.read',
+  '/products':'products.read','/customers':'customers.read','/reports':'reports.read',
+}
 
 function ProtectedLayout() {
-  const { user } = useAuth()
+  const { user, hasPermission } = useAuth()
   const location = useLocation()
-  if (!user) return <Navigate to="/login" state={{ document: location.pathname + location.search }} replace />
-  if (user.mustChangePassword) return <Navigate to="/change-password" replace />
-  return <AppShell><Outlet /></AppShell>
+  const navigation = useNavigationType()
+  const {search,state,key} = location
+  const pathname = location.pathname.toLowerCase().replace(/\/+$/, '') || '/'
+  const target = destination(pathname + search)
+  if (!user || user.mustChangePassword)
+    return <Navigate to={user ? '/change-password' : '/login'} state={{ document:target }} replace />
+  if (pathname !== location.pathname && permissions[pathname])
+    return <Navigate to={target} replace />
+  const permission = permissions[pathname]
+  const denied = permission && !hasPermission(permission)
+  if (denied) {
+    const fallback = Object.keys(permissions).find(path => hasPermission(permissions[path]!))
+    if (fallback) return <Navigate to={fallback} replace />
+  }
+  // Replace one-shot voice requests before mounting the wizard and its Back guard.
+  if (pathname === '/sales' && target.startsWith('/sales?voice=')) {
+    const voice = new URLSearchParams(search).get('voice')
+    return <Navigate to="/sales" replace state={{launch:{create:'Repair'},voice}}/>
+  }
+  const launch = navigation === 'PUSH' || (navigation === 'REPLACE' && state?.voice) ? state?.launch : undefined
+  return <AppShell>
+    <MobileLaunch key={pathname === '/sales' ? 'sales:' + (new URLSearchParams(search).get('invoice') ?? '') : key} value={launch}>
+      <PageBoundary>
+        <Suspense fallback={<p role="status">Đang mở trang…</p>}>
+          {denied ? <p role="alert">Chưa có quyền truy cập. Liên hệ quản trị viên.</p> : <Outlet />}
+        </Suspense>
+      </PageBoundary>
+    </MobileLaunch>
+  </AppShell>
+}
+
+function Reports() {
+  return <ReportsPage mobile={usePhoneLayout()}/>
 }
 
 export function App() {
-  const { user, isLoading } = useAuth()
-  const linked = useLocation().state?.document
-  const afterLogin = typeof linked === 'string' && /^\/sales\/quotes(?:\?(?:id|customer)=[a-f\d-]{36}|\?new=1)?$/i.test(linked) ? linked : typeof linked === 'string' && /^\/(?:sales|trade-ins)\?detail=[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(linked) ? linked : '/'
-
-  if (isLoading) {
-    return (
-      <div className="app-loader">
-        <div className="loader-mark">MTL</div>
-        <span>Đang khởi tạo hệ thống…</span>
-      </div>
-    )
-  }
-
-  return (
+  const { user } = useAuth()
+  const layout = useMobileLayout()
+  const {state} = useLocation()
+  const afterLogin = destination(state?.document)
+  useEffect(installEditorViewport, [])
+  return <MobileLayout value={layout}><Suspense fallback={<p role="status">Đang mở MTL…</p>}>
     <Routes>
-      <Route path="/login" element={user ? <Navigate to={user.mustChangePassword ? '/change-password' : afterLogin} replace /> : <LoginPage />} />
-      <Route path="/change-password" element={user ? <ChangePasswordPage /> : <Navigate to="/login" replace />} />
+      <Route path="/login" element={user ? <Navigate to={user.mustChangePassword ? '/change-password' : afterLogin} state={user.mustChangePassword ? state : null} replace /> : <LoginPage />} />
+      <Route path="/change-password" element={user ? <ChangePasswordPage /> : <Navigate to="/login" state={state} replace />} />
       <Route element={<ProtectedLayout />}>
         <Route index element={<DashboardPage />} />
         <Route path="products" element={<ProductsPage />} />
@@ -53,11 +86,10 @@ export function App() {
         <Route path="purchases" element={<PurchasesPage />} />
         <Route path="inventory" element={<ModulePlaceholderPage module="inventory" />} />
         <Route path="marketing" element={<MarketingPage />} />
-        <Route path="reports" element={<ReportsPage />} />
+        <Route path="reports" element={<Reports />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to={user ? '/' : '/login'} replace />} />
     </Routes>
-  )
+  </Suspense></MobileLayout>
 }
-

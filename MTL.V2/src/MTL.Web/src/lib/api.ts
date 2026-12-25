@@ -34,6 +34,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
 
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new ApiError('Không có kết nối. Chưa gửi yêu cầu. Kiểm tra mạng và thử lại.', 503)
     headers.set('X-CSRF-TOKEN', await ensureCsrfToken())
   }
 

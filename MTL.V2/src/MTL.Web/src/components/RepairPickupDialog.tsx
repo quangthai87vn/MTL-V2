@@ -3,7 +3,7 @@ import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { pickupNow, pickupTimeError, pickupUtc, receiptError, useCanBackdateReceipt, type PickupDraft } from '../lib/pickupTime'
 import { PaymentHistory } from './PaymentHistory'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MoneyInput } from './InvoiceMoneyInput'
 import { Banknote, Building2, Plus, X } from 'lucide-react'
@@ -80,6 +80,9 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   }
   const problem = validationMessage()
   const valid = !problem && !details.isFetching && !details.isError
+  const sending = useRef(false)
+  const last = useRef<{fingerprint:string; key:string} | null>(null)
+  const [checking, setChecking] = useState(false)
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
@@ -90,7 +93,7 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
         { method: 'Cash', amount: cashAmount, paidAtUtc, notes, paymentAccountId: null },
         { method: 'BankTransfer', amount: transferAmount, paidAtUtc, notes, paymentAccountId: accountId },
       ].filter(payment => payment.amount > 0) : []
-      await api.post(`/api/sales/${invoiceId}/repairs/deliver`, {
+      const request = {
         productLines: finalPickup ? products.filter(line=>serials[line.id]?.trim()).map(line=>({
           salesInvoiceLineId:line.id, serialNumbers:(serials[line.id]??'').split(',').map(x=>x.trim()).filter(Boolean)
         })) : [],
@@ -99,7 +102,10 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
         payments,
         reason: note.trim() || 'Bàn giao thiết bị cho khách',
         ...(finalPickup ? { debtReason: null, paymentDueDateUtc: null } : {}),
-      }, { idempotencyKey: crypto.randomUUID() })
+      }
+      const fingerprint = JSON.stringify(request)
+      if (last.current?.fingerprint !== fingerprint) last.current = { fingerprint, key: crypto.randomUUID() }
+      await api.post(`/api/sales/${invoiceId}/repairs/deliver`, request, { idempotencyKey: last.current.key })
       return `${invoice?.number} · Đã trả ${ids.length} máy · Còn ${remaining.length - ids.length} máy` +
         (amount ? ` · Đã thu ${money.format(amount)} ${method === 'Mixed' ? '(tiền mặt + chuyển khoản)' : banking ? 'qua chuyển khoản' : 'tiền mặt'}` : ' · Không thu thêm')
     },
@@ -107,7 +113,16 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
       void client.invalidateQueries({ queryKey: ['sales-invoice', invoiceId] })
       onDone(message)
     },
-    onError: () => { void details.refetch() },
+    onError: async () => {
+      // After a lost response the selected machines may already be delivered.
+      // Do not silently select remaining machines for a second submission.
+      setSelection(ids)
+      setChecking(true)
+      const latest = await details.refetch()
+      if (latest.isSuccess && latest.data.concurrencyToken === invoice?.concurrencyToken)
+        setChecking(false)
+    },
+    onSettled: () => { sending.current = false },
   })
   return <dialog className="pickup-box" aria-labelledby="pickup-title"
     ref={node => { if (node && !node.open) node.showModal() }}
@@ -177,12 +192,18 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
       </div></div>
       {problem && !pickupTimeError(pickupTime, selected) && <small role="status">{problem}</small>}
       {ready&&<>
-        <button className="primary-button" disabled={!valid || submit.isPending} onClick={()=>submit.mutate()}>
+        <button className="primary-button" disabled={!valid || submit.isPending || checking} onClick={()=>{
+          if (sending.current || !valid || checking) return
+          sending.current = true
+          submit.mutate()
+        }}>
           {submit.isPending ? 'Đang xử lý…' : amount ? 'Xác nhận thu tiền và trả '+ids.length+' máy' : 'Xác nhận trả '+ids.length+' máy'}
         </button>
       </>}
     </>}
-    {submit.error && <p role="alert">{submit.error.message}</p>}
-    {ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails({ pickupTime, paidTime, receiptReason, note })}>Thu một phần hoặc ghi nợ</button>}
+    {submit.error && <p role="alert">{checking
+      ? 'Chưa xác nhận được lần bàn giao trước hoặc phiếu đã thay đổi. Đóng và mở lại phiếu để kiểm tra máy và tiền đã thu.'
+      : submit.error.message}</p>}
+    {!checking && ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails({ pickupTime, paidTime, receiptReason, note })}>Thu một phần hoặc ghi nợ</button>}
   </dialog>
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Banknote, Pencil, X } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { currency } from '../lib/displayFormat'
 import { receiptParts, type Level, type Sources } from '../lib/collection'
 import { pickupNow, pickupUtc, receiptError, useCanBackdateReceipt } from '../lib/pickupTime'
@@ -79,7 +79,7 @@ export function InvoiceCollection({invoice: row, canPost, beforeOpen, done, dire
     directClose?.()
   }
   function success(){
-    for (const key of ['sales-invoice','sales-invoices','sales-summary','receipt-editor','report-panel','revenue-report',
+    for (const key of ['sales-invoice','sales-invoices','sales-summary','receipt-editor','dashboard-summary','report-panel','revenue-report',
         'customers','customer-history','customer-details','sales-customer-history']) {
       void client.invalidateQueries({queryKey: key === 'sales-invoice' || key === 'receipt-editor' ? [key,row.id] : [key]})
     }
@@ -137,6 +137,19 @@ function Collect({invoice: row, success, close, busy}: {
   const issue = parts.error || (parts.amount>0 && receiptError(time, note, allowed))
   const last = useRef<{body:string;key:string}|null>(null)
   const lock = useRef(false)
+  // A failed transport can follow a committed receipt. Read the server version
+  // before allowing any new attempt, never replay money on reconnect.
+  const [reconcile,setReconcile] = useState('')
+  const verify = useMutation({
+    retry:false,
+    mutationFn:()=>api.get<SalesInvoiceDetails>('/api/sales/'+row.id),
+    onSuccess:latest=>{
+      if(latest.concurrencyToken!==row.concurrencyToken || latest.outstandingAmount!==row.outstandingAmount) {
+        setReconcile('Phiếu đã thay đổi. Còn thu '+currency.format(latest.outstandingAmount)+'. Mở lại phiếu để kiểm tra lịch sử trước khi thu tiếp.')
+      } else setReconcile('')
+    },
+    onSettled:()=>busy(false),
+  })
   const save = useMutation({
     retry:false,
     mutationFn: async () => {
@@ -147,16 +160,21 @@ function Collect({invoice: row, success, close, busy}: {
       return api.post<SalesInvoiceDetails>('/api/sales/'+row.id+'/collections',body,{idempotencyKey:last.current.key})
     },
     onSuccess:success,
+    onError:error=>{
+      verify.reset()
+      if(!(error instanceof ApiError) || [408,409].includes(error.status) || error.status>=500)
+        setReconcile('Chưa thể xác định kết quả. Kiểm tra lại số dư trước khi thu tiếp.')
+    },
     onSettled:()=>{lock.current=false;busy(false)}
   })
   const amount = parts.amount
   function post(){
-    if (!amount || issue || save.isPending || lock.current) return
+    if (reconcile || !amount || issue || save.isPending || lock.current) return
     if (!window.confirm('Xác nhận thực nhận '+currency.format(amount)+' cho '+row.number+'?'))return
     lock.current=true;busy(true);save.mutate()
   }
   return <>
-    <fieldset disabled={save.isPending} onChange={()=>save.reset()}>
+    <fieldset disabled={save.isPending || !!reconcile} onChange={()=>save.reset()}>
       <legend>Thu lần này</legend>
       <div className="mc-choice">{([['later','Thanh toán sau'],['part','Thu một phần'],['full','Thu đủ']] as const).map(([value,label])=>
         <button type="button" key={value} aria-pressed={level===value} onClick={()=>{pay(value);save.reset()}}>{label}</button>)}</div>
@@ -178,9 +196,15 @@ function Collect({invoice: row, success, close, busy}: {
       </>}
     </fieldset>
     {issue && <p role="alert">{issue}</p>}
-    {save.error && <p role="alert">{save.error.message} Kiểm tra lịch sử nếu kết nối bị gián đoạn.</p>}
+    {save.error && !reconcile && <p role="alert">{save.error.message} Kiểm tra lịch sử nếu kết nối bị gián đoạn.</p>}
     <div className="mc-footer">
-      {level==='later' ? <button type="button" className="secondary-button" onClick={close}>Đóng · Không thu</button> :
+      {reconcile ? <div>
+        <p role="alert">{reconcile}</p>
+        {verify.isError && <p role="alert">Chưa đọc được phiếu. Kiểm tra kết nối và thử lại.</p>}
+        {verify.isSuccess ? <button type="button" className="secondary-button" onClick={success}>Mở lại phiếu</button>
+          : <button type="button" className="secondary-button" disabled={verify.isPending}
+            onClick={()=>{busy(true);save.reset();verify.mutate()}}>Kiểm tra số dư</button>}
+      </div> : level==='later' ? <button type="button" className="secondary-button" onClick={close}>Đóng · Không thu</button> :
         <button type="button" className="primary-button" disabled={!!issue||!amount||save.isPending} onClick={post}>
           {save.isPending?'Đang ghi nhận…':issue?'Kiểm tra khoản thu':'Xác nhận thu '+currency.format(amount)}</button>}
     </div>

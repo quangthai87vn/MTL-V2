@@ -1,10 +1,12 @@
 import { ArrowLeft, KeyRound, ShieldCheck } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { destination } from '../mobile/routes'
 import { useAuth } from '../auth/AuthProvider'
 
 export function ChangePasswordPage() {
   const { user, changePassword } = useAuth()
+  const target = destination(useLocation().state?.document)
   const navigate = useNavigate()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -23,7 +25,7 @@ export function ChangePasswordPage() {
     setError('')
     try {
       await changePassword(currentPassword, newPassword)
-      navigate('/', { replace: true })
+      navigate(target, { replace: true })
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không thể đổi mật khẩu.')
     } finally {

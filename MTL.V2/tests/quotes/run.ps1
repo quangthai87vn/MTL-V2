@@ -1,5 +1,5 @@
 # Run in a separate pwsh process. Uses fresh loopback-only databases and never loads a real store.
-param([string]$PgBin = 'C:\Program Files\PostgreSQL\18\bin', [switch]$Browser, [switch]$Profiles, [switch]$Payments)
+param([string]$PgBin = 'C:\Program Files\PostgreSQL\18\bin', [switch]$Browser, [switch]$Profiles, [switch]$Payments, [switch]$Adaptive)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Resolve-Path "$PSScriptRoot/../..")
@@ -61,7 +61,8 @@ try {
     & $env:QUOTE_PSQL -h 127.0.0.1 -p 55832 -U mtlqa -d quotes_web_test -v ON_ERROR_STOP=1 -f "$PSScriptRoot/actors.sql"
     python -X utf8 "$PSScriptRoot/accept.py"
     if ($Browser) { node "$PSScriptRoot/browser.cjs" }
-    if ($Payments) { node "$PSScriptRoot/payments.cjs" }
+    if ($Payments -or $Adaptive) { node "$PSScriptRoot/payments.cjs" }
+    if ($Adaptive) { node "$PSScriptRoot/adaptive.cjs" }
     if ($Profiles) { node "$PSScriptRoot/customer-profile.cjs" }
 } finally {
     foreach ($p in $processes) { if (!$p.HasExited) {Stop-Process -InputObject $p} }

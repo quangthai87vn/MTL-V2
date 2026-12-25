@@ -1,4 +1,4 @@
-async function browserChecks(ctx,id,saleId){
+async function browserChecks(ctx,id,saleId,pickups,bank){
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,args:['--disable-gpu','--renderer-process-limit=2']})
   const root=path.resolve('src/MTL.Web/dist')
   const context=await browser.newContext({storageState:await ctx.storageState(),serviceWorkers:'block',locale:'vi-VN'})
@@ -27,7 +27,7 @@ async function browserChecks(ctx,id,saleId){
       const entry=base+(width===390?'/mobile/#':'')+'/sales?detail='+id
       await p.goto(entry)
       await click('Sửa phiếu')
-      if(width===390){
+      {
         await p.getByText('Duyệt 6 bước',{exact:true}).waitFor()
         await shot('phieu')
         await click('Mở',p.locator('.ri-payment-review'))
@@ -52,7 +52,7 @@ async function browserChecks(ctx,id,saleId){
       await p.locator('.receipt-correction').waitFor()
       await shot('dieu-chinh')
       await click('Đóng thanh toán')
-      if(width===390) await click('Về phiếu')
+      await click('Về phiếu')
       await click('Điều chỉnh quản trị')
       await p.locator('#revision-title').waitFor()
       await shot('quan-tri')
@@ -60,7 +60,7 @@ async function browserChecks(ctx,id,saleId){
       await p.goto('about:blank')
       await p.goto(base+(width===390?'/mobile/#':'')+'/sales?detail='+saleId)
       await p.getByRole('button',{name:/^Sửa( phiếu)?$/}).first().click()
-      if(width===390) await click('Thanh toán',p.locator('.ri-root'))
+      await click('Thanh toán',p.locator('.ri-root'))
       await box.scrollIntoViewIfNeeded()
       await shot('ban-hang')
       if(width===1440) {
@@ -84,6 +84,35 @@ async function browserChecks(ctx,id,saleId){
       await preview.scrollIntoViewIfNeeded()
       await shot('mau-zalo')
       console.log(width,'browser OK')
+    }
+    for(const {id,total,paid} of pickups){
+      await p.setViewportSize(total===1000000 ? {width:860,height:1180} : {width:390,height:844})
+      await p.goto(base+'/sales?detail='+id)
+      await click('Trả máy',p.locator('.bill-preview'))
+      const dialog=p.locator('.pickup-box')
+      const due=(total-paid).toLocaleString('vi-VN')
+      const balance=await dialog.locator('.pickup-balance').innerText()
+      assert.ok(balance.includes(due))
+      assert.ok((await dialog.innerText()).includes('thu '+due))
+      await click('Chuyển khoản',dialog)
+      await dialog.locator('select').selectOption(bank.id)
+      await p.screenshot({path:path.join(output,'pickup-'+total+'.png')})
+      const requestUrl=base+'/api/sales/'+id+'/repairs/deliver'
+      const calls=[]
+      p.on('request',r=>{if(r.url()===requestUrl) calls.push(r.postDataJSON())})
+      const done=p.waitForResponse(r=>r.url()===requestUrl)
+      const confirm=dialog.getByRole('button',{name:/^Xác nhận thu tiền và trả/})
+      await p.waitForFunction(()=>document.querySelector('.pickup-box .primary-button:enabled'))
+      await confirm.evaluate(btn=>{btn.click();btn.click()})
+      const response=await done
+      assert.equal(response.status(),200,await response.text())
+      await dialog.waitFor({state:'hidden'})
+      assert.equal(calls.length,1)
+      assert.deepEqual(calls[0].payments.map(x=>x.amount),[total-paid])
+      await p.reload()
+      await p.locator('.bill-preview .bill-next').waitFor()
+      assert.equal(await p.locator('.bill-preview').getByRole('button',{name:'Trả máy'}).count(),0)
+      console.log('pickup browser OK',total,paid,due)
     }
     assert.deepEqual(errors,[])
   } catch(e){
@@ -309,7 +338,41 @@ async function test(){
   }
   await verifyPrint(ctx,sale.id,'ban-hang','200.000','330.000')
   console.log('HTTP OK, pickup twice, 3 receipts')
-  await browserChecks(ctx,doc.id,sale.id)
+  const pickups=[]
+  for(const [total,deposit,paid] of [[1000000,300000,400000],[2730000,530000,530000]]) {
+    const issue=new Date(Date.now()-180000).toISOString()
+    const ticket=await admin('',{...invoice,invoiceDateUtc:issue,lines:[],
+      settlementMode:'Deposit',payments:[{method:'Cash',amount:deposit,paidAtUtc:issue}],
+      repairs:[{...invoice.repairs[0],estimatedCost:total,services:[{serviceTypeId:service.id,amount:total}]}]})
+    assert.equal(ticket.paidAmount,deposit)
+    const path='/'+ticket.id
+    if(deposit!==paid) {
+      const src=await admin(path+'/sources')
+      const receipt=src.receipts[0]
+      const correction={key:key(),reason:'Đối chiếu tiền cọc tại quầy',invoiceVersion:src.invoiceVersion,
+        changes:[{paymentId:receipt.id,parts:[{accountId:receipt.financialAccountId,amount:paid}]}]}
+      await admin(path+'/sources',correction)
+      await admin(path+'/sources',correction)
+      assert.deepEqual((await admin(path+'/sources')).receipts.map(r=>r.amount),[paid])
+    }
+    const progress={repairOrderIds:ticket.repairs.map(r=>r.id),effectiveAtUtc:new Date(Date.now()-90000).toISOString()}
+    await admin(path+'/repairs/start',progress)
+    const ready=await admin(path+'/repairs/complete',progress)
+    assert.equal(ready.outstandingAmount,total-paid)
+    await verifyPrint(ctx,ticket.id,'cho-nhan-'+total,paid.toLocaleString('vi-VN'),(total-paid).toLocaleString('vi-VN'))
+    pickups.push({id:ticket.id,total,paid})
+  }
+  await browserChecks(ctx,doc.id,sale.id,pickups,bank)
+  for(const {id,total,paid} of pickups){
+    const ticket=await admin('/'+id)
+    assert.equal(ticket.repairStatus,'Delivered')
+    assert.equal(ticket.paidAmount,total)
+    assert.equal(ticket.outstandingAmount,0)
+    const {receipts}=await admin('/'+id+'/sources')
+    assert.equal(receipts.length,2)
+    assert.equal(receipts.find(x=>x.financialAccountId===bank.id).amount,total-paid)
+    await verifyPrint(ctx,id,'da-tra-'+total,total.toLocaleString('vi-VN'),'0')
+  }
   const collected=await admin(wait)
   assert.equal(collected.paidAmount,530000)
   assert.equal(collected.salesOrderStatus,'Confirmed')

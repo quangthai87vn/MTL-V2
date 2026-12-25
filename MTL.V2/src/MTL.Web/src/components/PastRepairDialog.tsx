@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useContext, useEffect, useState, useRef } from 'react'
 import { useAuth } from '../auth/AuthProvider'
-import { IntakeHistory, MobileLayout } from '../mobile/layout'
+import { IntakeHistory } from '../mobile/layout'
 import { InvoiceSummary } from '../mobile/Orders'
 import { InvoicePrintDialog } from './InvoicePrintDialog'
 import { createPortal } from 'react-dom'
@@ -36,9 +36,9 @@ export function PastRepairDialog({ visit, customerId, onClose }: {
   customerId: string
   onClose: () => void
 }) {
-  const mobile = useContext(MobileLayout) !== 'web'
   const {user, hasPermission} = useAuth()
   const history = useContext(IntakeHistory)
+  const mobile = !!history
   const client = useQueryClient()
   const [mode, setMode] = useState<'view'|'print'|'edit'>('view')
   const dialog = useRef<HTMLDialogElement>(null)

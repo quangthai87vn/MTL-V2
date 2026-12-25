@@ -14,13 +14,13 @@ type Machine={services?:Quote[];id:string;model:string;issue:string;accessories:
 export type IntakeDraft={printCode?:string;newCustomer?:boolean;id:string;version:string;name:string;phone:string;customerId?:string;state:string;questions:string[]
   appointment?:string;defaultDate:boolean;text:string;devices:Machine[]}
 type Receipt={invoiceId:string;number:string;printId?:string;status:string}
-type Props={saved:(invoice:SalesInvoiceDetails)=>void;phone:string;open:boolean;toggle:(open:boolean)=>void;apply:(d:IntakeDraft)=>Promise<void>;finish:(id:string)=>Promise<void>}
+type Props={link?:string;saved:(invoice:SalesInvoiceDetails)=>void;phone:string;open:boolean;toggle:(open:boolean)=>void;apply:(d:IntakeDraft)=>Promise<void>;finish:(id:string)=>Promise<void>}
 const status:Record<string,string>={Saved:'Chưa in',PrintPending:'Đang chờ trạm in',Printing:'Đang gửi lệnh in',queued:'Đã xếp hàng in',
   claimed:'Trạm đã nhận',spooled:'Đã chuyển vào hàng đợi Windows',expired:'Lệnh đã hết hạn',failed:'Chưa in · Kiểm tra trạm và quyền in',
   unknown:'Chưa rõ kết quả · Kiểm tra máy trước khi in lại'}
 function localTime(value?:string){return value?new Date(Date.parse(value)+7*3600000).toISOString().slice(0,16):''}
 function printActive(s:string){return ['PrintPending','Printing','queued','claimed'].includes(s)}
-export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props) {
+export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:Props) {
   const [pair,code]=useState<{code:string;expires:string}>()
   const {data:f,refetch:refreshLink}=useVoice(true,open&&!!pair)
   useEffect(()=>{
@@ -49,7 +49,6 @@ export function VoicePanel({phone,open,toggle,apply,finish,saved:onSaved}:Props)
   const recorder=useRef<MediaRecorder|null>(null)
   const generation=useRef(0)
   const recording=seconds!==undefined
-  const link=new URLSearchParams(location.hash.split('?')[1]).get('voice')
   const linked=link && /^[a-f\d-]{36}$/i.test(link)?link:null
   const job=useQuery({queryKey:['voice-job',saved?.printId],enabled:!!saved?.printId,
     queryFn:async()=>{
