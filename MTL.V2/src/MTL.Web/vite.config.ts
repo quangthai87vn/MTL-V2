@@ -2,8 +2,15 @@ import { screenPalette } from './screenPalette.ts'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const builtAt = new Date().toISOString()
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'mtl-pwa-release',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'pwa-release', source: JSON.stringify({ builtAt }) })
+    },
+  }],
   build: {
     rollupOptions: {
       input: ['index.html', 'mobile/index.html'],
@@ -16,7 +23,7 @@ export default defineConfig({
   },
   css: { postcss: { plugins: [screenPalette] } },
   define: {
-    __WEB_BUILD_UTC__: JSON.stringify(new Date().toISOString()),
+    __WEB_BUILD_UTC__: JSON.stringify(builtAt),
   },
   server: {
     port: 5173,

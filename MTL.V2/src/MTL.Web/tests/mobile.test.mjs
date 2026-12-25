@@ -100,10 +100,11 @@ test('internal destinations only, preserve invoice, quotation and Zalo intents',
 
 test('worker only catches an internal document navigation, never replay or cache',async () => {
   let handler, response
+  const connectivity = {onLine:false}
   const origin='https://mtl.test'
   runInNewContext(readFileSync(new URL('../public/mobile/sw.js', import.meta.url),'utf8'), {
-    self:{ location:{origin}, addEventListener:(event,cb)=>{assert.equal(event,'fetch');handler=cb} },
-    URL,Response,fetch:()=>Promise.reject(new Error('offline'))
+    self:{ location:{origin},navigator:connectivity,addEventListener:(event,cb)=>{if(event==='fetch')handler=cb} },
+    URL,Response
   })
   function dispatch(path,options) {
     response=null
@@ -114,7 +115,10 @@ test('worker only catches an internal document navigation, never replay or cache
     assert.equal(dispatch(url),null)
   assert.equal(dispatch('/sales',{method:'POST'}),null)
   assert.equal(dispatch('/sales',{mode:'cors'}),null)
-  for (const url of ['/mobile/','/sales?detail=123','/sales/quotes']) {
+  for (const url of ['/mobile/','/mobile/index.html','/sales?detail=123','/sales/quotes']) {
+    connectivity.onLine=true
+    assert.equal(dispatch(url),null)
+    connectivity.onLine=false
     const r=await dispatch(url)
     assert.equal(r.headers.get('Cache-Control'),'no-store')
     assert.match(await r.text(),/Không có kết nối/)

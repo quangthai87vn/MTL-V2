@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter, HashRouter } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthProvider'
 import { App } from './App'
+import { installPwaUpdates } from './pwaUpdates'
 import { legacyEntry } from './mobile/routes'
 import './lib/appearance'
 import './styles.css'
@@ -16,19 +17,9 @@ const bridge = legacyEntry()
 const app = <AuthProvider><App /></AuthProvider>
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  // The public proxy can retain sw.js even when nginx requests revalidation.
-  const version = import.meta.env.VITE_WEB_VERSION || __WEB_BUILD_UTC__
-  // Do not create a second scope for new installs. Old registrations update in place.
-  const scope = bridge ? '/mobile/' : '/'
-  const script = scope + 'sw.js?v=' + encodeURIComponent(version)
-  const register = (url: string) => navigator.serviceWorker.register(url, {
-    scope, updateViaCache: 'none',
-  })
-  // A proxy may cache an error during rollout. Retry once with a stable key for this build.
-  void register(script)
-    .catch(() => register(script + '&build=' + encodeURIComponent(__WEB_BUILD_UTC__)))
-    .catch(() => {})
+  installPwaUpdates(bridge, import.meta.env.VITE_WEB_VERSION || __WEB_BUILD_UTC__, __WEB_BUILD_UTC__)
 }
+
 createRoot(document.getElementById('root')!).render(
   bridge ? <HashRouter>{app}</HashRouter> : <BrowserRouter>{app}</BrowserRouter>,
 )
