@@ -24,6 +24,8 @@ export function useWizardBack(root: RefObject<HTMLDivElement | null>, back: () =
       handleBack.current()
     }
     function key(e: KeyboardEvent) {
+      if (e.isComposing || (e.target instanceof HTMLElement &&
+          e.target.matches('.ri-lookup [role="combobox"][aria-expanded="true"]'))) return
       if (activeEditor() && e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         e.preventDefault(); e.stopImmediatePropagation(); handleBack.current()
       }

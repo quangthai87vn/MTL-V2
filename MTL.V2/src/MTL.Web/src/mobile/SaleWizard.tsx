@@ -1,3 +1,4 @@
+import { lookupCustomer, type Candidate } from '../lib/customerSearch'
 import { usePhoneLayout } from './layout'
 import { useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, CircleCheck, Minus, Plus, Printer, ScanBarcode, Search, Trash2, X } from 'lucide-react'
@@ -141,12 +142,24 @@ export function SaleWizard(p:Props) {
   function clearVoucher(){
     if(discounts.some(d=>d.source==='Voucher')){
       p.resetVouchers()
-      notify('Đã bỏ voucher do thay đổi khách hoặc giá trị giỏ. Hãy áp dụng lại mã.')
+      notify('Đã bỏ voucher do thay đổi giá trị giỏ. Hãy áp dụng lại mã.')
     }
   }
-  function customer(row:CustomerDetails){
+  async function choose(row:Candidate){
+    if(working)return
+    wait(true);fail('')
+    try { await customer(await lookupCustomer(row)) }
+    catch {fail('Không tải được hồ sơ. Hãy chọn lại khách hàng.')}
+    finally {wait(false)}
+  }
+  async function customer(row:CustomerDetails){
     if(!canUseCustomer(row.id,row.fullName,row.phone)){fail('Hồ sơ cần có tên và số điện thoại từ 8 chữ số.');return}
-    if(row.id!==c.id)clearVoucher()
+    if(row.id!==c.id && discounts.length){
+      wait(true)
+      try { await p.recheck() }
+      catch(e) {fail(e instanceof Error?e.message:'Chưa đổi khách. Kiểm tra lại ưu đãi.');return}
+      finally {wait(false)}
+    }
     p.selectCustomer(row);search(row.phone??'');editProfile(undefined)
     if(group)finishGroup()
     else move(2)
@@ -275,8 +288,8 @@ export function SaleWizard(p:Props) {
               <div className="ri-left ri-stage"><h2>Khách hàng</h2>
               {step===1 && (original ? <>{contact}{p.customerExtra}</> : <>
                 {valid && !group && contact}
-                <IntakeCustomer phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
-                  select={row=>{if(row)customer(row)}} create={p.canManageCustomer?editProfile:undefined}/>
+                <IntakeCustomer key={group?'change':'search'} phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
+                  select={row=>{if(row)void choose(row)}} create={p.canManageCustomer?editProfile:undefined}/>
               </>)}
               {step>1 && contact}
               {notice && <p role="status">{notice}</p>}

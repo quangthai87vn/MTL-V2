@@ -1,14 +1,15 @@
+import { lookupCustomer, type Candidate } from '../lib/customerSearch'
 import { usePhoneLayout } from './layout'
 import { useWizardBack } from './useWizardBack'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, ClipboardCheck, Laptop, PackagePlus, Percent, Plus, Printer, Trash2, X } from 'lucide-react'
 import { processingLabel } from '../lib/invoiceStatus'
 import { IntakePicker, type Pick } from './IntakePicker'
 import { api, apiFetch, ApiError } from '../lib/api'
 import { currency } from '../lib/displayFormat'
-import type { Customer, CustomerLookup, SalesInvoiceDetails, ServiceType } from '../types'
+import type { CustomerLookup, SalesInvoiceDetails, ServiceType } from '../types'
 import type { RepairDeviceDraft } from '../components/SalesInvoiceDialog'
 import type { useRepairHistory } from '../components/useRepairHistory'
 import { RepairModelHistory } from '../components/RepairModelHistory'
@@ -39,7 +40,7 @@ type Props = {
   history?: {id: string; source: ReturnType<typeof useRepairHistory>}
   services: UseQueryResult<ServiceType[]>
   toggleService: (key: string, id: string) => void
-  prices: (d: Device) => ReactNode
+  prices: (d: Device, remove:(id:string,name:string)=>void) => ReactNode
   invoiceDate: string; due: string; issuer: string; dates: ReactNode
   notes: string; internalNote: string; printNotes: string; notesFields: ReactNode
   payment: ReactNode; paymentMode: string; products: ReactNode; promotions: ReactNode
@@ -58,6 +59,39 @@ type Props = {
 const titles = ['Khách hàng', 'Thông tin máy', 'Dịch vụ dự kiến', 'Sản phẩm & ưu đãi', 'Ảnh khi nhận máy', 'Khách hàng thanh toán']
 const paymentStep = titles.length
 const date = (value: string) => value.split('T')[0]!.split('-').reverse().join('/')
+function ServiceChooser({p,device}:{p:Props;device:Device}) {
+  const [expanded, expand] = useState(false)
+  const [term, filter] = useState('')
+  const fold = (s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/đ/g,'d')
+  const active = (p.services.data??[]).filter(s=>s.isActive)
+  const isCategory = (s:ServiceType)=>['LAPTOP','PC'].includes(s.code.toUpperCase())
+  const quick = [...active.filter(s=>!isCategory(s)),...active.filter(isCategory)].slice(0,6)
+  const visible = expanded ? active.filter(s=>fold(s.name+' '+s.code).includes(fold(term.trim()))) : quick
+  function choose(id:string, chosen:boolean) {
+    flushSync(()=>{
+      if (!chosen) p.toggleService(device.key,id)
+      expand(false); filter('')
+    })
+    const field = document.getElementById('ri-amount-'+device.key+'-'+id)
+    field?.focus({preventScroll:true})
+    field?.scrollIntoView({block:'nearest'})
+  }
+  return <>
+    {p.services.isLoading && <p>Đang tải dịch vụ…</p>}
+    {p.services.isError && <button onClick={()=>void p.services.refetch()}>Chưa tải được dịch vụ · Thử lại</button>}
+    {expanded && <input type="search" aria-label="Tìm dịch vụ" placeholder="Tên hoặc mã dịch vụ" autoFocus
+      value={term} onChange={e=>filter(e.target.value)}/>}
+    <div className="ri-catalog">{visible.map(s=>{
+      const chosen = device.services.some(item=>item.serviceTypeId===s.id)
+      return <button key={s.id} aria-pressed={chosen} onClick={()=>choose(s.id,chosen)}>
+        {chosen ? <Check size={15}/> : <Plus size={15}/>}{s.name}</button>
+    })}</div>
+    {expanded && !visible.length && <small>Không tìm thấy dịch vụ.</small>}
+    <button className="ri-outline" aria-expanded={expanded} onClick={()=>{expand(!expanded);filter('')}}>
+      {expanded ? 'Thu gọn danh mục' : <><Plus size={17}/>Thêm dịch vụ</>}</button>
+  </>
+}
+
 const money = (v: number) => currency.format(v)
 const message = (e: unknown) => e instanceof Error ? e.message : 'Không thể kết nối. Vui lòng thử lại.'
 
@@ -176,7 +210,7 @@ function Review({p, photos, edit, changes, zoom}: {
         {d.services.map(s => {
           const name = p.original?.repairs?.find(m => m.id === d.id)?.services?.find(t => t.id === s.serviceTypeId)?.name ??
             p.services.data?.find(t => t.id === s.serviceTypeId)?.name ?? 'Dịch vụ'
-          return <p key={s.serviceTypeId}>{[name,s.notes,s.warrantyPeriod,money(s.amount)].filter(Boolean).join(' · ')}</p>
+          return <p key={s.serviceTypeId}>{[name,s.notes,s.warrantyPeriod,s.pending ? "Chưa báo giá" : money(s.amount)].filter(Boolean).join(' · ')}</p>
         })}
       </div>)}
     </section>
@@ -326,12 +360,12 @@ export function RepairIntake(p: Props) {
     ;(dialog ?? root.current)?.focus({preventScroll:true})
   }, [step, review, question, zoom, saved])
 
-  async function select(row?: Customer) {
+  async function select(row?: Candidate) {
     if (waiting) return
     setBusy(true)
     setError('')
     try {
-      const value: Selected = row ? await api.post<CustomerLookup>('/api/customers/lookup',{phone:row.phone,customerId:row.id})
+      const value: Selected = row ? await lookupCustomer(row)
         : {phone:phone.replace(/\D/g,''), fullName:name.trim()}
       if (!value.phone || value.phone.replace(/\D/g,'').length < 8 || !value.fullName.trim()) {
         setError('Khách hàng cần có họ tên và số điện thoại hợp lệ.'); return
@@ -519,7 +553,7 @@ export function RepairIntake(p: Props) {
               if(devices.length)p.setDevices(devices)
               if(value.fullName&&value.phone){p.selectCustomer(value);visit(2,devices[0]?.key)}
             }}/>}
-          {step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
+          {step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer key={changing?'change':'search'} footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
             setPhone={s => { setPhone(s); setError(''); if (p.customer.id) setName('') }}/>}
           </div>
           {show(2) && <div className="ri-stage"><h2>Thông tin máy</h2>
@@ -558,20 +592,14 @@ export function RepairIntake(p: Props) {
           <div className="ri-center">
           {show(3) && <div className="ri-stage"><h2>Dịch vụ dự kiến</h2>{chooser(true)}
             {frozen ? <p>Máy đã khóa dịch vụ.</p> : <section className="ri-card">
-              <strong>Loại dịch vụ dự kiến</strong>
-              {p.services.isLoading && <p>Đang tải dịch vụ…</p>}
-              {p.services.isError && <button onClick={() => void p.services.refetch()}>Chưa tải được dịch vụ · Thử lại</button>}
-              <div className="ri-catalog">{p.services.data?.filter(s => s.isActive).map(s => {
-                const chosen = current.services.some(item => item.serviceTypeId === s.id)
-                return <button key={s.id} aria-pressed={chosen} onClick={() => {
-                  const old = current.services.find(item => item.serviceTypeId === s.id)
-                  const toggle = () => p.toggleService(current.key, s.id)
-                  if (old && (old.amount || old.notes)) ask({text:'Bỏ dịch vụ?',detail:'Xóa ghi chú và giá của ' + s.name + '?',accept:'Bỏ dịch vụ',action:toggle})
-                  else toggle()
-                }}>{chosen && <Check size={15}/>}{s.name}</button>
-              })}</div>
-              <p>Chọn nhiều mục hoặc để kỹ thuật viên chẩn đoán sau.</p>
-              {!!current.services.length && <details key={current.key}><summary>Ghi chú, bảo hành & báo giá<ChevronDown size={17}/></summary>{voucherNotice && <p>{voucherNotice}</p>}{p.prices(current)}</details>}
+              <ServiceChooser key={current.key} device={current} p={p}/>
+              {voucherNotice && <p className="ri-warning">{voucherNotice}</p>}
+              {current.services.length ? <div className="ri-row ri-machine-amount">
+                <span>{current.services.length} dịch vụ · Máy này</span>
+                <strong>{current.services.every(s=>s.pending)?'Chưa báo giá':money(current.services.reduce((n,s)=>n+s.amount,0))}</strong>
+              </div> : <small>Có thể để trống khi chờ chẩn đoán.</small>}
+              {p.prices(current,(id,name)=>ask({text:'Xóa dịch vụ?',detail:'Xóa '+name+' trên '+current.deviceModel+' cùng báo giá, bảo hành và mô tả?',
+                accept:'Xóa dịch vụ',action:()=>p.toggleService(current.key,id)}))}
             </section>}
             {p.internalNote && <section className="ri-card"><strong>Ghi chú nội bộ</strong>
               <p style={{ whiteSpace:'pre-line' }}>{p.internalNote}</p></section>}
@@ -614,7 +642,7 @@ export function RepairIntake(p: Props) {
           {busy && <p role="status">Đang xử lý…</p>}
           {step === 1 && editing && <button onClick={() => summary(true)} disabled={waiting}>Hủy</button>}
           {step > 1 && <div>
-            {!editing && <span className="ri-running">Tổng tiền<strong>{p.total || hasItems ? money(p.total) : 'Chưa báo giá'}</strong></span>}
+            {!editing && <span className="ri-running">Tổng tiền<strong>{p.total || hasItems || p.devices.some(d=>d.services.some(s=>!s.pending)) ? money(p.total) : 'Chưa báo giá'}</strong></span>}
             {editing && !savedPaymentStep && <button disabled={waiting} onClick={() => summary(true)}>Hủy</button>}
             <button className="ri-primary" disabled={waiting || (show(paymentStep) && !!paymentIssue)} onClick={next}>{direct ? (updating ? 'Về phiếu' : 'Kiểm tra phiếu') : action}<ChevronRight size={18}/></button>
           </div>}

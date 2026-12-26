@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, CircleCheck, Printer, X } from 'lucide-react'
 import {useCustomerDiff} from '../components/CustomerDiff'
-import { api, ApiError } from '../lib/api'
+import { api, apiFetch, ApiError } from '../lib/api'
 import type { TradeInCustomer, TradeInDetails } from '../types'
 import { StoreTradeIn } from '../components/StorePrint'
+import { createPortal } from 'react-dom'
+import { usePhoneLayout } from './layout'
+import type { Candidate } from '../lib/customerSearch'
 import { useWizardBack } from './useWizardBack'
 import { allocate, changeSeller, draft, fields, identityError, invalidLine, lineCents, localTime, price, sideName, sides,
   suggestions, type Draft, type Options, type Side } from './tradeInDraft'
@@ -13,7 +16,7 @@ import './repairIntake.css'
 import './tradeIn.css'
 
 const base='/api/trade-ins'
-const titles=['Tóm tắt phiếu','Người bán','Chụp căn cước','Kiểm tra thông tin','Hàng hóa','Chi trả người bán']
+const titles=['Tóm tắt phiếu','Người bán','Ảnh căn cước','Đối chiếu hồ sơ','Hàng hóa','Chi trả người bán']
 const none:Options={post:false,identity:false,core:false,backdate:false,accounts:[]}
 type Props={receiptId?:string;canManage:boolean;onClose:()=>void;onSaved:(result:TradeInDetails)=>void}
 type Mode='view'|'edit'|'done'
@@ -50,14 +53,16 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
   const paid=position?.payments.reduce((sum,p)=>sum+p.amount,0)??0
   const total=locked||view?row?.totalAmount??0:d.lines.reduce((n,l)=>n+lineCents(l),0)/100
   const due=locked||view?position?.outstanding??0:total
-  const canPay=!row || (row.status==='InProgress' && due>0)
+  const phoneLayout=usePhoneLayout()
+  const wide=!phoneLayout && step>0 && !locked && !group
+  const canPay=d.status==='InProgress' && (!row || due>0)
   const payout=allocate(d.pay,due,options)
   const reading=sides.some(s=>d[s].busy)
   const person=Object.fromEntries(fields.map(field=>[field,suggestions(d,field).value])) as Record<typeof fields[number],string>
   const id=person.citizenId|| (d.id && d.id===row?.customer.id ?row.customer.citizenId:'')
   const diff=useCustomerDiff({id:d.id,row,allowed:options.identity,seller:{...person,phone:d.phone},
     confirmed:d.confirmed,manual:d.manual,syncOnly:view||!!locked,busy:saving||retry})
-  const invalid=(!d.selected?'Hãy chọn người bán.':!d.confirmed?'Xác nhận lại thông tin ở bước 3.':
+  const invalid=(!d.selected?'Hãy chọn người bán.':d.phone.length<9?'Kiểm tra số điện thoại người bán.':!d.confirmed?'Xác nhận lại thông tin ở bước 3.':
     !d.lines.length||d.lines.some(invalidLine)?'Kiểm tra hàng hóa ở bước 4.':!d.date?'Chọn ngày thu hàng.':'')
   const keep=(s:Side)=>d[s].action==='Delete'?false:(d.retain && !!d[s].url)||!!d[s].saved
   const photoCount=sides.filter(keep).length
@@ -80,7 +85,15 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     })
     mark(true);fail('')
   }
-  function go(n:number){fail('');move(n);showReview(false)}
+  function go(n:number){
+    fail('');move(n);showReview(false)
+    root.current?.querySelector('.ri-scroll')?.scrollTo(0,0)
+  }
+  function showSection(n:number){
+    if(!wide)return go(n)
+    move(n)
+    root.current?.querySelector<HTMLElement>('[data-step="'+n+'"]')?.scrollIntoView({block:'nearest'})
+  }
   function close(){
     if(saving)return
     if((dirty || retry) && !window.confirm(retry?'Chưa xác định kết quả. Đóng và đối chiếu danh sách trước khi lập lại?':'Bỏ thay đổi chưa lưu?'))return
@@ -98,6 +111,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     if(retry)return close()
     if(review)return showReview(false)
     if(group)return finish(true)
+    if(wide)return row?go(0):close()
     if(step>1 && locked)return go(0)
     if(step>1){automatic.current=false;return go(step-1)}
     if(step===1 && row)return go(0)
@@ -107,7 +121,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     }
     close()
   }
-  useWizardBack(root,back)
+  useWizardBack(root,back,dirty || saving || retry)
   async function edit(){
     if(!row)return
     busy(true)
@@ -124,16 +138,19 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     finally{busy(false)}
   }
   function change(phone:string){
+    if(!d.selected){if(phone!==d.phone)patch({phone});return}
     if(d.selected && !options.identity && (d.front.saved||d.back.saved))return fail('Cần quyền quản lý khách hàng để đổi hồ sơ có ảnh.')
     if(d.selected && !window.confirm('Đổi người bán sẽ bỏ ảnh và thông tin cá nhân. Giữ lại hàng hóa?'))return
-    diff.refresh();halt();automatic.current=true;patch(changeSeller(d,phone))
+    diff.refresh();halt();automatic.current=true;patch(changeSeller(d,phone));move(1)
   }
-  async function select(item?:TradeInCustomer){
+  async function select(phone:string,item?:Candidate){
     busy(true)
     try{
-      const c=item?await api.post<TradeInCustomer>(base+'/customers/'+item.id,{phone:d.phone}):undefined
-      patch({selected:true,id:c?.id,profile:{fullName:c?.fullName,address:c?.address,citizenId:c?.citizenId}})
-      if(group)finish();else go(2)
+      const c=item?await apiFetch<TradeInCustomer>(base+'/customers/'+item.id,{
+        method:'POST',cache:'no-store',body:JSON.stringify({phone}),
+      }):undefined
+      patch({selected:true,phone,confirmed:false,id:c?.id,profile:{fullName:c?.fullName,address:c?.address,citizenId:c?.citizenId}})
+      if(group)finish();else if(wide)move(2);else go(2)
     }catch{fail('Không tải được hồ sơ. Vui lòng chọn lại.')}
     finally{busy(false)}
   }
@@ -152,7 +169,7 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     tasks.current.set(side,ctrl)
     patch({[side]:{...d[side],busy:true,error:''},confirmed:false})
     const other=side==='front'?'back':'front'
-    const auto=automatic.current && !again && !group && step===2 && !d[side].url && d[other].url
+    const auto=!wide && automatic.current && !again && !group && step===2 && !d[side].url && d[other].url
     void scanPhoto(file,ctrl.signal,p=>{
       if(ctrl.signal.aborted)return
       set(prev=>({...prev,[side]:{...prev[side],...p,...(again?{url:prev[side].url,action:prev[side].action}:{})},confirmed:false}))
@@ -160,18 +177,27 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     },id=>!![d.profile.citizenId,...(d[other].readings??[]).map(r=>r.citizenId)].some(n=>n && n!==id))
   }
   const face={options,d,patch,scan,zoom,remove}
+  function confirmProfile(){
+    const issue=d.phone.length<9?'Kiểm tra số điện thoại người bán.':identityError(d)
+    if(issue){showSection(3);fail(issue);return false}
+    patch({confirmed:true})
+    return true
+  }
+  function preview(){
+    if(!d.selected || d.phone.length<9){showSection(1);return fail('Chọn người bán và kiểm tra số điện thoại.')}
+    if(!d.confirmed){showSection(3);return fail('Vui lòng đối chiếu và xác nhận thông tin người bán.')}
+    if(invalid){showSection(!d.date?5:4);return fail(invalid)}
+    fail('');showReview(true)
+  }
   function advance(){
     automatic.current=false
+    if(step===1 && (!d.selected || d.phone.length<9))return fail('Chọn người bán có số điện thoại hợp lệ.')
     if(step===2 && reading && !d.front.url && !d.back.url)return fail('Chờ xử lý ảnh hoặc xóa ảnh để nhập tay.')
-    if(step===3){
-      const issue=identityError(d)
-      if(issue)return fail(issue)
-      patch({confirmed:true})
-    }
+    if(step===3 && !confirmProfile())return
     if(step===4 && (!d.lines.length || d.lines.some(invalidLine)))return fail('Cần có tên hàng, số lượng dương và giá hợp lệ.')
     if(step===5 && !d.date)return fail('Chọn ngày thu hàng.')
     if(group) return finish()
-    if(step===5){fail('');showReview(true)}else go(step+1)
+    if(step===5)preview();else go(step+1)
   }
   function start(n:number){
     if(reading)return
@@ -193,9 +219,9 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
       const body={
         customer:{...person,citizenId:diff.payload.customerUpdate.citizenIdSource==="storedReceipt"?undefined:person.citizenId,id:d.id,phone:d.phone},revision:row?.revision,...(!locked&&!cancelReceipt?diff.payload:{}),
         receivedAtUtc:row && d.date===localTime(Date.parse(row.receivedAtUtc)).slice(0,10)?row.receivedAtUtc:new Date(d.date+'T12:00:00+07:00').toISOString(),
-        status:'InProgress',notes:d.notes, ...imageFields('front'),...imageFields('back'),
+        status:locked?'InProgress':d.status,notes:d.notes, ...imageFields('front'),...imageFields('back'),
         lines:d.lines.map(l=>({category:l.category,productName:l.productName,quantity:Number(l.quantity),unitName:l.unitName,unitPrice:l.unitPrice,notes:l.notes})),
-        intent:cancelReceipt?'Cancel':pay?'ConfirmPaid':locked?'NotesOnly':'SaveOnly',balanceOnly:!!locked && pay,expectedOutstanding:position?.outstanding??0,
+        intent:cancelReceipt?'Cancel':pay?'ConfirmPaid':locked?'NotesOnly':d.status==='InProgress'?'SaveOnly':'Desktop',balanceOnly:!!locked && pay,expectedOutstanding:position?.outstanding??0,
         payments:pay?payout.payments:[],
       }
       if(new Blob([JSON.stringify(body)]).size>8000000)return fail('Ảnh và phiếu vượt 8 MB. Giảm kích thước ảnh.')
@@ -231,7 +257,8 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
       <div className="ri-row"><small>{l.quantity} {l.unitName} × {price.format(l.unitPrice)}</small><b>{price.format(lineCents(l)/100)}</b></div>
       {l.notes && <p>{l.notes}</p>}</div>)}<div className="ri-row">Tổng giá thu<b>{price.format(total)}</b></div>
       {locked && !view?<label>Ghi chú chung<textarea disabled={retry||saving} value={d.notes} maxLength={2000} onChange={e=>patch({notes:e.target.value})}/></label>:d.notes && <p>{d.notes}</p>}</>)}
-    {section(5,<><div className="ri-row">Ngày thu hàng<strong>{date(d.date)}</strong></div>
+    {section(5,<>{!locked && !view && <div className="ri-row">Nếu chỉ lưu<strong>{label[d.status]} · Không chi tiền</strong></div>}
+      <div className="ri-row">Ngày thu hàng<strong>{date(d.date)}</strong></div>
       {!!position?.offset && <div className="ri-row">Đã đối trừ<strong>{price.format(position.offset)}</strong></div>}
       {!!position?.hasHistory && <><div className="ri-row">Đã chi<b>{price.format(paid)}</b></div>
         {position.payments.map(p=><small key={p.id}>{p.financialAccountName} · {price.format(p.amount)} · {localTime(Date.parse(p.effectiveAtUtc)).replace('T',' ')}</small>)}</>}
@@ -253,25 +280,49 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
     <CircleCheck size={48}/><h2>Đã lưu {row.number}</h2>{result&&<p role="status">{result}</p>}{status}<b>{price.format(total)}</b>
     <button className="ri-outline" onClick={()=>setMode('view')}>Xem phiếu</button>{printAction}
     <button className="ri-primary" onClick={()=>{setRow(undefined);set(draft());setMode('edit');diff.refresh();automatic.current=true;go(1)}}>Thu đơn mới</button></section>:summary
-  const title=done?'Thu hàng':step?titles[step]:(view?'Phiếu ':'Sửa phiếu ')+(row?.number??'')
-  return <>
-    <div ref={root} role="dialog" aria-label="Thu hàng" className="ri-root ti-root no-print" hidden={printing}>
+  const title=wide?(row?'Sửa phiếu '+row.number:'Tạo phiếu thu hàng'):done?'Thu hàng':step?titles[step]:(view?'Phiếu ':'Sửa phiếu ')+(row?.number??'')
+  // A breakpoint only changes visibility. Keep inputs (including file pickers) and OCR tasks mounted.
+  function stage(n:number,content:ReactNode){
+    return <div className="ri-stage" data-step={n} hidden={!wide && step!==n}
+      onFocus={()=>{if(wide && step!==n)move(n)}}>
+      <h2>{n} · {titles[n]}</h2>{content}
+    </div>
+  }
+  const form=<>
+    <div className="ri-left">
+      {stage(1,<Seller d={d} busy={saving} editPhone={options.identity?phone=>patch({phone,confirmed:false,manual:{...d.manual,phone:true}}):undefined}
+        change={change} select={select}/>)}
+      {d.selected && <>
+        {stage(2,<Capture {...face}/>)}
+        {stage(3,<><Check {...face} stopReading={stopReading} retake={()=>showSection(2)}/>
+          {wide && <button className={d.confirmed?'ri-outline':'ri-primary'} disabled={reading || d.confirmed}
+            onClick={confirmProfile}>{d.confirmed?'Đã xác nhận thông tin':'Xác nhận thông tin'}</button>}</>)}
+      </>}
+    </div>
+    <div className="ri-center">{stage(4,<Goods d={d} patch={patch}/>)}</div>
+    <div className="ri-right">{stage(5,<PayoutStep {...{d,patch,options,due,locked:!!locked}}/>)}</div>
+  </>
+  return createPortal(<>
+    <div ref={root} role="dialog" aria-modal="true" aria-label="Thu hàng" data-wide={wide||undefined}
+      className="ri-root ri-adaptive ti-root no-print" hidden={printing}>
       <div className="ri-frame" inert={review||!!zoomed||cancelReceipt}>
         <header className="ri-head">{!done && <button aria-label="Quay lại" onClick={back}><ArrowLeft/></button>}
           <h1>{title}</h1>{step>0 && <span>Bước {step}/5</span>}<button aria-label="Đóng phiếu" onClick={close}><X/></button>
           {step>0 && <progress max="5" value={step}/>}</header>
-        <div className="ri-scroll" key={step+mode} inert={saving}><div className="ri-content">
+        <div className="ri-scroll" key={mode} inert={saving}><div className="ri-content">
           {!loaded?error?<button onClick={()=>tryLoad(attempt+1)}>Thử lại</button>:<small>Đang tải…</small>:
-            step===1?<Seller d={d} editPhone={options.identity?phone=>patch({phone,manual:{...d.manual,phone:true}}):undefined} change={change} select={select}/>:step===2?<Capture {...face}/>:step===3?<Check {...face} stopReading={stopReading} retake={()=>go(2)}/>:
-              step===4?<Goods d={d} patch={patch}/>:step===5?<PayoutStep {...{d,patch,options,due,locked:!!locked}}/>:home}
+            step===0?home:form}
         </div></div>
         {step===0 && !view && !done?submit:<footer className="ri-foot">
           {error && <p role="alert">{error}</p>}
           <div>{loaded && view && canManage?<>{printAction}<button className="ri-primary" disabled={saving} onClick={edit}>Sửa phiếu</button></>:
-            loaded && step>0 && <>
+            loaded && wide ? <>
+              <span className="ri-running">{d.lines.length} món · Tổng giá thu<strong>{price.format(total)}</strong></span>
+              <button className="ri-primary" onClick={preview} disabled={saving||reading}>Xem phiếu</button>
+            </> : loaded && step>0 && <>
               {group && <button disabled={saving} onClick={()=>finish(true)}>Hủy</button>}
               {!group && step===4 && <span>{d.lines.length} món<b>{price.format(total)}</b></span>}
-              {(step!==1||d.selected) && <button className="ri-primary" onClick={advance} disabled={saving||((step===3 || !!group) && reading)}>
+              {(step!==1||(d.selected && d.phone.length>=9)) && <button className="ri-primary" onClick={advance} disabled={saving||((step===3 || !!group) && reading)}>
                 {step===3?reading?'Đang xử lý…':'Xác nhận thông tin':group?'Xong':step===5?'Xem phiếu':step===2&&!d.back.url?'Nhập tay':'Tiếp tục'}</button>}
             </>}</div>
         </footer>}
@@ -288,5 +339,5 @@ export function TradeInWizard({receiptId,canManage,onClose,onSaved}:Props) {
         <div className="ti-zoom"><img src={d[zoomed].url} alt={sideName[zoomed]}/></div></div></div>}
     </div>
     {printing && row && <StoreTradeIn receipt={row} onClose={()=>print(false)}/>}
-  </>
+  </>,document.body)
 }

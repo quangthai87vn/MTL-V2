@@ -29,10 +29,12 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
     [Authorize(Policy = Permissions.CustomersRead)]
     [HttpPost("lookup")]
+    [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
     public Task<ActionResult<CustomerLookupResult>> Lookup(PhoneLookup data, CancellationToken ct)
         => LookupByPhone(data.Phone,data.CustomerId,ct);
 
     [Authorize(Policy = Permissions.CustomersRead)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     [HttpPost("search")]
     public Task<ActionResult<PagedResult<CustomerListItem>>> Search(CustomerSearch data, CancellationToken ct,
         [FromQuery] int page=1,[FromQuery] int pageSize=25,[FromQuery] string? sort=null,
@@ -174,7 +176,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             "last-purchase-desc" => query.OrderByDescending(x => x.LastPurchaseAtUtc.HasValue).ThenByDescending(x => x.LastPurchaseAtUtc),
             "updated-desc" => query.OrderByDescending(x => x.Customer.UpdatedAtUtc).ThenByDescending(x => x.Customer.CreatedAtUtc),
             "name-asc" => query.OrderBy(x => x.Customer.FullName).ThenByDescending(x => x.Customer.CreatedAtUtc),
-            _ => query.OrderByDescending(x => x.Customer.CreatedAtUtc)
+            _ => query.OrderBy(x => x.Rank).ThenByDescending(x => x.Customer.CreatedAtUtc)
         };
         var items = await orderedQuery.ThenByDescending(x => x.Customer.Id)
             .Skip((page - 1) * pageSize)
@@ -244,6 +246,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
     private sealed class CustomerSummary
     {
         public required Customer Customer { get; init; }
+        public int Rank { get; init; }
         public DateTimeOffset? LastPurchaseAtUtc { get; init; }
         public int SaleCount { get; init; }
         public decimal SaleTotal { get; init; }
@@ -257,7 +260,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
 
     // Group before pagination. The list, history, sorting, filters and contacts
     // all use this same read projection, including customers with no invoices.
-    private IQueryable<CustomerSummary> Summarize(IQueryable<Customer> customers)
+    private IQueryable<CustomerSummary> Summarize(IQueryable<Customer> customers, string? search = null)
     {
         var totals = InvoiceValues.Where(x => x.Active && x.Invoice.CustomerId.HasValue)
             .GroupBy(x => x.Invoice.CustomerId)
@@ -274,12 +277,14 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
                 OpenRepairs = g.Count(x => x.Invoice.Type == SalesInvoiceType.Repair && !x.Delivered),
                 OpenRepairValue = g.Sum(x => x.Invoice.Type == SalesInvoiceType.Repair && !x.Delivered ? x.Amount : 0m)
             });
-        return from customer in customers
+        return from match in CustomerDirectory.Search(customers, search, includeContacts: true)
+               let customer = match.Customer
                join t in totals on (Guid?)customer.Id equals t.Id into values
                from t in values.DefaultIfEmpty()
                select new CustomerSummary
                {
                    Customer = customer,
+                   Rank = match.Rank,
                    LastPurchaseAtUtc = t!.Last,
                    SaleCount = (int?)t!.Sales ?? 0,
                    SaleTotal = (decimal?)t!.Sold ?? 0m,
@@ -302,18 +307,6 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         decimal? minRevenue, decimal? maxRevenue, DateOnly? lastPurchaseFrom, DateOnly? lastPurchaseTo, Guid? updatedByUserId)
     {
         var query = db.Customers.AsNoTracking();
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim();
-            var phoneMatches = CustomerProfiles.Matches(db,NormalizePhone(term) ?? "!").Select(c => c.Id);
-            query = query.Where(x =>
-                EF.Functions.ILike(x.FullName, $"%{term}%") ||
-                (x.Phone != null && x.Phone.Contains(term)) ||
-                phoneMatches.Contains(x.Id) ||
-                (x.Email != null && EF.Functions.ILike(x.Email, $"%{term}%")) ||
-                (x.Address != null && EF.Functions.ILike(x.Address, $"%{term}%")));
-        }
-
         var invoices = InvoiceValues.Where(x => x.Active).Select(x => x.Invoice);
         var sales = invoices.Where(i => i.Type == SalesInvoiceType.Sale);
         var trades = ActiveTrades;
@@ -337,7 +330,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             _ => query
         };
         if (updatedByUserId.HasValue) query = query.Where(customer => customer.UpdatedByUserId == updatedByUserId.Value);
-        var results = Summarize(query);
+        var results = Summarize(query, search);
         if (minRevenue is >= 0) results = results.Where(x => x.SaleTotal + x.RepairTotal >= minRevenue.Value);
         if (maxRevenue is >= 0) results = results.Where(x => x.SaleTotal + x.RepairTotal <= maxRevenue.Value);
         if (lastPurchaseFrom.HasValue)

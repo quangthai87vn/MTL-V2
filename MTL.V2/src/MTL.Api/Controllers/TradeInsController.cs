@@ -118,6 +118,21 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
     private IQueryable<Customer> Matches(string phone) => CustomerProfiles.Matches(db,phone);
 
     [Authorize(Policy = Permissions.TradeInsManage)]
+    [HttpPost("customers/search")]
+    [ResponseCache(NoStore=true, Location=ResponseCacheLocation.None)]
+    public async Task<IActionResult> SearchSellers(CustomersController.CustomerSearch input, CancellationToken ct)
+    {
+        var term = input.Search?.Trim() ?? "";
+        if (term.Length > 200 || term.Count(char.IsLetter) < 2 && term.Count(char.IsDigit) < 3)
+            return BadRequest();
+        var items = await CustomerDirectory.Search(db.Customers.AsNoTracking(), term, includeContacts: false)
+            .OrderBy(x => x.Rank).ThenBy(x => x.Customer.Code).ThenBy(x => x.Customer.Id)
+            .Take(8).Select(x => new { x.Customer.Id, x.Customer.Code, x.Customer.FullName, x.Customer.Phone })
+            .ToListAsync(ct);
+        return Ok(new { items });
+    }
+
+    [Authorize(Policy = Permissions.TradeInsManage)]
     [HttpPost("customers/matches")]
     public async Task<IActionResult> Find(Lookup input, CancellationToken ct)
     {

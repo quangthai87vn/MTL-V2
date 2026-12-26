@@ -24,10 +24,6 @@ async function prepare(file:Blob) {
     return ctx
   }finally{bitmap.close()}
 }
-export async function desktopQr(file:File) {
-  const results=await readQr(await prepare(file))
-  return new Set(results.map(r=>r.citizenId)).size===1?results[0]:null
-}
 export async function scanPhoto(file:Blob,signal:AbortSignal,update:(p:Partial<Photo>)=>void,conflicts:(id:string)=>boolean) {
   try{
     const ctx=await prepare(file)

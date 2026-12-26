@@ -95,38 +95,22 @@ async function exercise(engine) {
       const fullName = 'Nguyễn An',
         address = 'Mỹ Tho'
       await p.goto(prefix + '/trade-ins')
-      if (desktop) {
-        await click('Tạo phiếu thu')
-        await p.locator('.tradein-phone-control input').fill(phone)
-        await click('Tra cứu')
-        await p.locator('.tradein-customer-found').waitFor()
-        await p
-          .locator('.tradein-customer-grid label')
-          .filter({ hasText: 'Tên khách hàng' })
-          .locator('input')
-          .fill(fullName)
-        await p
-          .locator('.tradein-customer-grid label')
-          .filter({ hasText: 'Địa chỉ' })
-          .locator('input')
-          .fill(address)
-        await p.locator('.tradein-customer-grid input[inputmode=numeric]').fill(id)
-        await p.locator('.tradein-line-grid .name input').fill('Laptop QA')
-      } else {
+      if (desktop) await click('Tạo phiếu thu')
+      else {
         await click('Tạo nhanh')
         await click('Tạo phiếu thu hàng')
-        await p.getByPlaceholder('Nhập số điện thoại', { exact: true }).fill(phone)
-        await click('Chọn người bán')
-        await click('Nhập tay')
-        const fields = p.locator('.ti-field')
-        await fields.nth(0).locator('input').fill(fullName)
-        await fields.nth(1).locator('input').fill(id)
-        await fields.nth(2).locator('textarea').fill(address)
-        await click('Xác nhận thông tin')
-        await p.getByPlaceholder('Ví dụ Dell Latitude 5420').fill('Laptop QA')
-        await click('Tiếp tục')
-        await click('Xem phiếu')
       }
+      await p.locator('.ri-lookup input[type=search]').fill(phone)
+      await p.locator('.ri-result').filter({hasText:phone}).click()
+      if (!desktop) await click('Nhập tay')
+      const fields = p.locator('.ti-field')
+      await fields.nth(0).locator('input').fill(fullName)
+      await fields.nth(1).locator('input').fill(id)
+      await fields.nth(2).locator('textarea').fill(address)
+      await click('Xác nhận thông tin')
+      await p.getByPlaceholder('Ví dụ Dell Latitude 5420').fill('Laptop QA')
+      if (!desktop) await click('Tiếp tục')
+      await click('Xem phiếu')
       await click('Chọn tất cả')
       const panel = p.locator('.kh-diff:visible').last()
       assert.equal(await panel.locator('input:checked').count(), 3)
@@ -139,7 +123,7 @@ async function exercise(engine) {
         'grid',
       )
       await shot('thu-hang-' + width, [
-        p.locator('.tradein-customer-grid input[inputmode=numeric]'),
+        p.locator('.ti-field input[inputmode=numeric]'),
         p.locator('.kh-grid').filter({ hasText: 'CCCD' }).locator('b'),
       ])
       let committedId, firstKey
@@ -267,7 +251,7 @@ async function exercise(engine) {
           await p.goto(prefix + '/customers')
           await click('Tạo nhanh')
           await click(action)
-          await p.getByPlaceholder('Gõ từ 3 số để tìm khách').fill('+84 ' + phone.slice(1))
+          await p.locator('.ri-lookup input[type=search]').fill('+84 ' + phone.slice(1))
           await p.locator('.ri-lookup .ri-result').filter({ hasText: fullName }).first().click()
           if (title === 'ban-hang') {
             await click('Dịch vụ nhập tay')

@@ -1,5 +1,5 @@
 import { apiFetch } from './api'
-import type { Customer, PagedResult } from '../types'
+import type { Customer, CustomerLookup, PagedResult } from '../types'
 
 export function customerSearch<T = PagedResult<Customer>>(
   search: string,
@@ -14,5 +14,13 @@ export function customerSearch<T = PagedResult<Customer>>(
     body: JSON.stringify({ search }),
     signal,
     cache: 'no-store',
+  })
+}
+
+export type Candidate = Pick<Customer, 'id' | 'code' | 'fullName' | 'phone'>
+
+export function lookupCustomer(row: Candidate) {
+  return apiFetch<CustomerLookup>('/api/customers/lookup', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify({ phone: row.phone, customerId: row.id }),
   })
 }

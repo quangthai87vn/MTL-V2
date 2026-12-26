@@ -90,3 +90,29 @@
   .ri-root[data-wide] .ri-right:empty {display:none}
   .ri-adaptive .ri-foot .ri-running {font-variant-numeric:tabular-nums}
 }
+
+@media screen {
+  .ri-root .ri-checkout .payment-auto-row > span {flex-wrap:wrap;gap:4px}
+  .ri-root .ri-checkout .payment-auto-row small {white-space:normal}
+  .ri-root.ri-adaptive .ri-stage[hidden],
+  .ri-root.ti-root[data-wide] .ti-owner {display:none}
+  .ti-root:not([data-wide]) .ri-right {display:contents}
+  .ri-root.ti-root .ri-foot .ri-running strong {color:var(--red);font-size:17px}
+  .ri-root.ti-root .ti-field label span {flex-wrap:wrap}
+  .ti-root.ri-adaptive[data-wide] .ri-review {display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:none;gap:10px}
+  .ri-root .ri-lookup .ri-result small b {display:inline;color:#135db6;font-size:15px}
+  .ri-root .ri-lookup .ri-result:is(:hover,[aria-selected=true],:focus-visible) {background:var(--soft);outline:2px solid var(--line)}
+  .ri-root .ri-lookup .ri-result {padding:8px 5px}
+  .ri-root .ri-machine-amount {padding:10px 0;border-top:1px solid var(--line)}
+  .ri-root .ri-machine-amount strong,.ri-root .ri-service button {color:var(--red)}
+  .ri-root .ri-service {gap:9px;padding-block:6px 10px}
+  .ri-root .ri-service .ri-row {margin-bottom:-5px}
+  .ri-root .ri-service .ri-pair {display:grid;grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);gap:9px}
+  .ri-root .ri-service .vnd-field {width:100%}
+  .ri-root .ri-service input.money-input {color:var(--red);font-weight:700}
+  .ri-root .ri-service input {scroll-margin-block:65px}
+  .ri-root .ri-catalog {grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}
+  .ri-root .ri-catalog button {justify-content:flex-start;gap:5px;padding-inline:7px}
+  .ri-root .ri-lookup input, .ri-root .ri-service input, .ri-root.ti-root :is(input:not([type=checkbox]),select,textarea) {font-size:16px;min-height:44px}
+  :root[data-theme=dark] .ri-root .ri-lookup .ri-result small b {color:#87c2ff}
+}

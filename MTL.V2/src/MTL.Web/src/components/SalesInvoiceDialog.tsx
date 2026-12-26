@@ -85,7 +85,7 @@ export type RepairDeviceDraft = {
   accessories: string
   deviceCondition: string
   customerRequest: string
-  services: { serviceTypeId: string; notes: string; warrantyPeriod: string; amount: number }[]
+  services: { serviceTypeId: string; notes: string; warrantyPeriod: string; amount: number; pending?:boolean }[]
 }
 
 type PaymentMode = 'Cash' | 'BankTransfer' | 'Mixed'
@@ -628,16 +628,21 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
   }
 
   function toggleRepairServiceType(key: string, serviceTypeId: string) {
-    setRepairDevices((current) => current.map((device) => device.key === key
-      ? { ...device, services: device.services.some((service) => service.serviceTypeId === serviceTypeId) ? device.services.filter((service) => service.serviceTypeId !== serviceTypeId) : [...device.services, { serviceTypeId, notes: '', warrantyPeriod: '3 tháng', amount: 0 }] }
-      : device))
+    setRepairDevices(devices => devices.map(device => {
+      if (device.key !== key) return device
+      const existing = device.services.some(s => s.serviceTypeId === serviceTypeId)
+      const service = {serviceTypeId, notes:'', warrantyPeriod:'3 tháng', amount:0}
+      const services = existing ? device.services.filter(s => s.serviceTypeId !== serviceTypeId)
+        : intake ? [{...service,pending:true}, ...device.services] : [...device.services,service]
+      return {...device,services}
+    }))
     if (intake && !repairDevices.find(d => d.key === key)?.services.find(s => s.serviceTypeId === serviceTypeId)?.amount) return
     setDiscounts((current) => posted || (invoiceId && invoiceType === 'Repair') ? current : current.filter((item) => item.source !== 'Voucher'))
   }
 
-  function updateRepairServiceAmount(key: string, serviceTypeId: string, amount: number) {
+  function updateRepairServiceAmount(key: string, serviceTypeId: string, amount: number, pending = false) {
     setRepairDevices((current) => current.map((device) => device.key === key
-      ? { ...device, services: device.services.map((service) => service.serviceTypeId === serviceTypeId ? { ...service, amount } : service) }
+      ? { ...device, services: device.services.map((service) => service.serviceTypeId === serviceTypeId ? { ...service, amount, pending } : service) }
       : device))
     setDiscounts((current) => posted || (invoiceId && invoiceType === 'Repair') ? current : current.filter((item) => item.source !== 'Voucher'))
   }
@@ -841,7 +846,8 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
         estimatedCost: device.services.reduce((sum, service) => sum + service.amount, 0),
         expectedReturnAtUtc: editingIntake ? savedMachines.find(m => m.id === device.id)?.expectedReturnAtUtc ?? null : null,
         serviceTypeIds: device.services.map((service) => service.serviceTypeId),
-        services: device.services,
+        services: device.services.map(({serviceTypeId,notes,warrantyPeriod,amount}) =>
+          ({serviceTypeId,notes,warrantyPeriod,amount})),
         notes: editingIntake ? savedMachines.find(m => m.id === device.id)?.notes ?? null : null,
       })) : [],
       notes: invoicePurpose || null,
@@ -1269,17 +1275,24 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     devices={repairDevices} change={updateRepairDevice} setDevices={setIntakeDevices} newDevice={newRepairDevice}
     history={historyCustomerId ? { id: historyCustomerId, source: repairHistory } : undefined}
     services={serviceTypesQuery} toggleService={toggleRepairServiceType}
-    prices={device => device.services.map(service => {
+    prices={(device,remove) => device.services.map(service => {
       const name = savedMachines.find(m => m.id === device.id)?.services?.find(s => s.id === service.serviceTypeId)?.name ??
         serviceTypesQuery.data?.find(s => s.id === service.serviceTypeId)?.name ?? 'Dịch vụ'
-      return <div key={service.serviceTypeId} className="ri-service">
-        <strong>{name}</strong>
-        <label>Ghi chú<input value={service.notes} placeholder="Mô tả dịch vụ" onChange={e => updateRepairServiceNotes(device.key, service.serviceTypeId, e.target.value)}/></label>
+      const id = service.serviceTypeId
+      const inputId = 'ri-amount-' + device.key + '-' + id
+      return <div key={id} className="ri-service">
+        <div className="ri-row"><strong>{name}</strong>
+          <button type="button" aria-label={'Xóa dịch vụ ' + name} onClick={()=>remove(id,name)}><Trash2 size={18}/></button></div>
         <div className="ri-pair">
-          <label>Bảo hành<select value={service.warrantyPeriod} onChange={e => updateRepairServiceWarranty(device.key, service.serviceTypeId, e.target.value)}>
-            {withCurrentOption(warrantyOptions, service.warrantyPeriod).map(w => <option key={w}>{w}</option>)}</select></label>
-          <label>Đơn giá<MoneyInput ariaLabel={'Giá dịch vụ ' + name} value={service.amount} onChange={v => updateRepairServiceAmount(device.key, service.serviceTypeId, v)}/></label>
+          <label>Báo giá (VNĐ)<MoneyInput id={inputId} ariaLabel={'Giá dịch vụ ' + name} value={service.amount}
+            pending={service.pending} onEmpty={()=>updateRepairServiceAmount(device.key,id,0,true)}
+            onChange={v=>updateRepairServiceAmount(device.key,id,v)}/></label>
+          <label>Bảo hành<input list={inputId+'-bh'} value={service.warrantyPeriod} maxLength={50}
+            onChange={e=>updateRepairServiceWarranty(device.key,id,e.target.value)}/></label>
+          <datalist id={inputId+'-bh'}>{warrantyOptions.map(w=><option key={w} value={w}/>)}</datalist>
         </div>
+        <label>Mô tả dịch vụ<input maxLength={500} value={service.notes} placeholder="Chi tiết, linh kiện, tình trạng…"
+          onChange={e=>updateRepairServiceNotes(device.key,id,e.target.value)}/></label>
       </div>
     })}
     invoiceDate={invoiceDate} due={expectedReturnAt} issuer={original?.issuer?.name || user?.fullName || 'Nhân viên'}

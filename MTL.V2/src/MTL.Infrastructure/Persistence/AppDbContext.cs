@@ -89,6 +89,13 @@ public sealed class AppDbContext(
 
     public Guid? CurrentCompanyId => currentUser.CompanyId;
 
+    // PostgreSQL built-ins. No unaccent extension or database write is required.
+    [DbFunction("translate", IsBuiltIn = true)]
+    public static string Translate(string value, string from, string to) => throw new NotSupportedException();
+
+    [DbFunction("regexp_replace", IsBuiltIn = true)]
+    public static string RegexReplace(string value, string pattern, string replacement, string flags) => throw new NotSupportedException();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);

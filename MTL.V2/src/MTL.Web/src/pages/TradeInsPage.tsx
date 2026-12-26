@@ -1,5 +1,5 @@
 import { TradeInWizard } from '../mobile/TradeInWizard'
-import { MobileLayout, useMobileLaunch, usePhoneLayout } from '../mobile/layout'
+import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
 import { PhoneSummary } from '../components/PhoneSummary'
 import { useResultMotion } from '../lib/useResultMotion'
@@ -8,17 +8,15 @@ import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, CircleDollarSign, Clock3, Ellipsis, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useContext, useState } from 'react'
+import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
-import { TradeInDialog } from '../components/TradeInDialog'
 import { api } from '../lib/api'
 import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from '../types'
 
 
 export function TradeInsPage() {
-  const mobile = useContext(MobileLayout)!=='web'
   const phone = usePhoneLayout()
   const [filterOpen, setFilterOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -61,12 +59,10 @@ export function TradeInsPage() {
     void queryClient.invalidateQueries({ queryKey: ['trade-ins-summary'] })
     void queryClient.invalidateQueries({ queryKey: ['customers'] })
   }
-  function savedMobile() {
+  function saved() {
     refresh()
     void queryClient.invalidateQueries({predicate:q=>/trade-in|finance|ledger|cash|report|dashboard|payment|debt/.test(String(q.queryKey[0]))})
   }
-  const [notice,announce]=useState("")
-  function saved(text:string) { announce(text); setShowCreate(false); setEditId(null); refresh() }
   function remove(receipt: TradeInReceipt) {
     if (!window.confirm(`Xóa phiếu thu ${receipt.number}?`)) return
     deleteMutation.mutate(receipt.id)
@@ -88,7 +84,6 @@ export function TradeInsPage() {
       search, placeholder: 'Mã phiếu, tên, SĐT, sản phẩm…', onSearch: text => changeFilter(() => setSearch(text)),
       loading: search.trim() !== deferredSearch || listQuery.isFetching,
     }} eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={!phone && hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
-    {notice&&<p role="status" className="inline-note">{notice} <button type="button" onClick={()=>announce('')}>Đóng</button></p>}
     {error && <div className="form-alert" >{error.message}</div>}
 
     <PhoneSummary label="Giá trị thu hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
@@ -162,10 +157,8 @@ export function TradeInsPage() {
       </div>
       <div className="tradein-pagination"><span>Trang {page} / {totalPages}</span><div><button className="secondary-button" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Trước</button><button className="secondary-button" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Sau</button></div></div>
     </section>
-    {mobile && (showCreate || editId) && <TradeInWizard key={editId??'new'} receiptId={editId??undefined} canManage={canManage}
-      onSaved={savedMobile} onClose={()=>{setEditId(null);setShowCreate(false)}}/>}
-    {!mobile && showCreate && <TradeInDialog onClose={() => setShowCreate(false)} onSaved={saved} />}
-    {!mobile && editId && <TradeInDialog receiptId={editId} readOnly={!canManage} onClose={() => setEditId(null)} onSaved={saved} />}
+    {(showCreate || editId) && <TradeInWizard key={editId??'new'} receiptId={editId??undefined} canManage={canManage}
+      onSaved={saved} onClose={()=>{setEditId(null);setShowCreate(false)}}/>}
     {printing && canManage && <StoreTradeIn receipt={printing} onClose={() => setPrinting(null)}/>}
   </>
 }

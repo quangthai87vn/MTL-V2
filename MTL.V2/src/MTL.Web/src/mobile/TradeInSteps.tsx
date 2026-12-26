@@ -1,43 +1,25 @@
-import { useEffect, useState } from 'react'
+import type { Candidate } from '../lib/customerSearch'
+import { useState } from 'react'
 import { Camera, ChevronDown, ImagePlus, Plus, Trash2, UserRound } from 'lucide-react'
-import { apiFetch } from '../lib/api'
+import { CustomerFinder } from './IntakeCustomer'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
-import type { TradeInCustomer } from '../types'
 import { allocate, fields, invalidLine, lineCents, localTime, newLine, phoneNumber, price, sides, sideName, suggestions,
   type Draft, type Line, type Method, type Options, type Side } from './tradeInDraft'
 
 type Form = {d:Draft; patch:(change:Partial<Draft>)=>void}
-export function Seller({d,change,select,editPhone}:{d:Draft;editPhone?:(phone:string)=>void;change:(value:string)=>void;select:(value?:TradeInCustomer)=>void}) {
-  const [matches,setMatches]=useState<TradeInCustomer[]>()
-  const [error,setError]=useState(false)
-  const [retry,setRetry]=useState(0)
-  const phone=d.phone
-  useEffect(()=>{
-    if(phone.length<9 || d.selected)return
-    const controller=new AbortController()
-    const timer=setTimeout(()=>{
-      void apiFetch<TradeInCustomer[]>('/api/trade-ins/customers/matches',{method:'POST',body:JSON.stringify({phone}),signal:controller.signal})
-        .then(items=>{if(!controller.signal.aborted)setMatches(items)})
-        .catch(()=>{if(!controller.signal.aborted)setError(true)})
-    },300)
-    return ()=>{clearTimeout(timer);controller.abort()}
-  },[phone,d.selected,retry])
-  return <>
-    <section className="ri-card">
-      <label>Số điện thoại người bán<input type="tel" inputMode="tel" value={phone} autoComplete="off" placeholder="Nhập số điện thoại"
-        onChange={e=>{setError(false);setMatches(undefined);(d.selected&&d.id&&editPhone?editPhone:change)(phoneNumber(e.target.value).slice(0,20))}}/></label>
-      {phone.length<9?<small>Nhập đủ số để tìm hồ sơ hoặc tiếp tục với người bán mới.</small>:
-        d.selected?<div className="ri-row"><strong>{d.profile.fullName || 'Người bán mới'}</strong><button onClick={()=>change(phone)}>Đổi khách</button></div>:error?<><p role="alert">Không thể tra cứu người bán.</p>
-          <button className="ri-outline" onClick={()=>{setRetry(retry+1);setError(false)}}>Thử lại</button></>:
-        !matches?<p>Đang tra cứu…</p>:!matches.length?<><p>Chưa có hồ sơ cho số này.</p>
-          <button className="ri-primary" onClick={()=>select()}>Tiếp tục với số này</button></>:
-        <p>{matches.length===1?'Đã tìm thấy hồ sơ':matches.length+' hồ sơ cùng số. Chọn đúng người bán.'}</p>}
-    </section>
-    {!d.selected && matches?.map(item=><section className="ri-card" key={item.id}>
-      <div className="ti-person"><UserRound/><div><strong>{item.fullName}</strong><small>{phone} · {item.code}</small></div></div>
-      <button className="ri-primary" onClick={()=>select(item)}>Chọn người bán</button>
-    </section>)}
-  </>
+export function Seller({d,change,select,editPhone,busy}:{
+  d:Draft; editPhone?:(phone:string)=>void; change:(value:string)=>void
+  select:(phone:string,value?:Candidate)=>void; busy:boolean
+}) {
+  if (!d.selected) return <CustomerFinder initial={d.phone} seller busy={busy} change={change}
+    select={item=>select(phoneNumber(item.phone??''),item)}
+    add={phone=><button className="ri-primary" disabled={busy} onClick={()=>select(phone)}>Tiếp tục với số này</button>}/>
+  return <section className="ri-card">
+    <div className="ri-row"><div className="ti-person"><UserRound/><strong>{suggestions(d,'fullName').value || 'Người bán mới'}</strong></div>
+      <button className="ri-text" onClick={()=>change('')}>Đổi khách</button></div>
+    {editPhone && d.id ? <label>Số điện thoại người bán<input type="tel" inputMode="tel" value={d.phone}
+      autoComplete="off" onChange={e=>editPhone(phoneNumber(e.target.value).slice(0,20))}/></label> : <strong>{d.phone}</strong>}
+  </section>
 }
 
 type FaceProps=Form & {options:Options;scan:(side:Side,file:Blob,again?:boolean)=>void; zoom:(side:Side)=>void;remove:(side:Side)=>void}
@@ -111,7 +93,7 @@ export function Goods({d,patch}:Form){
   const [undo,setUndo]=useState<{line:Line;index:number}>()
   function add(){const line=newLine();patch({lines:[...d.lines,line]});setOpen(line.key)}
   return <>
-    <section className="ri-card ri-row"><strong>{suggestions(d,'fullName').value}</strong><strong>{d.phone}</strong></section>
+    <section className="ri-card ri-row ti-owner"><strong>{suggestions(d,'fullName').value}</strong><strong>{d.phone}</strong></section>
     {d.lines.map((l,i)=>{
       const edit=(change:Partial<Line>)=>patch({lines:d.lines.map(x=>x===l?{...l,...change}:x)})
       return <section className="ri-card" key={l.key}>
@@ -124,6 +106,7 @@ export function Goods({d,patch}:Form){
           <label>Giá thu<MoneyInput value={l.unitPrice} onChange={unitPrice=>edit({unitPrice})} ariaLabel="Giá thu"/></label>
           <div className="ti-cols"><label>Số lượng<input inputMode="decimal" value={l.quantity} onChange={e=>{const quantity=e.target.value.replace(',','.');if(/^\d{0,7}(\.\d{0,3})?$/.test(quantity))edit({quantity})}}/></label>
             <label>Đơn vị<select value={l.unitName} onChange={e=>edit({unitName:e.target.value})}>{Array.from(new Set(['Cái','Bộ','Chiếc',l.unitName])).map(u=><option key={u}>{u}</option>)}</select></label></div>
+          <div className="ri-row"><small>Thành tiền</small><strong>{price.format(lineCents(l)/100)}</strong></div>
           <details><summary>Cấu hình, tình trạng & phụ kiện<ChevronDown size={16}/></summary>
             <textarea aria-label="Ghi chú món" placeholder="RAM, SSD, sạc, tình trạng vỏ…" rows={3} maxLength={1000} value={l.notes} onChange={e=>edit({notes:e.target.value})}/></details></>:
           <div className="ri-row"><small>{l.quantity} × {price.format(l.unitPrice)}</small><strong>{price.format(lineCents(l)/100)}</strong></div>}
@@ -145,7 +128,14 @@ export function PayoutStep({d,patch,options,due,locked}:Form & {options:Options;
       <option value="">Chọn nguồn chi</option>{options.accounts.filter(a=>a.type===type).map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</select></label>
   }
   return <>
-    <section className="ri-card"><div className="ti-due">Cửa hàng cần trả<b>{price.format(due)}</b></div>
+    <section className="ri-card">
+      <label>Ngày thu hàng<input type="date" value={d.date} disabled={locked} onChange={e=>patch({date:e.target.value})}/></label>
+      {!locked && <label>Trạng thái khi chỉ lưu<select value={d.status} onChange={e=>patch({status:e.target.value as Draft['status']})}>
+        <option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option>
+        <option value="Cancelled">Đã hủy</option></select></label>}
+      {d.status!=='InProgress' && <small>Chỉ đổi trạng thái, không ghi nhận chi tiền. Phiếu sẽ khóa khi lưu.</small>}
+    </section>
+    {d.status==='InProgress' && <><section className="ri-card"><div className="ti-due">Cửa hàng cần trả<b>{price.format(due)}</b></div>
       <div className="ti-methods">{(['Cash','BankTransfer','Split'] as Method[]).map(m=><button key={m} aria-pressed={m===p.method} onClick={()=>update({method:m})}>
         {{Cash:'Tiền mặt',BankTransfer:'Chuyển khoản',Split:'Kết hợp'}[m]}</button>)}</div>
       {p.method!=='BankTransfer' && account('Cash')}
@@ -155,12 +145,11 @@ export function PayoutStep({d,patch,options,due,locked}:Form & {options:Options;
       {p.method==='Split' && <small>Phân bổ {price.format(cash+Math.max(0,bank))} · Chênh lệch {price.format(Math.max(0,-bank))}</small>}
     </section>
     <section className="ri-card">
-      <label>Ngày thu hàng<input type="date" value={d.date} disabled={locked} onChange={e=>patch({date:e.target.value})}/></label>
       <label>Thời điểm thực chi (giờ Việt Nam)<input type="datetime-local" value={p.time} onChange={e=>update({time:e.target.value})}/></label>
       {d.date!==p.time.slice(0,10) && <small>Ngày thu hàng khác ngày thực chi.</small>}
       {p.time.slice(0,10)<today && <label>Lý do lùi ngày<input maxLength={500} value={p.reason} onChange={e=>update({reason:e.target.value})}/></label>}
       <small>Chỉ ghi nhận tiền đã trả. Ứng dụng không gửi lệnh chuyển tiền.</small>
-      {error && <p role="alert">{error}</p>}
-    </section>
+      {due>0 && error && <p role="alert">{error}</p>}
+    </section></>}
   </>
 }

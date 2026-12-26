@@ -35,14 +35,14 @@ export function draft(row?:TradeInDetails) {
     typed:{} as Identity, confirmed:!!row, manual:{} as Partial<Record<keyof Identity | "phone",boolean>>, retain:false,
     front:{...blankPhoto(),saved:row?.hasFront},back:{...blankPhoto(),saved:row?.hasBack},
     lines:row?.lines.map(l=>({...newLine(),category:l.category,productName:l.productName,quantity:String(l.quantity),unitName:l.unitName,unitPrice:l.unitPrice,notes:l.notes??''}))??[newLine()],
-    notes:row?.notes??'',date:localTime(row?Date.parse(row.receivedAtUtc):Date.now()).slice(0,10),
+    status:row?.status??'InProgress',notes:row?.notes??'',date:localTime(row?Date.parse(row.receivedAtUtc):Date.now()).slice(0,10),
     pay:{method:'Cash',cash:0,cashId:'',bankId:'',reference:'',reason:'',time:localTime()} as Payout,
   }
 }
 export type Draft = ReturnType<typeof draft>
 export function changeSeller(d:Draft,phone:string):Draft {
   const fresh=draft()
-  return {...fresh,phone,lines:d.lines,notes:d.notes,date:d.date,
+  return {...fresh,phone,lines:d.lines,notes:d.notes,date:d.date,status:d.status,
     front:{action:d.front.saved?'Delete':'Keep',saved:d.front.saved},back:{action:d.back.saved?'Delete':'Keep',saved:d.back.saved}}
 }
 
