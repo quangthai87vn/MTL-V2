@@ -1,4 +1,4 @@
-import {customerSearch} from '../lib/customerSearch'
+import { usePhoneLayout } from '../mobile/layout'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
@@ -9,10 +9,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
-  ChevronRight,
   Minus,
   Pencil,
-  Phone,
   Plus,
   ScanBarcode,
   Search,
@@ -24,15 +22,13 @@ import {
 import { api } from '../lib/api'
 import { useAuth } from '../auth/AuthProvider'
 import type { QuoteOptions } from '../lib/quoteOptions'
-import { useDebouncedSearch } from '../lib/useDebouncedSearch'
 import { quoteAvailability } from '../lib/quoteOptions'
 import { IntakePicker, ProductThumb, type Pick as ProductPick } from '../mobile/IntakePicker'
-import { Initials } from '../mobile/IntakeCustomer'
+import { CustomerPicker, Initials } from '../components/CustomerPicker'
 import { useWizardBack } from '../mobile/useWizardBack'
 import { ScanDialog } from '../components/SaleScanner'
-import {inherited} from '../lib/customerCache'
-import {localPhone} from '../lib/customerProfile'
-import { CustomerEditorDialog,CustomerCard } from '../components/CustomerEditorDialog'
+import { inherited } from '../lib/customerCache'
+import { CustomerEditorDialog, CustomerCard } from '../components/CustomerEditorDialog'
 import type { Product, CustomerDetails, Promotion } from '../types'
 import type { Detail } from './QuotesPage'
 import '../mobile/repairIntake.css'
@@ -83,7 +79,6 @@ const clearCustomer = {
   address: '',
   taxCode: '',
 }
-const digits = localPhone
 
 function addProducts(lines: Line[], picks: ProductPick[], warranty: string) {
   const next = [...lines]
@@ -184,8 +179,16 @@ function validateLine(l: Line) {
   if (Math.abs(lineNet(l) - Math.round(lineNet(l))) > 0.0001) return 'Thành tiền phải tròn đồng.'
 }
 
-type Props = { o: QuoteOptions; d?: Detail; mode?: string; products?: Product[]; cancel?: () => void }
-export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
+type Props = {
+  initialCustomer?: CustomerDetails
+  o: QuoteOptions
+  d?: Detail
+  mode?: string
+  products?: Product[]
+  cancel?: () => void
+}
+export function QuoteWizard({ o, d, mode, products = [], cancel, initialCustomer }: Props) {
+  const wide = !usePhoneLayout()
   const { user, hasPermission } = useAuth()
   const scope = [user?.companyId || '', user?.id || '']
   const inventory = hasPermission('inventory.read')
@@ -211,8 +214,11 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           reason: '',
         }
       : {
-          customer: '',
-          phone: '',
+          customerId: initialCustomer?.id,
+          customer: initialCustomer?.fullName ?? '',
+          phone: initialCustomer?.phone ?? '',
+          address: initialCustomer?.address,
+          taxCode: initialCustomer?.taxCode,
           isWalkIn: false,
           discount: 0,
           until: o.until,
@@ -237,25 +243,17 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     enabled: catalog && !!d && ids.length > 0,
     queryFn: () => api.post<{ id: string; primaryImageUrl?: string }[]>(url + '/product-images', ids),
   })
-  const [wasWalkIn,restoreWalkIn]=useState(false)
-  const [code, setCode] = useState('')
-  const phone = digits(form.phone)
-  const term = useDebouncedSearch(phone, 300)
-  const lookup =
-    stage === 1 && !form.isWalkIn && !form.customerId && hasPermission('customers.read') && phone.length >= 3
-  const customers = useQuery({
-    queryKey: ['quote-customer', ...scope, lookup ? term : ''],
-    enabled: lookup && term === phone,
+  const [wasWalkIn, restoreWalkIn] = useState(false)
+  const [picked, setPicked] = useState(initialCustomer)
+  const [newPhone, setNewPhone] = useState('')
+  const profile = useQuery({
+    queryKey: ['quote-profile', ...scope, form.customerId],
+    enabled: !!form.customerId && !picked && hasPermission('customers.read'),
+    queryFn: ({ signal }) => api.get<CustomerDetails>('/api/customers/' + form.customerId, signal),
+    gcTime: 0,
     retry: false,
-    queryFn: ({ signal }) =>
-      customerSearch(term,signal,new URLSearchParams({pageSize:'12'})),
   })
-  const results =
-    lookup && term === phone
-      ? (customers.data?.items.filter((c) => digits(c.phone).includes(phone)) ?? [])
-      : []
-  const matches = results.filter((c) => digits(c.phone) === phone)
-  const pending = lookup && (term !== phone || customers.isFetching)
+  const editingCart = wide || stage === 2
   const promos = useQuery({
     queryKey: ['sales-promotions', ...scope],
     enabled: hasPermission('sales.read'),
@@ -295,14 +293,36 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       taxCode: c.taxCode ?? '',
       address: c.address ?? '',
     })
-    setCode(c.code)
+    setPicked(c)
     show('')
   }
-  const profileCard=<CustomerCard source="quote" documentId={mode==="edit"?d?.id:undefined} id={form.customerId??undefined} name={form.customer} phone={form.phone} code={code} address={form.address}
-  save={(next,old)=>{if(next.id!==form.customerId)return
-    patch({customer:next.fullName,phone:next.phone??'',address:inherited('Địa chỉ',form.address,old?.address,next.address),taxCode:inherited('Mã số thuế',form.taxCode,old?.taxCode,next.taxCode)})
-    setCode(next.code)
-  }} change={()=>{patch(clearCustomer);setCode('');go(1)}}/>
+  const crm = picked ?? profile.data
+  const profileCard = (
+    <CustomerCard
+      source="quote"
+      documentId={mode === 'edit' ? d?.id : undefined}
+      id={form.customerId ?? undefined}
+      name={crm?.fullName || form.customer}
+      phone={form.phone}
+      code={crm?.code}
+      address={crm ? crm.address : form.address}
+      save={(next, old) => {
+        if (next.id !== form.customerId) return
+        patch({
+          customer: inherited('Tên trên báo giá', form.customer, old?.fullName, next.fullName),
+          phone: next.phone ?? '',
+          address: inherited('Địa chỉ', form.address, old?.address, next.address),
+          taxCode: inherited('Mã số thuế', form.taxCode, old?.taxCode, next.taxCode),
+        })
+        setPicked(next)
+      }}
+      change={() => {
+        patch(clearCustomer)
+        setPicked(undefined)
+        go(1)
+      }}
+    />
+  )
   function change(i: number, v: Partial<Line>) {
     patch({ lines: form.lines.map((line, j) => (i === j ? { ...line, ...v } : line)) })
   }
@@ -339,10 +359,10 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       frame.current?.querySelector<HTMLInputElement>('[aria-label="Tên dịch vụ"]')?.focus(),
     )
   }
-  function walkIn(){
+  function walkIn() {
     restoreWalkIn(false)
-    setCode('')
-    patch({...clearCustomer,customer:'Khách lẻ',isWalkIn:true})
+    setPicked(undefined)
+    patch({ ...clearCustomer, customer: 'Khách lẻ', isWalkIn: true })
   }
   function exit() {
     if (cancel) cancel()
@@ -360,20 +380,29 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       show('')
       return
     }
-    if(stage===1 && wasWalkIn&&!form.customerId&&!form.isWalkIn){walkIn();return}
-    if (stage === 1) close()
+    if (stage === 1 && wasWalkIn && !form.customerId && !form.isWalkIn) {
+      walkIn()
+      return
+    }
+    if (wide || stage === 1) close()
     else go(stage - 1)
   }
-  useWizardBack(frame, back)
+  useWizardBack(frame, back, dirty || busy)
   useLayoutEffect(() => {
     scroll.current?.scrollTo(0, 0)
   }, [stage])
   useEffect(() => {
     if (!problem || problem.step !== stage) return
-    const el = scroll.current?.querySelector<HTMLElement>('[role="alert"]')
+    const el = scroll.current?.querySelector<HTMLElement>('[data-problem]')
     el?.scrollIntoView({ block: 'center' })
     const group = problem.index != null ? el?.closest('article') : scroll.current
-    group?.querySelector<HTMLElement>(problem.field || 'input,select')?.focus({ preventScroll: true })
+    const target = group?.querySelector<HTMLElement>(problem.field || 'input,select')
+    if (target) {
+      const details = target.closest('details')
+      if (details) details.open = true
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'nearest' })
+    }
   }, [problem, stage])
   function report(issue: Problem) {
     go(issue.step)
@@ -381,9 +410,9 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     if (issue.index != null) edit(issue.index)
   }
   function validate(to: number): Problem | undefined {
+    if (!form.until || form.until < o.today)
+      return { step: 1, message: 'Chọn ngày hết hiệu lực từ ngày lập trở đi.', field: '[type=date]' }
     if (!form.isWalkIn) {
-      if (matches.length > 1)
-        return { step: 1, message: 'Số này có nhiều hồ sơ. Chọn đúng khách trong danh sách.' }
       if (!form.customer.trim())
         return { step: 1, message: 'Chọn khách, nhập tên hoặc chọn KHÁCH LẺ.', field: '[name="customer"]' }
     }
@@ -413,8 +442,6 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
         field: '.qw-totals input[inputmode="numeric"]',
       }
     if (to < 4) return
-    if (!form.until || form.until < o.today)
-      return { step: 3, message: 'Chọn ngày hết hiệu lực từ ngày lập trở đi.', field: '[type=date]' }
     if (mode === 'revise' && !form.reason?.trim())
       return { step: 3, message: 'Nhập lý do lập phiên bản mới.', field: '[name="reason"]' }
   }
@@ -452,7 +479,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     } catch (e) {
       const message = errorMessage(e)
       const row = /^Dòng (\d+)/.exec(message)
-      const customerError = message.includes('hồ sơ khách')
+      const customerError = /hồ sơ|số điện thoại|hạn báo giá/i.test(message)
       report({
         step: customerError ? 1 : row || calculate ? 2 : 3,
         index: row ? Number(row[1]) - 1 : undefined,
@@ -462,16 +489,21 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       saving.current = false
     }
   }
-  const alert = problem?.step === stage ? <p role="alert">{problem.message}</p> : null
+  const problemAt = (step: number) =>
+    problem?.step === step ? (
+      <p role="alert" data-problem>
+        {problem.message}
+      </p>
+    ) : null
   const identity = (
-    <section className="ri-card">
+    <section className="ri-card qw-identity">
       <label className="qw-tick">
         <input
           type="checkbox"
           checked={form.isWalkIn}
           onChange={(e) => {
             restoreWalkIn(!e.target.checked)
-            setCode('')
+            setPicked(undefined)
             patch({
               ...clearCustomer,
               isWalkIn: e.target.checked,
@@ -483,68 +515,61 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           KHÁCH LẺ<small>Báo giá ngay, bổ sung khách khi lập hóa đơn</small>
         </span>
       </label>
-      {wasWalkIn&&!form.isWalkIn&&!form.customerId&&<button type="button" onClick={walkIn}>Hủy chọn · Trở lại khách lẻ</button>}
+      {wasWalkIn && !form.isWalkIn && !form.customerId && (
+        <button type="button" onClick={walkIn}>
+          Hủy chọn · Trở lại khách lẻ
+        </button>
+      )}
       {!form.isWalkIn && (
         <>
-          {form.customerId ? (
-            profileCard
-          ) : (
-            <>
-              <label>
-                Số điện thoại
-                <span className="ri-input">
-                  <Phone size={18} />
-                  <input
-                    type="tel"
-                    autoComplete="off"
-                    placeholder="Nhập ít nhất 3 số để tìm khách"
-                    value={form.phone}
-                    maxLength={30}
-                    onChange={(e) => patch({ phone: e.target.value })}
-                  />
-                </span>
-              </label>
-              {pending ? (
-                <small>Đang tìm khách…</small>
-              ) : (
-                results.map((c) => (
-                  <button className="ri-result" key={c.id} onClick={() => select(c)}>
-                    <Initials name={c.fullName} />
-                    <span>
-                      <strong>{c.fullName}</strong>
-                      <small>
-                        {c.phone} · {c.code}
-                      </small>
-                    </span>
-                    <ChevronRight />
-                  </button>
-                ))
-              )}
-              {lookup && customers.isError && (
-                <button onClick={() => void customers.refetch()}>Không tra được khách. Thử lại</button>
-              )}
-              <label>
-                Tên khách hàng / Công ty
-                <input
-                  name="customer"
-                  placeholder="Nhập tên nếu chưa có hồ sơ"
-                  maxLength={200}
-                  value={form.customer}
-                  onChange={(e) => patch({ customer: e.target.value })}
+          {form.customerId
+            ? profileCard
+            : hasPermission('customers.read') && (
+                <CustomerPicker
+                  initial={form.phone}
+                  resolve={select}
+                  busy={busy}
+                  add={(phone) =>
+                    hasPermission('customers.manage') && (
+                      <button
+                        className="ri-text"
+                        onClick={() => {
+                          setNewPhone(phone)
+                          show('customer')
+                        }}
+                      >
+                        <Plus size={17} /> Thêm hồ sơ khách hàng
+                      </button>
+                    )
+                  }
                 />
-              </label>
-              {phone.length >= 8 && !pending && !matches.length && hasPermission('customers.manage') && (
-                <button className="ri-text" onClick={() => show('customer')}>
-                  <Plus />
-                  Thêm hồ sơ khách hàng
-                </button>
               )}
-            </>
-          )}
-          <details className="ri-group">
+          <details className="ri-group" open={(!form.customerId && !!form.customer) || undefined}>
             <summary>
               Thông tin doanh nghiệp <ChevronDown size={18} />
             </summary>
+            <label>
+              Tên khách hàng / Công ty
+              <input
+                name="customer"
+                placeholder="Tên trên báo giá"
+                maxLength={200}
+                value={form.customer}
+                onChange={(e) => patch({ customer: e.target.value })}
+              />
+            </label>
+            {!form.customerId && (
+              <label>
+                Điện thoại trên báo giá
+                <input
+                  type="tel"
+                  maxLength={30}
+                  value={form.phone}
+                  onChange={(e) => patch({ phone: e.target.value })}
+                />
+              </label>
+            )}
+            <small>Thông tin này chỉ áp dụng cho báo giá, không cập nhật hồ sơ khách hàng.</small>
             <label>
               Người liên hệ
               <input
@@ -572,7 +597,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           </details>
         </>
       )}
-      {alert}
+      {problemAt(1)}
     </section>
   )
 
@@ -580,13 +605,13 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     <section className="ri-card qw-cart">
       <div className="ri-row">
         <h2>Giỏ hàng · {form.lines.length}</h2>
-        {stage === 3 && (
+        {!editingCart && (
           <button onClick={() => go(2)}>
             <Pencil size={16} /> Sửa
           </button>
         )}
       </div>
-      {stage === 2 && (
+      {editingCart && (
         <>
           {catalog && (
             <div className="qw-add">
@@ -599,14 +624,14 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
               </button>
             </div>
           )}
-          {problem?.index == null && !problem?.field?.startsWith('.qw-totals') && alert}
+          {problem?.index == null && !problem?.field?.startsWith('.qw-totals') && problemAt(2)}
         </>
       )}
       {form.lines.map((l, i) => {
         const id = l.productId
         const src = id ? (images[id] ?? thumbs.data?.find((t) => t.id === id)?.primaryImageUrl) : undefined
         const [model, ...details] = l.name.split(' | ')
-        const expanded = stage === 2 && editing === i
+        const expanded = editingCart && editing === i
         const product = id ? stock[id] : undefined
         return (
           <article key={i}>
@@ -636,7 +661,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
                 </small>
               </div>
             </div>
-            {stage === 2 ? (
+            {editingCart ? (
               <>
                 <div className="qw-controls">
                   <Warranty
@@ -685,7 +710,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
                     <Trash2 size={18} />
                   </button>
                 </div>
-                {problem?.index === i && alert}
+                {problem?.index === i && problemAt(2)}
                 {expanded && (
                   <div className="qw-fields">
                     {l.service && (
@@ -747,7 +772,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           </article>
         )
       })}
-      {stage === 2 && (
+      {editingCart && (
         <button className="ri-outline" onClick={service}>
           <Plus size={17} />
           Thêm dịch vụ
@@ -759,12 +784,12 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
     <section className="ri-card qw-totals">
       <div className="ri-row">
         <h2>Giá trị báo giá</h2>
-        {stage === 3 && <button onClick={() => go(2)}>Sửa ưu đãi</button>}
+        {!editingCart && <button onClick={() => go(2)}>Sửa ưu đãi</button>}
       </div>
       <div className="ri-row">
         Tiền hàng <strong>{money(subtotal)}</strong>
       </div>
-      {stage === 2 ? (
+      {editingCart ? (
         <>
           <Currency
             label="Giảm giá đơn hàng"
@@ -803,7 +828,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           </div>
         )
       )}
-      {stage === 2 && problem?.field?.startsWith('.qw-totals') && alert}
+      {editingCart && problem?.field?.startsWith('.qw-totals') && problemAt(2)}
       {calculate &&
         price.data?.offers.map((a) => (
           <div key={a.name} className="ri-row">
@@ -826,20 +851,37 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           <Pencil size={16} /> Sửa
         </button>
       </div>
-      {form.customerId ? profileCard : <div className="ri-contact">
-        <Initials name={form.customer} />
-        <div>
-          <strong>{form.customer}</strong>
-          <small>{[form.phone, form.contact, form.taxCode, form.address].filter(Boolean).join(' · ')}</small>
-          {form.isWalkIn && <small>Chọn người mua khi lập hóa đơn</small>}
+      {form.customerId ? (
+        profileCard
+      ) : (
+        <div className="ri-contact">
+          <Initials name={form.customer} />
+          <div>
+            <strong>{form.customer}</strong>
+            <small>
+              {[form.phone, form.contact, form.taxCode, form.address].filter(Boolean).join(' · ')}
+            </small>
+            {form.isWalkIn && <small>Chọn người mua khi lập hóa đơn</small>}
+          </div>
         </div>
-      </div>}
-      {form.customerId&&<small>{[form.contact,form.taxCode].filter(Boolean).join(" · ")}</small>}
+      )}
+      {form.customerId && (
+        <small>
+          {[
+            crm && form.customer !== crm.fullName && form.customer,
+            form.contact,
+            form.taxCode,
+            crm && form.address !== crm.address && form.address,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </small>
+      )}
     </section>
   )
   const validity = (
     <section className="ri-card">
-      <h2>Hiệu lực và điều kiện</h2>
+      <h2>Hiệu lực báo giá</h2>
       <div className="qw-grid qw-dates">
         <label>
           Ngày lập<span>{date(o.today)}</span>
@@ -859,6 +901,10 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           </span>
         </label>
       </div>
+    </section>
+  )
+  const terms = (
+    <section className="ri-card">
       <label>
         Điều kiện giao hàng
         <textarea
@@ -879,12 +925,19 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           />
         </label>
       )}
-      {alert}
+      {problemAt(3)}
       <small>Xem trước A4 sẽ lưu bản nháp.</small>
     </section>
   )
   return createPortal(
-    <div className="ri-root qw-root" role="dialog" aria-modal="true" aria-label={title} ref={frame}>
+    <div
+      className="ri-root ri-adaptive qw-root"
+      data-wide={wide || undefined}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      ref={frame}
+    >
       <div className="ri-frame" inert={!!overlay || busy}>
         <header className="ri-head">
           <button aria-label="Quay lại" onClick={back}>
@@ -895,7 +948,7 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
               {title}
               {mode !== 'copy' && d ? ' · ' + d.number : ''}
             </small>
-            <h1>{names[stage - 1]}</h1>
+            <h1>{wide ? 'Báo giá bán hàng' : names[stage - 1]}</h1>
           </div>
           <span>Bước {stage}/3</span>
           <button aria-label="Đóng" onClick={close}>
@@ -904,21 +957,23 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
           <progress value={stage} max={3} />
         </header>
         <div ref={scroll} className="ri-scroll">
-          <main className={'qw-content step-' + stage}>
-            {stage === 1 ? (
-              <div>{identity}</div>
-            ) : (
-              <>
-                <div>
-                  {stage === 3 && check}
-                  {cart}
-                </div>
-                <aside>
-                  {stage === 3 && validity}
-                  {summary}
-                </aside>
-              </>
-            )}
+          <main className="ri-content qw-content">
+            <div className="ri-stage ri-left" hidden={!wide && stage !== 1}>
+              <h2>Khách hàng</h2>
+              {identity}
+              {(wide || stage === 1) && validity}
+            </div>
+            <div className="ri-stage ri-center" hidden={!wide && stage === 1}>
+              <h2>Sản phẩm và dịch vụ</h2>
+              {!wide && stage === 3 && check}
+              {cart}
+            </div>
+            <aside className="ri-stage ri-right" hidden={!wide && stage === 1}>
+              <h2>Kiểm tra báo giá</h2>
+              {summary}
+              {!wide && stage === 3 && validity}
+              {(wide || stage === 3) && terms}
+            </aside>
           </main>
         </div>
         <footer className="ri-foot">
@@ -927,10 +982,10 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
               <small>Tổng báo giá</small>
               <b>{total == null ? 'Chờ kiểm tra' : money(total)}</b>
             </div>
-            {stage < 3 ? (
+            {!wide && stage < 3 ? (
               <button
                 className="ri-primary"
-                disabled={pending || (stage === 2 && calculate && (!price.data || price.isFetching))}
+                disabled={stage === 2 && calculate && (!price.data || price.isFetching)}
                 onClick={next}
               >
                 Tiếp tục
@@ -962,9 +1017,14 @@ export function QuoteWizard({ o, d, mode, products = [], cancel }: Props) {
       )}
       {overlay === 'customer' && (
         <CustomerEditorDialog
-          source="quote" customerId={form.customerId??undefined} initialValues={{ phone: form.phone, fullName: form.customer }}
+          source="quote"
+          customerId={form.customerId ?? undefined}
+          initialValues={{ phone: newPhone, fullName: form.customer }}
           onSaved={select}
-          onClose={() => {show('');if(wasWalkIn)walkIn()}}
+          onClose={() => {
+            show('')
+            if (wasWalkIn) walkIn()
+          }}
         />
       )}
       {overlay === 'discard' && (

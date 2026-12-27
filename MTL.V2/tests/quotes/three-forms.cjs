@@ -1,7 +1,7 @@
 // Run only with the disposable PostgreSQL cluster in run.ps1.
 const {chromium,webkit}=require('playwright'),path=require('path'),fs=require('fs'),assert=require('node:assert/strict')
 const dir=process.env.QUOTE_TEST_OUTPUT
-const out=path.join(dir,'three-forms')
+const out=path.join(dir,process.argv.includes('--webkit')?'three-forms-webkit':'three-forms')
 fs.mkdirSync(out,{recursive:true})
 const base='http://127.0.0.1:55833'
 const sql = statement => require('node:child_process').execFileSync(process.env.QUOTE_PSQL,
@@ -69,6 +69,11 @@ try{
     CROSS JOIN (VALUES ('QA-A','Minh Anh','0900000102'),('QA-B','Minh Anh','0900000103'),
       ('QA-C','Đỗ  Hải Đăng','+84 900.000.104'),('QA-D','Trần Minh Anh','0168 555 0055')) t(code,name,phone)
       WHERE c."Code"='MTL' AND NOT EXISTS (SELECT 1 FROM "Customers" WHERE "Code"=t.code)`)
+  if(process.argv.includes('--quote')){
+    await require('./quote-picker.cjs')({ctx,p,sql,get,click,shot,resize,base,search,results,next})
+    assert.deepEqual(err,[])
+    return
+  }
   if(!(await get('sales/service-types')).some(x=>x.code==='SSD'))
     await post('sales/service-types',{name:'SSD',code:'SSD',isActive:true,displayOrder:2})
   if(!(await get('sales/payment-accounts')).some(x=>x.bankName==='MBBank'))
@@ -126,6 +131,12 @@ try{
   assert.equal(await results.count(),3)
   await search.press('ArrowDown')
   await search.press('ArrowDown')
+  for(const width of [360,390,860,1366]){
+    await resize(width)
+    await shot('sale',width)
+    assert.equal(await search.inputValue(),'Minh Anh')
+  }
+  await resize(390)
   const chosen=await results.nth(1).innerText()
   await search.press('Enter')
   await p.locator('.ri-head').getByText(/Giỏ hàng/i).first().waitFor()
@@ -210,6 +221,14 @@ try{
   const ledger=()=>sql('select count(*), coalesce(sum("Amount"),0), (select count(*) from "StockMovements") from "RevenueEvents"')
   const before=ledger()
   await open('trade')
+  await search.fill('do hai dang')
+  await results.first().waitFor()
+  for(const width of [360,390,860,1366]){
+    await resize(width)
+    await shot('seller',width)
+    assert.equal(await search.inputValue(),'do hai dang')
+  }
+  await resize(390)
   await select('0168 555 0055')
   await click('Nhập tay')
   await click('Xác nhận thông tin')

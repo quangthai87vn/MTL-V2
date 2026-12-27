@@ -63,7 +63,12 @@ try {
     if ($Browser) { node "$PSScriptRoot/browser.cjs" }
     if ($Payments -or $Adaptive) { node "$PSScriptRoot/payments.cjs" }
     if ($Adaptive) { node "$PSScriptRoot/adaptive.cjs" }
-    if ($ThreeForms) { node "$PSScriptRoot/three-forms.cjs" }
+    if ($ThreeForms) {
+        node "$PSScriptRoot/three-forms.cjs"
+        if ($LASTEXITCODE) { throw "Sale, repair or trade-in checks failed." }
+        node "$PSScriptRoot/three-forms.cjs" --quote
+        if ($LASTEXITCODE) { throw "Quote picker checks failed." }
+    }
     if ($Profiles) { node "$PSScriptRoot/customer-profile.cjs" }
 } finally {
     foreach ($p in $processes) { if (!$p.HasExited) {Stop-Process -InputObject $p} }

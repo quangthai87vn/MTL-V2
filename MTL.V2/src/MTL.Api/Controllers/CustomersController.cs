@@ -460,6 +460,8 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
             totals.LastPurchaseAtUtc,
             invoices)
         {
+            UpdatedAtUtc = customer.UpdatedAtUtc,
+            TaxCode = customer.TaxCode,
             Sales = new CustomerValues(totals.SaleTotal, totals.OpenSaleCount, totals.OpenSaleTotal),
             Repairs = new CustomerValues(totals.RepairTotal, totals.OpenRepairCount, totals.OpenRepairTotal)
         };
@@ -526,7 +528,7 @@ public sealed class CustomersController(AppDbContext db, ICurrentUser currentUse
         return new CustomerDetailsItem(
             customer.Id, customer.Code, customer.FullName, customer.Phone, customer.Email, customer.Address,
             null, customer.TaxCode, customer.Birthday, customer.Notes,
-            totals.SaleTotal + totals.RepairTotal, totals.LastPurchaseAtUtc);
+            totals.SaleTotal + totals.RepairTotal, totals.LastPurchaseAtUtc) { UpdatedAtUtc = customer.UpdatedAtUtc };
     }
 
     private static string? NormalizePhone(string? value) => CustomerProfiles.Phone(value);
@@ -602,7 +604,10 @@ public sealed record CustomerDetailsItem(
     DateOnly? Birthday,
     string? Notes,
     decimal TotalSpent,
-    DateTimeOffset? LastPurchaseAtUtc);
+    DateTimeOffset? LastPurchaseAtUtc)
+{
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+}
 
 public sealed record CustomerLookupResult(
     Guid Id,
@@ -617,6 +622,8 @@ public sealed record CustomerLookupResult(
     DateTimeOffset? LastPurchaseAtUtc,
     IReadOnlyList<CustomerInvoiceHistoryItem> Invoices)
 {
+    public DateTimeOffset? UpdatedAtUtc { get; init; }
+    public string? TaxCode { get; init; }
     public CustomerValues? Sales { get; init; }
     public CustomerValues? Repairs { get; init; }
 }

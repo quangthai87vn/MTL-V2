@@ -45,7 +45,8 @@ public sealed partial class SalesController
     }
 
     private IConfiguration QuoteSettings => HttpContext.RequestServices.GetRequiredService<IConfiguration>();
-    private bool QuotesOn => QuoteSettings.GetValue<bool>("Quotes:Enabled") && Has(Permissions.QuotesRead);
+    private bool QuotesOn => HttpContext?.RequestServices?.GetService<IConfiguration>()?.GetValue<bool>("Quotes:Enabled") == true
+        && Has(Permissions.QuotesRead);
     private bool Has(string permission) => User.HasClaim("permission", permission);
     private bool CanConvert => QuotesOn && QuoteSettings.GetValue<bool>("Quotes:Conversion") &&
         Has(Permissions.QuotesConvert) && Has(Permissions.SalesManage) && Has(Permissions.SalesRead) &&
@@ -491,13 +492,14 @@ public sealed partial class SalesController
             discounts.Add(offer.Code == null ? new(SalesDiscountSource.Promotion, offer.Id, null, null, 0, null) :
                 new(SalesDiscountSource.Voucher, null, offer.Code, null, 0, null));
         var reference = $"Từ báo giá {q.Number} / bản {v.Version:00}";
+        var notes = Clean(f.Terms) is string terms ? $"{reference}\n{terms}" : reference;
         var request = new CreateSalesInvoiceRequest(SalesInvoiceType.Sale, customer.FullName, phone, null, null, null, null,
             f.Lines.Select(l => new CreateSalesInvoiceLineRequest(l.ProductId, l.Name, l.Quantity, l.Unit, l.Price, l.Discount,
                 string.Join(" · ", new[] { l.Configuration, l.Note }.Where(n => Clean(n) != null))) { WarrantyPeriod = l.Warranty! }).ToArray(),
             null, null, 0, null, cmd.Paid == 0 ? [] : [new(cmd.Method!.Value, cmd.Method == PaymentMethod.Cash ? null : cmd.AccountId, cmd.Paid, null, null, null)],
-            false, null, null, cmd.Due, null, reference)
+            false, null, null, cmd.Due, null, notes)
         {
-            SaleWizard = true, CustomerId = customer.Id, Discounts = discounts, PrintNotes = reference,
+            SaleWizard = true, CustomerId = customer.Id, Discounts = discounts, PrintNotes = notes,
             ExpectedRepairTotal = v.Total, DeliveryDebtReason = cmd.DebtReason,
             SalesOrderStatus = cmd.Deliver.Value ? SalesOrderStatus.Delivered : SalesOrderStatus.Confirmed,
             SettlementMode = cmd.Paid == 0 ? SalesSettlementMode.PayLater : cmd.Paid == v.Total ? SalesSettlementMode.FullPayment : SalesSettlementMode.Deposit

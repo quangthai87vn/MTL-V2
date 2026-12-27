@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, CircleCheck, ReceiptText, RefreshCw, Wrench, X } from 'lucide-react'
@@ -190,7 +191,10 @@ export function InvoicePreview({ id, close, actions }: {
           <p>{error instanceof ApiError && error.status === 403 ? 'Tài khoản chưa có quyền xem phiếu.'
             : error instanceof ApiError && error.status === 404 ? 'Phiếu này không còn tồn tại.' : 'Chưa tải được phiếu.'}</p>
           <button type="button" className="secondary-button" onClick={() => refetch()}>Thử lại</button>
-        </div> : <InvoiceSummary row={data}/>}
+        </div> : <>
+          {data.sourceQuoteId && <Link to={'/sales/quotes?id='+data.sourceQuoteId} className="secondary-button">Mở báo giá gốc</Link>}
+          <InvoiceSummary row={data}/>
+        </>}
       </div>
       {data && !error && <footer>{actions(data)}</footer>}
     </div>

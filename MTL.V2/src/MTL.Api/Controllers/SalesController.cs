@@ -766,6 +766,12 @@ public sealed partial class SalesController(
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
         var details = await ToDetailsAsync(invoice, cancellationToken);
+        if (!printA4 && details.Type == SalesInvoiceType.Sale && QuotesOn)
+        {
+            var quoteId = await db.QuoteConversions.AsNoTracking().Where(c => c.InvoiceId == id)
+                .Select(c => (Guid?)c.QuoteId).SingleOrDefaultAsync(cancellationToken);
+            if (quoteId.HasValue) details = details with { SourceQuoteId = quoteId };
+        }
         if (printA4 && details.Type == SalesInvoiceType.Sale)
             details = details with { SaleA4 = Printing.SalePrintModel.Create(details, includeLogo: false) };
         else if (printA4 && Printing.PrintForms.IsHandover(details))
@@ -4762,6 +4768,7 @@ public sealed record SalesInvoiceDetails(Guid Id, string Number, SalesInvoiceTyp
     public int RepairDeviceCount => Repairs.Count;
     public int RepairReadyCount => Repairs.Count(m => m.Status is MTL.Domain.Sales.RepairStatus.AwaitingPickup
         or MTL.Domain.Sales.RepairStatus.ReadyForReturn or MTL.Domain.Sales.RepairStatus.Stopped);
+    public Guid? SourceQuoteId { get; init; }
     public int RepairReturnedCount => Repairs.Count(m => m.Status is MTL.Domain.Sales.RepairStatus.Delivered or MTL.Domain.Sales.RepairStatus.Returned);
     public int RepairPendingCount => Repairs.Count(m => m.Status != MTL.Domain.Sales.RepairStatus.Cancelled) - RepairReadyCount - RepairReturnedCount;
     public string? DeliveryDebtReason { get; init; }

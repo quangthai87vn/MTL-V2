@@ -294,6 +294,7 @@ export type RevenueReport = {
 }
 
 export type SalesInvoiceDetails = SalesInvoice & {
+  sourceQuoteId?: string
   saleWizardEnabled?: boolean
   repairWorkflowEnabled: boolean
   taxAmount?: number
@@ -621,6 +622,8 @@ export type VoucherValidation = {
 }
 
 export type CustomerLookup = {
+  updatedAtUtc?: string
+  taxCode?: string
   sales?: CustomerValues
   repairs?: CustomerValues
   id: string

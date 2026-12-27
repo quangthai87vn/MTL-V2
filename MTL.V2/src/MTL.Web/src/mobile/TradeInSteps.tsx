@@ -1,7 +1,7 @@
 import type { Candidate } from '../lib/customerSearch'
 import { useState } from 'react'
 import { Camera, ChevronDown, ImagePlus, Plus, Trash2, UserRound } from 'lucide-react'
-import { CustomerFinder } from './IntakeCustomer'
+import { CustomerPicker } from '../components/CustomerPicker'
 import { MoneyInput } from '../components/InvoiceMoneyInput'
 import { allocate, fields, invalidLine, lineCents, localTime, newLine, phoneNumber, price, sides, sideName, suggestions,
   type Draft, type Line, type Method, type Options, type Side } from './tradeInDraft'
@@ -11,7 +11,7 @@ export function Seller({d,change,select,editPhone,busy}:{
   d:Draft; editPhone?:(phone:string)=>void; change:(value:string)=>void
   select:(phone:string,value?:Candidate)=>void; busy:boolean
 }) {
-  if (!d.selected) return <CustomerFinder initial={d.phone} seller busy={busy} change={change}
+  if (!d.selected) return <CustomerPicker initial={d.phone} seller busy={busy} change={change}
     select={item=>select(phoneNumber(item.phone??''),item)}
     add={phone=><button className="ri-primary" disabled={busy} onClick={()=>select(phone)}>Tiếp tục với số này</button>}/>
   return <section className="ri-card">

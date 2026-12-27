@@ -541,9 +541,8 @@ body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
 .qw-root .ri-head small {font-size:12px;font-weight:650}
 .qw-root .ri-head h1 {font-size:18px}
 .qw-root .ri-head>span {font-size:13px}
-.qw-content {width:100%;max-width:1080px;margin:auto;display:grid;align-items:start;gap:16px;grid-template-columns:minmax(0,1fr) minmax(310px,36%)}
-.qw-content.step-1 {max-width:580px;grid-template-columns:minmax(0,1fr)}
-.qw-content>div,.qw-content>aside,.qw-fields {display:grid;gap:14px}
+.qw-content {width:100%;margin:auto;display:grid;align-items:start;gap:14px}
+.qw-fields {display:grid;gap:14px}
 .qw-content .ri-card {gap:14px;padding:20px;display:grid;grid-template-columns:minmax(0,1fr);align-content:start}
 .qw-content h2 {font-size:17px}
 .qw-content .ri-row button {gap:5px}
@@ -595,13 +594,7 @@ body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
  .qw-root .ri-head h1 {font-size:21px}
  .qw-root .ri-foot {padding-block:16px}
  .qw-root .ri-head,.qw-root .ri-foot {padding-inline:max(26px,calc((100% - 1080px)/2))}
- .qw-root .qw-cart article {grid-template-columns:minmax(0,1fr) 185px}
- .qw-summary {grid-row:span 2}
- .qw-root .qw-actions,.qw-root .qw-fields,.qw-root .qw-cart [role=alert] {grid-column:1/-1}
  .qw-root .qw-actions {justify-content:flex-end}
- .qw-root .qw-cart article>.ri-row {flex-direction:column;align-items:flex-end;justify-content:center}
- .qw-controls {justify-content:flex-end}
- .qw-root .qw-warranty {flex-basis:100%}
  .qw-root .ri-picker .ri-scroll {background:white}
 }
 @media(max-width:860px){
@@ -624,3 +617,27 @@ body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
  .qw-root .ri-scroll {padding-block:8px}
  .qw-root .ri-foot>div {gap:3px}
 }
+
+/* Share the adaptive stage grid with the sale, repair and trade-in editors. */
+.qw-root[data-wide] .ri-frame > :is(.ri-head,.ri-foot) {padding-inline:max(16px,calc((100% - 1760px)/2))}
+.qw-root[data-wide] .ri-frame > .ri-foot > div {max-width:1760px}
+.qw-root[data-wide] .ri-frame > .ri-foot button {flex:0 1 190px}
+.qw-root .ri-frame > .ri-scroll .qw-content .ri-lookup {padding:0;border:0;box-shadow:none;background:transparent;gap:8px}
+.qw-root .ri-lookup .ri-result {text-align:left}
+.qw-root .ri-lookup .ri-result strong {display:block}
+.qw-root .qw-identity .ri-group {padding-bottom:0}
+.qw-root .ri-scroll .qw-content :is(input:not([type=checkbox]),textarea,select) {font-size:16px;min-height:44px}
+.qw-root .qw-content .qw-dates {grid-template-columns:repeat(auto-fit,minmax(min(142px,100%),1fr))}
+.qw-root .qw-dates span {gap:5px}
+.qw-root .qw-content input[type=checkbox] {width:23px;height:23px;min-height:23px;accent-color:var(--red);appearance:auto}
+.qw-root .q-tick {display:flex;align-items:center;min-height:44px;gap:10px}
+.qw-root .q-check {display:grid;gap:4px;padding:12px 0;border-block-start:1px solid var(--line)}
+.qw-root .ri-foot [role=alert] {width:100%;max-height:15dvh;overflow:auto}
+.qw-root .ri-right .qw-total {flex-wrap:wrap}
+.qw-root .qw-qty {margin-left:auto}
+.qw-root[data-wide] .qw-content .ri-card {padding:16px}
+.qw-root[data-wide] .qw-content .ri-card.qw-cart {container-type:inline-size}
+@container (max-width:325px) {
+  .qw-cart .qw-controls .qw-warranty {flex-basis:100%;max-width:none}
+}
+:root[data-theme=dark] .qw-root :is(.qw-dates span,.qw-add button,.qw-tick:has(:checked)) {background:var(--soft)}

@@ -19,8 +19,8 @@ export function customerSearch<T = PagedResult<Customer>>(
 
 export type Candidate = Pick<Customer, 'id' | 'code' | 'fullName' | 'phone'>
 
-export function lookupCustomer(row: Candidate) {
+export function lookupCustomer(row: Candidate, signal?: AbortSignal) {
   return apiFetch<CustomerLookup>('/api/customers/lookup', {
-    method: 'POST', cache: 'no-store', body: JSON.stringify({ phone: row.phone, customerId: row.id }),
+    method: 'POST', cache: 'no-store', signal, body: JSON.stringify({ phone: row.phone, customerId: row.id }),
   })
 }

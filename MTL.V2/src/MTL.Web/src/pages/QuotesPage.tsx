@@ -1,10 +1,13 @@
-import {customerSearch} from '../lib/customerSearch'
+import { createPortal } from 'react-dom'
+import { CustomerPicker } from '../components/CustomerPicker'
+import { useWizardBack } from '../mobile/useWizardBack'
+import { usePhoneLayout } from '../mobile/layout'
+import { localPhone } from '../lib/customerProfile'
 import { useLayoutEffect, useState, useRef, useDeferredValue } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
-
   Search,
   X,
   Plus,
@@ -19,10 +22,10 @@ import {
 import { api } from '../lib/api'
 import { useQuoteOptions, type QuoteOptions } from '../lib/quoteOptions'
 import { useAuth } from '../auth/AuthProvider'
-import { CustomerEditorDialog } from '../components/CustomerEditorDialog'
+import { CustomerEditorDialog, CustomerCard } from '../components/CustomerEditorDialog'
 import { QuoteWizard as Editor } from './QuoteWizard'
 import { QuotePdf } from '../components/QuotePdf'
-import type { Customer, PaymentAccount } from '../types'
+import type { CustomerDetails, PaymentAccount } from '../types'
 import './quotes.css'
 
 import type { Form } from './QuoteWizard'
@@ -114,35 +117,30 @@ function Amount({ value, change }: { value: number; change: (n: number) => void 
     />
   )
 }
-function Customers({ pick, initial = '' }: { pick: (c: Customer) => void; initial?: string }) {
+function NewQuote({ o, customer }: { o: QuoteOptions; customer: string | null }) {
+  const location = useLocation()
+  const { hasPermission } = useAuth()
   const scope = useScope()
-  const [text, set] = useState(initial)
-  const search = useDeferredValue(text)
-  const results = useQuery({
-    queryKey: ['qcustomer', search, ...scope],
-    enabled: search.trim().length >= 2,
+  const allowed = !!customer && hasPermission('customers.read')
+  const initial = useQuery({
+    queryKey: ['quote-customer', ...scope, customer],
     queryFn: ({ signal }) =>
-      customerSearch(search,signal),
+      api.get<CustomerDetails>('/api/customers/' + encodeURIComponent(customer!), signal),
+    enabled: allowed,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
   })
-  return (
-    <div>
-      <input placeholder="Tìm khách theo tên, SĐT" value={text} onChange={(e) => set(e.target.value)} />
-      {results.isError && <p role="alert">{err(results.error)}</p>}
-      {text===search&&!results.isFetching&&results.data?.items.map((c) => (
-        <button
-          className="q-match"
-          key={c.id}
-          onClick={() => {
-            pick(c)
-            set('')
-          }}
-        >
-          {c.fullName} · {c.code} · {c.phone}
-        </button>
-      ))}
-      {results.data?.items.length === 0 && <small>Không tìm thấy hồ sơ.</small>}
-    </div>
-  )
+  if (allowed && !initial.data)
+    return initial.error ? (
+      <p role="alert">
+        {err(initial.error)} <button onClick={() => void initial.refetch()}>Thử lại</button>{' '}
+        <Link to={root}>Báo giá</Link>
+      </p>
+    ) : (
+      <p>Đang mở hồ sơ…</p>
+    )
+  return <Editor o={o} products={location.state?.products} initialCustomer={initial.data} />
 }
 
 export function QuotesPage() {
@@ -175,7 +173,7 @@ export function QuotesPage() {
           </p>
         )
       ) : p.has('new') && options.data.manage ? (
-        <Editor key={location.key} o={options.data} products={location.state?.products} />
+        <NewQuote key={location.key} o={options.data} customer={p.get('customer')} />
       ) : (
         <List o={options.data} customer={p.get('customer') || ''} />
       )}
@@ -210,7 +208,10 @@ function List({ o, customer }: { o: QuoteOptions; customer: string }) {
         </Link>
         <h2>{customer ? 'Báo giá của khách' : 'Báo giá'}</h2>
         {o.manage && (
-          <Link className="q-primary" to={root + '?new=1'}>
+          <Link
+            className="q-primary"
+            to={root + '?new=1' + (customer ? '&customer=' + encodeURIComponent(customer) : '')}
+          >
             <Plus />
             Tạo báo giá
           </Link>
@@ -341,6 +342,7 @@ function List({ o, customer }: { o: QuoteOptions; customer: string }) {
 }
 
 function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
+  const { hasPermission } = useAuth()
   const scope = useScope()
   const [mode, set] = useState(''),
     [busy, wait] = useState(false),
@@ -518,7 +520,7 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
             <strong>
               Tổng báo giá<b>{money(d.data.total)}</b>
             </strong>
-            {current && d.invoiceId ? (
+            {current && d.invoiceId && hasPermission('sales.read') ? (
               <Link className="q-primary" to={'/sales?detail=' + d.invoiceId}>
                 Xem hóa đơn
               </Link>
@@ -526,7 +528,11 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
               active &&
               o.convert &&
               (d.status === 'Accepted' || o.manage) && (
-                <button disabled={busy || !pdf.data} className="q-primary" onClick={() => set('convert')}>
+                <button
+                  disabled={busy || !pdf.data}
+                  className="q-primary"
+                  onClick={() => set('confirm-conversion')}
+                >
                   {d.status === 'Accepted' ? 'Lập hóa đơn' : 'Chốt & lập hóa đơn'}
                 </button>
               )
@@ -534,6 +540,29 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
           </div>
         </aside>
       </div>
+      {mode === 'confirm-conversion' && (
+        <div className="q-back">
+          <section
+            className="q-card q-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chuyển thành hóa đơn"
+          >
+            <h3>Chuyển thành hóa đơn</h3>
+            <strong>
+              {d.number} · {d.data.form.customer} · {money(d.data.total)}
+            </strong>
+            <p>Kiểm tra đơn hàng trước khi lưu. Mở nháp chưa thu tiền và chưa xuất kho.</p>
+            {d.data.form.isWalkIn && <p>Cần chọn người mua trên hóa đơn nháp.</p>}
+            <div className="q-row">
+              <button onClick={() => set('')}>Hủy</button>
+              <button className="q-primary" onClick={() => set('convert')}>
+                Mở hóa đơn nháp
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       {mode === 'convert' && <Conversion o={o} d={d} close={() => set('')} />}
     </>
   )
@@ -550,7 +579,10 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
     gcTime: 0,
   })
   const { hasPermission } = useAuth()
-  const [selected, choose] = useState<Customer>()
+  const [selected, choose] = useState<CustomerDetails>()
+  const [newPhone, setNewPhone] = useState('')
+  const frame = useRef<HTMLDivElement>(null)
+  const wide = !usePhoneLayout()
   const [create, newCustomer] = useState(false),
     [accepted, agree] = useState(false),
     [received, confirm] = useState(false)
@@ -576,12 +608,27 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
   const paid = mode === 'none' ? 0 : mode === 'full' ? d.data.total : deposit
   const debt = delivery === 'now' && paid < d.data.total
   const customerId = f.customerId || selected?.id
+  const wrongBuyer =
+    !r?.needsBuyer && !f.customerId && !!selected && localPhone(selected.phone) !== localPhone(f.phone)
+  function cancel() {
+    if (lock.current) return
+    if (create) return newCustomer(false)
+    if (window.confirm('Bỏ hóa đơn nháp? Báo giá vẫn được giữ nguyên.')) close()
+  }
+  useWizardBack(frame, cancel, !busy)
+  function buyer(c?: CustomerDetails) {
+    choose(c)
+    agree(false)
+    confirm(false)
+    fail('')
+  }
   const blocked =
     !r ||
     !!r.error ||
     r.lines.some((l) => l.error) ||
     !customerId ||
-    (r.needsBuyer && (!selected?.fullName.trim() || (selected.phone || '').replace(/\D/g,'').length < 8)) ||
+    wrongBuyer ||
+    (r.needsBuyer && (!selected?.fullName.trim() || (selected.phone || '').replace(/\D/g, '').length < 8)) ||
     !delivery ||
     (r.changed && (!o.price || !priceReason.trim())) ||
     (delivery === 'now' && (!o.deliver || r.serial)) ||
@@ -597,7 +644,10 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
     const body = {
       ...step(d),
       customerId,
-      buyer: r?.needsBuyer && selected ? { fullName: selected.fullName, phone: selected.phone, updatedAtUtc: selected.updatedAtUtc } : undefined,
+      buyer:
+        r?.needsBuyer && selected
+          ? { fullName: selected.fullName, phone: selected.phone, updatedAtUtc: selected.updatedAtUtc }
+          : undefined,
       total: d.data.total,
       accepted,
       deliver: delivery === 'now',
@@ -637,185 +687,289 @@ function Conversion({ o, d, close }: { o: QuoteOptions; d: Detail; close: () => 
       wait(false)
     }
   }
-  return (
-    <div className="q-back">
-      <section role="dialog" aria-modal="true" className="q-card q-modal">
-        <div className="q-row">
-          <h3>Chuyển thành hóa đơn</h3>
-          <button aria-label="Đóng" disabled={busy} onClick={close}>
-            <X />
+  return createPortal(
+    <div
+      ref={frame}
+      role="dialog"
+      aria-label="Hóa đơn bán hàng nháp"
+      aria-modal="true"
+      className="ri-root ri-adaptive qw-root q-sale-draft"
+      data-wide={wide || undefined}
+    >
+      <div className="ri-frame" inert={busy || create}>
+        <header className="ri-head">
+          <button aria-label="Quay lại" onClick={cancel}>
+            <ArrowLeft />
           </button>
-        </div>
-        <div className="q-row q-info">
-          <strong>
-            {f.customer}
+          <div>
             <small>
               {d.number} · {ver(d.version)}
             </small>
-          </strong>
-          <b>{money(d.data.total)}</b>
-        </div>
-        {review.isLoading && <p>Đang kiểm tra…</p>}
-        {review.error && <p role="alert">{err(review.error)}</p>}
-        {r && (
-          <fieldset disabled={busy}>
-            <strong>{r.needsBuyer ? 'Chọn người mua để lập hóa đơn' : 'Khách hàng · ' + f.phone}</strong>
-            {f.customerId ? (
-              <small>
-                {r.profile?.fullName} · {r.profile?.code}
-              </small>
-            ) : (
-              <>
-                {!selected && <Customers initial={f.phone} pick={choose} />}
-                {selected && (
-                  <p>
-                    Đã chọn {selected.fullName} · {selected.code} · {selected.phone}
-                    <button onClick={()=>{choose(undefined); agree(false)}}>Đổi khách</button>
-                    {(selected.phone || '').replace(/\D/g,'').length < 8 && <small>Chọn khách có số điện thoại hợp lệ.</small>}
-                  </p>
-                )}
-                {!selected && hasPermission('customers.manage') && (
-                  <button onClick={() => newCustomer(true)}>Thêm khách hàng</button>
-                )}
-              </>
-            )}
-            {r.lines.map((l, i) => (
-              <div className="q-check" key={i}>
-                {l.name}
-                <small>
-                  {money(l.price)} {l.price !== l.current && l.current != null ? '→ ' + money(l.current) : ''} ·
-                  Khả dụng {l.available ?? '—'} {l.serial ? '· Serial' : ''}
-                </small>
-                {l.error && <p role="alert">{l.error}</p>}
+            <h1>Hóa đơn bán hàng nháp</h1>
+          </div>
+          <button aria-label="Đóng" onClick={cancel}>
+            <X />
+          </button>
+        </header>
+        <div className="ri-scroll">
+          {review.isLoading && <p>Đang kiểm tra…</p>}
+          {review.error && (
+            <p role="alert">
+              {err(review.error)} <button onClick={() => void review.refetch()}>Thử lại</button>
+            </p>
+          )}
+          {r && (
+            <main className="ri-content qw-content">
+              <div className="ri-left ri-stage">
+                <section className="ri-card">
+                  <h2>{r.needsBuyer ? 'Chọn người mua' : 'Khách hàng'}</h2>
+                  {f.customerId ? (
+                    <>
+                      <strong>{f.customer}</strong>
+                      <small>
+                        {r.profile?.code} · {f.phone}
+                      </small>
+                      {f.address && <small>{f.address}</small>}
+                    </>
+                  ) : selected ? (
+                    <CustomerCard
+                      source="sale"
+                      id={selected.id}
+                      name={selected.fullName}
+                      code={selected.code}
+                      phone={selected.phone}
+                      address={selected.address}
+                      save={buyer}
+                      change={() => buyer()}
+                    />
+                  ) : (
+                    <CustomerPicker
+                      initial={f.phone}
+                      resolve={buyer}
+                      add={(phone) =>
+                        hasPermission('customers.manage') && (
+                          <button
+                            onClick={() => {
+                              setNewPhone(phone)
+                              newCustomer(true)
+                            }}
+                          >
+                            + Thêm khách hàng
+                          </button>
+                        )
+                      }
+                    />
+                  )}
+                  {wrongBuyer && (
+                    <p role="alert">Số điện thoại khác báo giá. Chọn lại khách hoặc lập phiên bản mới.</p>
+                  )}
+                  {selected && localPhone(selected.phone).length < 8 && (
+                    <p role="alert">Cần bổ sung số điện thoại.</p>
+                  )}
+                </section>
               </div>
-            ))}
-            {r.error && <p role="alert">{r.error}</p>}
-            {r.changed &&
-              (o.price ? (
-                <label>
-                  Lý do duyệt giữ giá đã báo
-                  <input value={priceReason} onChange={(e) => approve(e.target.value)} />
-                </label>
-              ) : (
-                <p role="alert">Cần quyền duyệt chênh lệch giá.</p>
-              ))}
-            <label>
-              Giao hàng
-              <select value={delivery} onChange={(e) => ship(e.target.value)}>
-                {!o.later && <option value="">Chọn phương án giao</option>}
-                {o.later && <option value="later">Chờ giao</option>}
-                {o.deliver && !r.serial && <option value="now">Giao ngay</option>}
-              </select>
-            </label>
-            {r.serial && (
-              <small>
-                {o.later
-                  ? 'Chọn serial lúc bàn giao.'
-                  : 'Cần giao sau để chọn serial. Cấu hình hiện tại chưa hỗ trợ.'}
-              </small>
-            )}
-            {delivery === 'later' && <small>Chưa giữ hàng, chưa xuất kho.</small>}
-            <label>
-              Thanh toán
-              <select
-                value={mode}
-                onChange={(e) => {
-                  set(e.target.value)
-                  confirm(false)
-                }}
-              >
-                <option value="none">Chưa thu</option>
-                {o.pay && (
-                  <>
-                    <option value="deposit">Đặt cọc</option>
-                    <option value="full">Thu đủ</option>
-                  </>
-                )}
-              </select>
-            </label>
-            {mode === 'deposit' && (
-              <label>
-                Tiền cọc
-                <Amount
-                  value={deposit}
-                  change={(v) => {
-                    amount(v)
-                    confirm(false)
-                  }}
-                />
-              </label>
-            )}
-            {mode !== 'none' && (
-              <>
-                <label>
-                  Phương thức
-                  <select
-                    value={method}
-                    onChange={(e) => {
-                      pay(e.target.value)
-                      confirm(false)
-                    }}
-                  >
-                    <option value="">Chọn nguồn nhận</option>
-                    <option value="cash">Tiền mặt</option>
-                    {accounts.data
-                      ?.filter((a) => a.isActive)
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.bankName} · {a.accountNumber}
-                        </option>
+              <div className="ri-center ri-stage">
+                <section className="ri-card">
+                  <h2>Giỏ hàng · {f.lines.length}</h2>
+                  <small>Giữ nguyên nội dung đã báo. Để thay đổi, hãy sửa báo giá trước.</small>
+                  {f.lines.map((line, i) => (
+                    <div className="q-check" key={i}>
+                      <strong>{line.name}</strong>
+                      <small>
+                        {line.sku || 'Dịch vụ'} · {line.quantity} {line.unit} × {money(line.price)}
+                        {line.discount > 0 && ' − ' + money(line.discount)} · BH {line.warranty}
+                      </small>
+                      <small>{[line.configuration, line.note].filter(Boolean).join(' · ')}</small>
+                    </div>
+                  ))}
+                  {r.lines.length > 0 && (
+                    <details className="ri-group" open={r.changed || r.lines.some((l) => !!l.error)}>
+                      <summary>Giá và tồn kho</summary>
+                      {r.lines.map((l, i) => (
+                        <div className="q-check" key={i}>
+                          {l.name}
+                          <small>
+                            {money(l.price)}{' '}
+                            {l.price !== l.current && l.current != null ? '→ ' + money(l.current) : ''} · Khả
+                            dụng {l.available ?? '—'} {l.serial ? '· Serial' : ''}
+                          </small>
+                          {l.error && <p role="alert">{l.error}</p>}
+                        </div>
                       ))}
-                  </select>
-                </label>
-                <label className="q-tick">
-                  <input type="checkbox" checked={received} onChange={(e) => confirm(e.target.checked)} />
-                  Đã thực nhận {money(paid)}
-                </label>
-              </>
-            )}
-            {debt &&
-              (o.debt ? (
-                <>
+                    </details>
+                  )}
+                  {r.error && <p role="alert">{r.error}</p>}
+                  {r.changed &&
+                    (o.price ? (
+                      <label>
+                        Lý do duyệt giữ giá đã báo
+                        <input value={priceReason} onChange={(e) => approve(e.target.value)} />
+                      </label>
+                    ) : (
+                      <p role="alert">Cần quyền duyệt chênh lệch giá.</p>
+                    ))}
+                  {f.terms && <p>{f.terms}</p>}
+                  <div className="ri-row">
+                    Tiền hàng <b>{money(d.data.subtotal)}</b>
+                  </div>
+                  {!!f.discount && (
+                    <div className="ri-row">
+                      Giảm giá <b>−{money(f.discount)}</b>
+                    </div>
+                  )}
+                  {d.data.offers.map((v, i) => (
+                    <div className="ri-row" key={i}>
+                      {v.name}
+                      <b>−{money(v.amount)}</b>
+                    </div>
+                  ))}
+                  <div className="ri-row qw-total">
+                    Thành tiền <b>{money(d.data.total)}</b>
+                  </div>
+                </section>
+              </div>
+              <aside className="ri-right ri-stage">
+                <section className="ri-card">
+                  <h2>Giao hàng và thu tiền</h2>
                   <label>
-                    Hạn thanh toán
-                    <input type="date" min={o.today} value={due} onChange={(e) => dateDue(e.target.value)} />
+                    Giao hàng
+                    <select value={delivery} onChange={(e) => ship(e.target.value)}>
+                      {!o.later && <option value="">Chọn phương án giao</option>}
+                      {o.later && <option value="later">Chờ giao</option>}
+                      {o.deliver && !r.serial && <option value="now">Giao ngay</option>}
+                    </select>
                   </label>
+                  {r.serial && (
+                    <small>
+                      {o.later
+                        ? 'Chọn serial lúc bàn giao.'
+                        : 'Cần giao sau để chọn serial. Cấu hình hiện tại chưa hỗ trợ.'}
+                    </small>
+                  )}
+                  {delivery === 'later' && <small>Chưa giữ hàng, chưa xuất kho.</small>}
                   <label>
-                    Lý do giao nợ
-                    <input value={reason} onChange={(e) => explain(e.target.value)} />
+                    Thanh toán
+                    <select
+                      value={mode}
+                      onChange={(e) => {
+                        set(e.target.value)
+                        confirm(false)
+                      }}
+                    >
+                      <option value="none">Chưa thu</option>
+                      {o.pay && (
+                        <>
+                          <option value="deposit">Đặt cọc</option>
+                          <option value="full">Thu đủ</option>
+                        </>
+                      )}
+                    </select>
                   </label>
-                </>
-              ) : (
-                <p role="alert">Chưa có quyền giao nợ.</p>
-              ))}
-            {d.status !== 'Accepted' && (
-              <label className="q-tick">
-                <input type="checkbox" checked={accepted} onChange={(e) => agree(e.target.checked)} />
-                Khách đồng ý {ver(d.version)} · {money(d.data.total)}
-              </label>
-            )}
-          </fieldset>
-        )}
-        {error && <p role="alert">{error}</p>}
-        <div className="q-row">
-          <button disabled={busy} onClick={close}>
-            Hủy
-          </button>
-          <button className="q-primary" disabled={busy || blocked} onClick={commit}>
-            {busy ? 'Đang lập…' : 'Xác nhận lập hóa đơn'}
-          </button>
+                  {mode === 'deposit' && (
+                    <label>
+                      Tiền cọc
+                      <Amount
+                        value={deposit}
+                        change={(v) => {
+                          amount(v)
+                          confirm(false)
+                        }}
+                      />
+                    </label>
+                  )}
+                  {mode !== 'none' && (
+                    <>
+                      <label>
+                        Phương thức
+                        <select
+                          value={method}
+                          onChange={(e) => {
+                            pay(e.target.value)
+                            confirm(false)
+                          }}
+                        >
+                          <option value="">Chọn nguồn nhận</option>
+                          <option value="cash">Tiền mặt</option>
+                          {accounts.data
+                            ?.filter((a) => a.isActive)
+                            .map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.bankName} · {a.accountNumber}
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="q-tick">
+                        <input
+                          type="checkbox"
+                          checked={received}
+                          onChange={(e) => confirm(e.target.checked)}
+                        />
+                        Đã thực nhận {money(paid)}
+                      </label>
+                    </>
+                  )}
+                  {debt &&
+                    (o.debt ? (
+                      <>
+                        <label>
+                          Hạn thanh toán
+                          <input
+                            type="date"
+                            min={o.today}
+                            value={due}
+                            onChange={(e) => dateDue(e.target.value)}
+                          />
+                        </label>
+                        <label>
+                          Lý do giao nợ
+                          <input value={reason} onChange={(e) => explain(e.target.value)} />
+                        </label>
+                      </>
+                    ) : (
+                      <p role="alert">Chưa có quyền giao nợ.</p>
+                    ))}
+                  {d.status !== 'Accepted' && (
+                    <label className="q-tick">
+                      <input type="checkbox" checked={accepted} onChange={(e) => agree(e.target.checked)} />
+                      Khách đồng ý {ver(d.version)} · {money(d.data.total)}
+                    </label>
+                  )}
+                </section>
+              </aside>
+            </main>
+          )}
         </div>
-      </section>
+        <footer className="ri-foot">
+          <div>
+            {error && <span role="alert">{error}</span>}
+            <div>
+              <small>Tổng hóa đơn</small>
+              <b>{money(d.data.total)}</b>
+            </div>
+            <button className="ri-primary" disabled={busy || blocked} onClick={commit}>
+              {busy ? 'Đang lập…' : 'Xác nhận lập hóa đơn'}
+            </button>
+          </div>
+        </footer>
+      </div>
       {create && (
         <CustomerEditorDialog
-          initialValues={{ fullName: f.isWalkIn ? '' : f.customer, phone: f.phone, address: f.address || '', taxCode: f.taxCode || '' }}
+          source="sale"
+          initialValues={{
+            fullName: f.isWalkIn ? '' : f.customer,
+            phone: newPhone,
+            address: f.address || '',
+            taxCode: f.taxCode || '',
+          }}
           onClose={() => newCustomer(false)}
           onSaved={(c) => {
-            choose(c)
+            buyer(c)
             newCustomer(false)
           }}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   )
 }

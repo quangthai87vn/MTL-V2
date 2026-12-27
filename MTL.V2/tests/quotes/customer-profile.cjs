@@ -170,7 +170,7 @@ async function exercise(engine) {
       assert.ok(!(await get('customers/' + profile.id)).citizenId)
       console.log(width, 'trade OK')
       await p.goto(prefix + '/sales/quotes?new=1')
-      await p.getByPlaceholder('Nhập ít nhất 3 số để tìm khách').fill(phone)
+      await p.locator('.qw-root .ri-lookup input[type=search]').fill(phone)
       await p.locator('.qw-root .ri-result').filter({ hasText: fullName }).first().click()
       await click('Sửa hồ sơ')
       const form = p.locator('dialog.kh-panel')
