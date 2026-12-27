@@ -1,3 +1,4 @@
+import { BackupPanel } from '../components/BackupPanel'
 import { openWoo } from '../lib/useWooJobs'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { ZaloSettings } from '../components/ZaloSettings'
@@ -65,7 +66,7 @@ import { VoiceSettings } from '../components/VoiceSettings'
 import { StaffBotPanel } from '../components/StaffBotPanel'
 
 export function SettingsPage() {
-  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'zalo' | 'bot' | 'ai' | 'print' | 'appearance' | 'recovery'>(() =>
+  const [tab, setTab] = useState<'woo' | 'company' | 'invoice' | 'google' | 'zalo' | 'bot' | 'ai' | 'print' | 'appearance' | 'recovery' | 'backup'>(() =>
     new URLSearchParams(location.search).get('tab') === 'print' ? 'print' :
     new URLSearchParams(location.search).get('tab') === 'ai' ? 'ai' :
     new URLSearchParams(location.search).get('tab') === 'bot' ? 'bot' :
@@ -97,7 +98,7 @@ export function SettingsPage() {
   return <>
     <PageHeader eyebrow="HỆ THỐNG" title="Cấu hình" description="Kết nối dịch vụ và thông tin vận hành của doanh nghiệp." />
     {dirty && <p className="settings-unsaved" role="status">Có thay đổi chưa lưu</p>}
-    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='recovery' && tab!=='bot' && tab!=='ai')setDirty(true)}}>
+    <div className="settings-grid" onChangeCapture={()=>{if(tab!=='backup' && tab!=='recovery' && tab!=='bot' && tab!=='ai')setDirty(true)}}>
       <section className="panel settings-nav">
         <button aria-pressed={tab === 'woo'} className={tab === 'woo' ? 'is-active' : ''} onClick={() => switchSection('woo')}><Store /> WooCommerce</button>
         <button aria-pressed={tab === 'company'} className={tab === 'company' ? 'is-active' : ''} onClick={() => switchSection('company')}><KeyRound /> Thông tin công ty</button>
@@ -108,9 +109,10 @@ export function SettingsPage() {
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'ai'} className={tab === 'ai' ? 'is-active' : ''} onClick={() => switchSection('ai')}><MessageCircle /> MTL AI Assistant</button>}
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'bot'} className={tab === 'bot' ? 'is-active' : ''} onClick={() => switchSection('bot')}><MessageCircle /> Zalo Bot</button>}
         <button aria-pressed={tab === 'google'} className={tab === 'google' ? 'is-active' : ''} onClick={() => switchSection('google')}><ContactRound /> Danh bạ Google</button>
+        {user?.roles.includes('Administrator') && <button aria-pressed={tab==='backup'} className={tab==='backup'?'is-active':''} onClick={()=>switchSection('backup')}><ShieldCheck/> Sao lưu dữ liệu</button>}
         {user?.roles.includes('Administrator') && <button aria-pressed={tab === 'recovery'} className={tab === 'recovery' ? 'is-active' : ''} onClick={() => switchSection('recovery')}><ShieldCheck /> Khôi phục an toàn</button>}
       </section>
-      {tab === 'ai' ? user?.roles.includes('Administrator') && <VoiceSettings dirty={setDirty}/> : tab === 'bot' ? (user?.roles.includes('Administrator') ? <StaffBotPanel company={user.companyId} dirty={setDirty}/> : <p>Chỉ quản trị viên được cấu hình Zalo Bot.</p>) : tab === 'print' ? <PrintSettings onSaved={()=>setDirty(false)} /> : tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'zalo' ? <ZaloSettings onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
+      {tab==='backup' ? user?.roles.includes('Administrator') && <BackupPanel/> : tab === 'ai' ? user?.roles.includes('Administrator') && <VoiceSettings dirty={setDirty}/> : tab === 'bot' ? (user?.roles.includes('Administrator') ? <StaffBotPanel company={user.companyId} dirty={setDirty}/> : <p>Chỉ quản trị viên được cấu hình Zalo Bot.</p>) : tab === 'print' ? <PrintSettings onSaved={()=>setDirty(false)} /> : tab === 'appearance' ? <AppearanceSettings /> : tab === 'woo' ? <WooSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'company' ? <CompanySettingsForm onSaved={()=>setDirty(false)} /> : tab === 'invoice' ? <InvoiceSettingsForm onSaved={()=>setDirty(false)} /> : tab === 'zalo' ? <ZaloSettings onSaved={()=>setDirty(false)} /> : tab === 'google' ? <GoogleContactsSettings onSaved={()=>setDirty(false)} /> : <RecoverySettingsForm />}
     </div>
   </>
 }

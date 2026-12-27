@@ -28,3 +28,4 @@ recovery-state/
 .DS_Store
 Thumbs.db
 
+/tools/backup/__pycache__/

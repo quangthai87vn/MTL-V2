@@ -200,6 +200,8 @@ public sealed partial class SalesController(
         return Ok(new { due });
     }
 
+    internal Guid[]? ExportIds { get; set; }
+
     [Authorize(Policy = Permissions.SalesRead)]
     [HttpGet]
     public async Task<ActionResult<PagedResult<SalesInvoiceListItem>>> GetAll(
@@ -224,9 +226,10 @@ public sealed partial class SalesController(
         [FromQuery] DateOnly? to = null, [FromQuery] Guid? customerId = null, [FromQuery] string? sort = null, [FromQuery] bool asc = false)
     {
         page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
+        pageSize = Math.Clamp(pageSize, 1, ExportIds == null ? 100 : 500);
         var useFinancialCore = financialPayments.IsFinancialCoreWriter;
         var query = db.SalesInvoices.AsNoTracking();
+        if (ExportIds is { Length: > 0 } exportIds) query = query.Where(x => exportIds.Contains(x.Id));
         if (customerId.HasValue) query = query.Where(x => x.CustomerId == customerId);
         if (from.HasValue)
         {
@@ -427,7 +430,8 @@ public sealed partial class SalesController(
                 query = db.SalesInvoices.AsNoTracking().Where(x => matchingIds.Contains(x.Id));
         }
 
-        var (total, totals) = await GetSalesTotalsAsync(query, useFinancialCore, cancellationToken);
+        var (total, totals) = ExportIds == null ? await GetSalesTotalsAsync(query, useFinancialCore, cancellationToken)
+            : (await query.CountAsync(cancellationToken), new object());
         if (total == 0)
             return Ok(new PagedResult<SalesInvoiceListItem>([], total, page, pageSize) { Totals = totals });
 
@@ -444,7 +448,7 @@ public sealed partial class SalesController(
         };
         var items = await ordered
             .ThenByDescending(x => x.InvoiceDateUtc)
-            .ThenByDescending(x => x.Number)
+            .ThenByDescending(x => x.Number).ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new SalesInvoiceListItem(
@@ -4441,7 +4445,7 @@ public sealed partial class SalesController(
             Clean(request.Reference),
             Clean(request.Notes));
 
-    private static IQueryable<PaymentSalesAllocation> ValidCoreSalesAllocations(AppDbContext db) =>
+    internal static IQueryable<PaymentSalesAllocation> ValidCoreSalesAllocations(AppDbContext db) =>
         db.PaymentSalesAllocations.AsNoTracking().Where(allocation =>
             allocation.Status == FinancialRecordStatus.Posted &&
             allocation.ReversalOfAllocationId == null &&

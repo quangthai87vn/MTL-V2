@@ -1,3 +1,4 @@
+import { ExcelButton } from '../components/Excel'
 import { dialHref } from '../mobile/dial'
 import { useQuoteOptions } from '../lib/quoteOptions'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -281,25 +282,26 @@ export function SalesPage() {
   const serviceTypesQuery = useQuery({ queryKey: ['sales-service-types'], queryFn: () => api.get<ServiceType[]>('/api/sales/service-types') })
   const filterOptionsQuery = useQuery({ queryKey: ['sales-filter-options'], queryFn: () => api.get<SalesFilterOptions>('/api/sales/filter-options') })
   const waitingForSearch = search.trim() !== deferredSearch
+  const params = invoiceListParams({
+    recordView, page, pageSize, sort, asc, from: start, to: end, type,
+    term: searchTerm(lookup.term),
+  })
+  params.set('quick',quick)
+  if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
+  if (repairProgress) params.set('repairProgress', repairProgress)
+  if (businessStatus) params.set('salesOrderStatus', businessStatus)
+  if (paymentStatus) params.set('paymentStatus', paymentStatus)
+  if (outstandingOnly) params.set('outstandingOnly', 'true')
+  if (debtStatus) params.set('debtStatus', debtStatus)
+  if (saleMode) params.set('saleMode', saleMode)
+  if (paymentMethod) params.set('paymentMethod', paymentMethod)
+  if (createdByUserId) params.set('createdByUserId', createdByUserId)
+  if (paymentAccountId) params.set('paymentAccountId', paymentAccountId)
+  const excel = <ExcelButton params={params} kind={type==='Sale'?'sales':type==='Repair'?'repair':'both'} disabled={waitingForSearch || !!lookup.error}/>
   const invoicesQuery = useQuery({
     queryKey: ['sales-invoices', sort,asc,quick,start,end,recordView, deferredSearch, type, serviceTypeId, repairProgress, businessStatus, paymentStatus, outstandingOnly, debtStatus, saleMode, paymentMethod, createdByUserId, paymentAccountId, page, pageSize],
     enabled: !waitingForSearch && !lookup.error,
     queryFn: ({ signal }) => {
-      const params = invoiceListParams({
-        recordView, page, pageSize, sort, asc, from: start, to: end, type,
-        term: searchTerm(lookup.term),
-      })
-      params.set('quick',quick)
-      if (serviceTypeId) params.set('serviceTypeId', serviceTypeId)
-      if (repairProgress) params.set('repairProgress', repairProgress)
-      if (businessStatus) params.set('salesOrderStatus', businessStatus)
-      if (paymentStatus) params.set('paymentStatus', paymentStatus)
-      if (outstandingOnly) params.set('outstandingOnly', 'true')
-      if (debtStatus) params.set('debtStatus', debtStatus)
-      if (saleMode) params.set('saleMode', saleMode)
-      if (paymentMethod) params.set('paymentMethod', paymentMethod)
-      if (createdByUserId) params.set('createdByUserId', createdByUserId)
-      if (paymentAccountId) params.set('paymentAccountId', paymentAccountId)
       return api.get<PagedResult<SalesInvoice> & {totals?: {totalAmount:number;paidAmount:number;outstandingAmount:number}}>(`/api/sales?${params.toString()}`, signal)
     },
   })
@@ -488,7 +490,7 @@ export function SalesPage() {
   return <>
     <PageHeader
       phoneTools={{
-        filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
+        scanner: excel, filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
         segments: <div style={quotes?.enabled ? {gridTemplateColumns:'repeat(4,minmax(0,1fr))'} : undefined} className="bill-segments"  role="group" aria-label="Loại phiếu">
           {([['','Tất cả'],['Sale','Bán hàng'],['Repair','Sửa chữa']] as const).map(([key,label]) =>
             <button type="button" key={key} aria-pressed={type === key} onClick={() => selectType(key)}>{label}</button>)}
@@ -537,6 +539,7 @@ export function SalesPage() {
       <div className="sales-toolbar">
         <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, ngày lập (14/12, 12/2026), sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm hoặc ngày lập" title="Nhập ngày/tháng, ngày/tháng/năm hoặc tháng/năm. Có thể kết hợp với tên, SĐT hoặc sản phẩm." /></label>
         {toolbarOptions}
+        {excel}
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-label="Bộ lọc hóa đơn" aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
         {hasFilters && <button type="button" className="secondary-button sales-clear-filters" onClick={clearFilters} aria-label="Xóa điều kiện"><RotateCcw size={15} /> Xóa điều kiện</button>}
         <span className="sales-total" role="status">{loadingList ? 'Đang tìm hóa đơn…' : invoices && <><strong>{total.toLocaleString('vi-VN')}</strong> hóa đơn</>}</span>

@@ -92,6 +92,12 @@ builder.Services.AddAntiforgery(options =>
     options.Cookie.SecurePolicy = cookieSecurePolicy;
 });
 
+builder.Services.AddHttpClient("Backup", c=>c.Timeout=TimeSpan.FromMinutes(5))
+    .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false, UseProxy=false })
+    .RedactLoggedHeaders(["X-Backup"]);
+builder.Services.AddScoped<MTL.Api.Exports.Lists>();
+builder.Services.AddSingleton<MTL.Api.Exports.ExcelJobs>();
+builder.Services.AddHostedService(sp=>sp.GetRequiredService<MTL.Api.Exports.ExcelJobs>());
 builder.Services.AddControllersWithViews(options =>
 {
     options.Filters.Add(new AutoValidateAntiforgeryTokenAttribute());

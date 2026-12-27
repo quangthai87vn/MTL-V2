@@ -6,14 +6,15 @@ import { MobileLayout } from './layout'
 type Props = {
   number?: string | null
   className?: string
+  desktop?: boolean
   icon?: boolean
   children?: ReactNode
 }
 
-export function CustomerPhone({ number, className = '', icon = true, children }: Props) {
+export function CustomerPhone({ number, desktop = false, className = '', icon = true, children }: Props) {
   const layout = useContext(MobileLayout)
   const href = dialHref(number)
-  if (layout === 'web' || !href) return children ?? number ?? null
+  if ((!desktop && layout === 'web') || !href) return children ?? number ?? null
 
   return <a href={href} className={`customer-call ${className}`} aria-label={`Gọi ${number}`}
     onClick={event => event.stopPropagation()}>

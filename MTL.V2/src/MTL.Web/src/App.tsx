@@ -1,3 +1,4 @@
+import { ExcelResults } from './components/Excel'
 import { lazy, Suspense, useEffect } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigationType } from 'react-router-dom'
 import { useAuth } from './auth/AuthProvider'
@@ -50,7 +51,7 @@ function ProtectedLayout() {
     return <Navigate to="/sales" replace state={{launch:{create:'Repair'},voice}}/>
   }
   const launch = navigation === 'PUSH' || (navigation === 'REPLACE' && state?.voice) ? state?.launch : undefined
-  return <AppShell>
+  return <AppShell><ExcelResults/>
     <MobileLaunch key={pathname === '/sales' ? 'sales:' + (new URLSearchParams(search).get('invoice') ?? '') : key} value={launch}>
       <PageBoundary>
         <Suspense fallback={<p role="status">Đang mở trang…</p>}>

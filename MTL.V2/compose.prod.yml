@@ -22,6 +22,9 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:8080
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      Backup__OperatorId: ${BACKUP_OPERATOR_ID:-}
+      Backup__Url: http://backup:55835/
+      Backup__Secret: ${BACKUP_SECRET:-}
       Voice__SecretsPath: /app/voice-secrets
       Voice__CdnHosts: ${VOICE_CDN_HOSTS:-}
       Security__RequireHttps: ${MTL_REQUIRE_HTTPS:-false}

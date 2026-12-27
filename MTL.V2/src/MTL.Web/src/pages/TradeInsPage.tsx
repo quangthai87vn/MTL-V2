@@ -1,3 +1,5 @@
+import { ExcelButton } from '../components/Excel'
+import { Settings2, CircleHelp } from 'lucide-react'
 import { TradeInWizard } from '../mobile/TradeInWizard'
 import { useMobileLaunch, usePhoneLayout } from '../mobile/layout'
 import { CustomerPhone } from '../mobile/CustomerPhone'
@@ -8,7 +10,8 @@ import { currency, formatDateTime, dateFormat } from '../lib/displayFormat'
 import { CheckCircle2, CircleDollarSign, Clock3, Ellipsis, PackageOpen, Pencil, Plus, Printer, Search, Trash2 } from 'lucide-react'
 import { StoreTradeIn } from '../components/StorePrint'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, useLayoutEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { FilterSheet, PageHeader } from '../components/PageHeader'
 import { StatusBadge } from '../components/StatusBadge'
@@ -18,13 +21,19 @@ import type { PagedResult, TradeInReceipt, TradeInStatus, TradeInSummary } from 
 
 export function TradeInsPage() {
   const phone = usePhoneLayout()
+  const queryClient = useQueryClient()
+  const {key} = useLocation()
+  const [position]=useState(()=>queryClient.getQueryData<{
+    search:string;status:string;from:string;to:string;page:number;top:number;table:number;tabs:number
+  }>(['trade-position',key]))
+  const restored=useRef(false)
   const [filterOpen, setFilterOpen] = useState(false)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(position?.search??'')
   const deferredSearch = useDebouncedSearch(search.trim())
-  const [status, setStatus] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [page, setPage] = useState(1)
+  const [status, setStatus] = useState(position?.status??'')
+  const [from, setFrom] = useState(position?.from??'')
+  const [to, setTo] = useState(position?.to??'')
+  const [page, setPage] = useState(position?.page??1)
   const launch = useMobileLaunch()
   const { hasPermission } = useAuth()
   const canManage = hasPermission('tradeins.manage')
@@ -34,23 +43,45 @@ export function TradeInsPage() {
   const linkedId = detailParam && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(detailParam) && hasPermission('tradeins.read') ? detailParam : null
   const [editId, setEditId] = useState<string | null>(linkedId)
   const [printing, setPrinting] = useState<TradeInReceipt | null>(null)
-  const queryClient = useQueryClient()
   const summaryQuery = useQuery({ queryKey: ['trade-ins-summary'], queryFn: () => api.get<TradeInSummary>('/api/trade-ins/summary') })
+  const params = new URLSearchParams({page:String(page),pageSize:'50'})
+  const invalid = /^\d{12}$/.test(deferredSearch.replace(/[ .-]/g,''))
+  if(deferredSearch && !invalid) params.set('search',deferredSearch)
+  if(status) params.set('status',status)
+  if(from) params.set('from',from)
+  if(to) params.set('to',to)
+  const counts=useQuery({
+    queryKey:['trade-ins','counts',deferredSearch,from,to],
+    enabled:!invalid && search.trim()===deferredSearch,
+    queryFn:({signal})=>{
+      const filter=new URLSearchParams(params)
+      for(const key of ['status','page','pageSize'])filter.delete(key)
+      return api.get<{status:TradeInStatus;count:number;value:number}[]>('/api/trade-ins/counts?'+filter,signal)
+    }
+  })
   const listQuery = useQuery({
     queryKey: ['trade-ins', deferredSearch, status, from, to, page],
     enabled: search.trim() === deferredSearch,
     queryFn: ({ signal }) => {
-      const params = new URLSearchParams({ page: String(page), pageSize: '50' })
-      if (deferredSearch) {
-        if (/^\d{12}$/.test(deferredSearch.replace(/[ .-]/g,''))) throw Error('Tìm bằng số điện thoại hoặc mã phiếu, không nhập số căn cước.')
-        params.set('search', deferredSearch)
-      }
-      if (status) params.set('status', status)
-      if (from) params.set('from', from)
-      if (to) params.set('to', to)
+      if(invalid) throw Error('Tìm bằng số điện thoại hoặc mã phiếu, không nhập số căn cước.')
       return api.get<PagedResult<TradeInReceipt>>(`/api/trade-ins?${params}`, signal)
     },
   })
+  const latest = useRef({search,status,from,to,page})
+  useLayoutEffect(()=>{latest.current={search,status,from,to,page}},[search,status,from,to,page])
+  useLayoutEffect(()=>{
+    const table=document.querySelector('.trade-v2 .data-table-wrap')
+    const tabs=document.querySelector('.trade-tabs')
+    return ()=>{queryClient.setQueryData(['trade-position',key],{...latest.current,top:window.scrollY,
+      table:table?.scrollTop??0,tabs:tabs?.scrollLeft??0})}
+  },[queryClient,key])
+  useLayoutEffect(()=>{
+    if(!listQuery.data || !position || restored.current)return
+    restored.current=true
+    window.scrollTo(0,position.top)
+    document.querySelector('.trade-v2 .data-table-wrap')?.scrollTo(0,position.table)
+    document.querySelector('.trade-tabs')?.scrollTo(position.tabs,0)
+  },[listQuery.data,position])
   const resultsRef = useResultMotion(listQuery.dataUpdatedAt)
   const deleteMutation = useMutation({ mutationFn: (id: string) => api.delete(`/api/trade-ins/${id}`), onSuccess: () => refresh() })
 
@@ -70,39 +101,56 @@ export function TradeInsPage() {
   function changeFilter(action: () => void) { action(); setPage(1) }
 
   const tradeFields = <>
-    <select aria-label="Trạng thái phiếu thu" value={status} onChange={(e) => changeFilter(() => setStatus(e.target.value))}><option value="">Tất cả trạng thái</option><option value="InProgress">Đang xử lý</option><option value="Completed">Đã hoàn tất</option><option value="Cancelled">Đã hủy</option></select>
-    <label className="tradein-date-filter"><span>Từ ngày</span><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></label>
-    <label className="tradein-date-filter"><span>Đến ngày</span><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></label>
+    <label className="tradein-date-filter"><span>Từ ngày</span><span className="trade-calendar" data-date={from?from.split('-').reverse().join('/'):'dd/MM/yyyy'}><input type="date" value={from} onChange={(e) => changeFilter(() => setFrom(e.target.value))} /></span></label>
+    <label className="tradein-date-filter"><span>Đến ngày</span><span className="trade-calendar" data-date={to?to.split('-').reverse().join('/'):'dd/MM/yyyy'}><input type="date" value={to} onChange={(e) => changeFilter(() => setTo(e.target.value))} /></span></label>
   </>
   const summary = summaryQuery.data
   const totalPages = Math.max(1, Math.ceil((listQuery.data?.total ?? 0) / 50))
-  const error = summaryQuery.error ?? listQuery.error ?? deleteMutation.error
+  const error = counts.error ?? summaryQuery.error ?? listQuery.error ?? deleteMutation.error
 
   return <>
     <PageHeader phoneTools={{
-      filterLabel: 'Bộ lọc thu hàng', count: [status, from, to].filter(Boolean).length, openFilters: () => setFilterOpen(true),
+      filterLabel: 'Bộ lọc thu hàng', count: [from, to].filter(Boolean).length, openFilters: () => setFilterOpen(true),
       search, placeholder: 'Mã phiếu, tên, SĐT, sản phẩm…', onSearch: text => changeFilter(() => setSearch(text)),
       loading: search.trim() !== deferredSearch || listQuery.isFetching,
-    }} eyebrow="THU MUA THIẾT BỊ" title="THU HÀNG" description="Lập phiếu thu laptop, PC và thiết bị từ khách hàng; lưu hồ sơ CCCD và giá thu từng sản phẩm." actions={!phone && hasPermission('tradeins.manage') ? <button className="primary-button" onClick={() => setShowCreate(true)}><Plus size={18} /> Tạo phiếu thu</button> : undefined} />
+    }} eyebrow="" title="THU HÀNG" description="" actions={<>
+      {!phone && <button className="icon-button" title="Hướng dẫn" aria-label="Hướng dẫn" onClick={()=>window.alert('Thu mua thiết bị từ người bán. Thống kê trên cùng tính toàn cửa hàng theo ngày thu. Giá trị thu mua có thể khác số tiền thực chi.')}><CircleHelp size={19}/></button>}
+      <ExcelButton params={params} kind="trade" disabled={invalid||search.trim()!==deferredSearch}/>
+      {canManage && <button className="primary-button" aria-label="Tạo phiếu thu" onClick={()=>setShowCreate(true)}><Plus size={18} />{!phone && ' Tạo phiếu thu'}</button>}
+    </>} />
     {error && <div className="form-alert" >{error.message}</div>}
 
-    <PhoneSummary label="Giá trị thu hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
+    <PhoneSummary label="Thu mua hôm nay" value={summary ? currency.format(summary.todayValue) : '…'}>
     <section className="tradein-metrics">
-      <article><span className="tradein-metric-icon red"><CircleDollarSign size={22} /></span><div><small>Tổng giá trị đã thu</small><strong>{currency.format(summary?.completedValue ?? 0)}</strong><p>Chỉ tính các phiếu đã hoàn tất</p></div></article>
-      <article><span className="tradein-metric-icon green"><PackageOpen size={22} /></span><div><small>Giá trị thu hôm nay</small><strong>{currency.format(summary?.todayValue ?? 0)}</strong><p>Theo ngày thu trên phiếu</p></div></article>
-      <article><span className="tradein-metric-icon amber"><Clock3 size={22} /></span><div><small>Phiếu đang xử lý</small><strong>{summary?.inProgressCount ?? 0}</strong><p>Đang kiểm tra hoặc thương lượng</p></div></article>
-      <article><span className="tradein-metric-icon blue"><CheckCircle2 size={22} /></span><div><small>Phiếu đã hoàn tất</small><strong>{summary?.completedCount ?? 0}</strong><p>Đã xác nhận thu hàng</p></div></article>
+      <article><span className="tradein-metric-icon red"><CircleDollarSign size={22} /></span><div><small>Giá trị thu mua hoàn tất</small><strong>{summary?currency.format(summary.completedValue):'…'}</strong><p>Toàn thời gian · Giá trên phiếu</p></div></article>
+      <article><span className="tradein-metric-icon green"><PackageOpen size={22} /></span><div><small>Giá trị thu mua hôm nay</small><strong>{summary?currency.format(summary.todayValue):'…'}</strong><p>Hoàn tất · Theo ngày thu</p></div></article>
+      <article><span className="tradein-metric-icon amber"><Clock3 size={22} /></span><div><small>Đang xử lý</small><strong>{summary?.inProgressCount ?? '…'}</strong><p>Toàn thời gian · Đang xử lý</p></div></article>
+      <article><span className="tradein-metric-icon blue"><CheckCircle2 size={22} /></span><div><small>Đã hoàn tất</small><strong>{summary?.completedCount ?? '…'}</strong><p>Toàn thời gian · Hoàn tất</p></div></article>
     </section>
     </PhoneSummary>
 
-    <section className="panel tradein-browser">
+    <section className="panel tradein-browser trade-v2">
+      <nav className="trade-tabs" aria-label="Trạng thái phiếu thu">
+        {(['','InProgress','Completed','Cancelled'] as const).map(k=>
+          <button key={k} aria-pressed={k===status} onClick={()=>changeFilter(()=>setStatus(k))}>
+            {k?statusLabel(k):'Tất cả'} <b>{counts.data?.filter(x=>!k||x.status===k).reduce((v,x)=>v+x.count,0)??'…'}</b>
+          </button>)}
+      </nav>
       {phone ? filterOpen && <FilterSheet title="Bộ lọc thu hàng" close={() => setFilterOpen(false)}
         reset={() => changeFilter(() => {setStatus(''); setFrom(''); setTo('')})}>
         <div className="tradein-toolbar">{tradeFields}</div>
       </FilterSheet> : <div className="tradein-toolbar">
-        <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, khách hàng, số điện thoại, CCCD hoặc sản phẩm…" /></label>
+        <label className="search-box">{search.trim() !== deferredSearch || listQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={18} />}<input aria-label="Tìm phiếu thu hàng" value={search} onChange={(e) => changeFilter(() => setSearch(e.target.value))} placeholder="Mã phiếu, tên, SĐT, sản phẩm…" /></label>
         {tradeFields}
+        <button className="secondary-button" onClick={()=>setFilterOpen(!filterOpen)} aria-expanded={filterOpen}><Settings2 size={16}/> Bộ lọc</button>
         <span><strong>{listQuery.data?.total ?? 0}</strong> phiếu thu</span>
+      </div>}
+      {!phone && filterOpen && <div className="trade-presets">
+        {[1,7,30].map(n=><button key={n} className="secondary-button" onClick={()=>changeFilter(()=>{
+          const day=(offset:number)=>new Date(Date.now()+7*3600000-offset*86400000).toISOString().slice(0,10)
+          setFrom(day(n-1));setTo(day(0))
+        })}>{n===1?'Hôm nay':n+' ngày qua'}</button>)}
+        <button className="secondary-button" onClick={()=>changeFilter(()=>{setSearch('');setStatus('');setFrom('');setTo('')})}>Xóa điều kiện</button>
       </div>}
       <div className="data-table-wrap">
         {phone ? <table className="phone-trades" aria-label="Phiếu thu hàng">
@@ -111,11 +159,12 @@ export function TradeInsPage() {
             {listQuery.data?.items.map(receipt => <tr key={receipt.id} onClick={e=>{if(!(e.target as Element).closest('button,a')) setEditId(receipt.id)}}><td>
               <div className="trade-contact">
                 <button type="button" className="trade-open" onClick={()=>setEditId(receipt.id)}>{receipt.customerName}</button>
-                <CustomerPhone number={receipt.customerPhone} icon={false}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
+                <CustomerPhone desktop number={receipt.customerPhone} icon={false}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
               </div>
+              <time>{receipt.number} · {dateFormat.format(new Date(receipt.receivedAtUtc))}</time>
               <p>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</p>
               <footer>
-                <time dateTime={receipt.receivedAtUtc}>{dateFormat.format(new Date(receipt.receivedAtUtc))}</time>
+                <StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge>
                 <strong>{currency.format(receipt.totalAmount)}</strong>
                 {canManage && <button type="button" className="icon-button" aria-label="Thao tác phiếu thu"
                   aria-expanded={more === receipt.id} onClick={()=>setMore(more === receipt.id ? undefined : receipt.id)}><Ellipsis size={20}/></button>}
@@ -128,34 +177,35 @@ export function TradeInsPage() {
             {listQuery.data?.items.length === 0 && <tr><td>Chưa có phiếu thu phù hợp.</td></tr>}
           </tbody>
         </table> : <table className="data-table record-table tradein-table">
-          <thead><tr><th>Ngày thu</th><th>Phiếu thu</th><th>Khách hàng</th><th>Hàng hóa thu</th><th>Trạng thái</th><th className="money-head">Tổng tiền thu</th><th>Người lập</th><th>Cập nhật</th><th>Thao tác</th></tr></thead>
+          <thead><tr><th>Thao tác</th><th>Mã phiếu</th><th>Người bán</th><th>Hàng hóa</th><th>Trạng thái</th><th className="money-head">Giá thu mua</th><th>Người lập</th><th>Cập nhật</th></tr></thead>
           <tbody ref={resultsRef}>
-            {listQuery.isLoading && <tr><td colSpan={9} className="empty-cell">Đang tải phiếu thu…</td></tr>}
-            {listQuery.data?.items.map((receipt) => <tr key={receipt.id} className={`tradein-row is-${receipt.status.toLowerCase()}`} onClick={() => setEditId(receipt.id)}>
-              <td data-label="Ngày thu">{dateFormat.format(new Date(receipt.receivedAtUtc))}</td>
-              <td data-label="Phiếu thu"><strong>{receipt.number}</strong><small>{receipt.notes || 'Không có ghi chú'}</small></td>
-              <td data-label="Khách hàng"><strong>{receipt.customerName}</strong><small>
-                <CustomerPhone number={receipt.customerPhone}>{receipt.customerPhone || 'Chưa có SĐT'}</CustomerPhone>
-                {receipt.citizenId ? ` · CCCD ${receipt.citizenId}` : ''}
-              </small></td>
-              <td data-label="Hàng hóa thu"><strong>{receipt.productNames.join(', ') || 'Chưa có sản phẩm'}</strong><small>{receipt.lineCount} dòng · {receipt.totalQuantity} sản phẩm</small></td>
-              <td data-label="Trạng thái"><StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge></td>
-              <td data-label="Tổng tiền thu" className="money">{currency.format(receipt.totalAmount)}</td>
-              <td data-label="Người lập"><strong>{receipt.createdByName}</strong></td>
-              <td data-label="Cập nhật">{formatDateTime(receipt.updatedAtUtc)}</td>
-              <td data-label="Thao tác"><div className="invoice-row-actions" onClick={e => e.stopPropagation()}>
-                {canManage ? <>
-                  <button className="icon-button" type="button" onClick={() => setEditId(receipt.id)} title="Sửa phiếu"><Pencil size={16} /></button>
-                  <button className="icon-button" type="button" onClick={() => setPrinting(receipt)} title="In phiếu thu hàng" aria-label="In phiếu thu hàng"><Printer size={17} /></button>
-                  <button className="icon-button danger" type="button" onClick={() => remove(receipt)} title="Xóa phiếu"><Trash2 size={16} /></button>
-                </> : <button className="secondary-button" type="button" onClick={() => setEditId(receipt.id)}>Xem phiếu</button>}
-              </div></td>
+            {listQuery.isLoading && <tr><td colSpan={8}>Đang tải…</td></tr>}
+            {listQuery.data?.items.map(receipt=><tr key={receipt.id} onClick={e=>{if(!(e.target as Element).closest('a,button'))setEditId(receipt.id)}}>
+              <td><div className="invoice-row-actions">
+                <button className="icon-button" onClick={()=>setEditId(receipt.id)} title={canManage?'Sửa phiếu':'Xem phiếu'}>{canManage?<Pencil size={16}/>:'Xem'}</button>
+                {canManage && <>
+                  <button className="icon-button" onClick={()=>setPrinting(receipt)} aria-label="In phiếu thu hàng"><Printer size={16}/></button>
+                  <button className="icon-button" aria-label="Thao tác phiếu thu" aria-expanded={more===receipt.id} onClick={()=>setMore(more===receipt.id?undefined:receipt.id)}><Ellipsis size={18}/></button>
+                </>}
+              </div>{more===receipt.id && canManage && <button className="secondary-button danger" onClick={()=>{setMore(undefined);remove(receipt)}}><Trash2 size={16}/> Xóa phiếu</button>}</td>
+              <td><strong>{receipt.number}</strong><small>{dateFormat.format(new Date(receipt.receivedAtUtc))}</small></td>
+              <td><strong>{receipt.customerName}</strong><small><CustomerPhone desktop number={receipt.customerPhone}>{receipt.customerPhone||'—'}</CustomerPhone></small>
+                {receipt.citizenId && <small>CCCD {receipt.citizenId}</small>}</td>
+              <td><strong className="trade-goods" title={receipt.productNames.join(', ')}>{receipt.productNames.join(', ')||'Chưa có sản phẩm'}</strong><small>{receipt.totalQuantity} sản phẩm</small></td>
+              <td><StatusBadge tone={statusTone(receipt.status)}>{statusLabel(receipt.status)}</StatusBadge></td>
+              <td className="money">{currency.format(receipt.totalAmount)}</td>
+              <td className="trade-author">{receipt.createdByName}</td>
+              <td className="trade-updated">{formatDateTime(receipt.updatedAtUtc)}</td>
             </tr>)}
-            {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={9} className="empty-cell">Chưa có phiếu thu phù hợp.</td></tr>}
+            {!listQuery.isLoading && listQuery.data?.items.length === 0 && <tr><td colSpan={8} className="empty-cell">Chưa có phiếu thu phù hợp.</td></tr>}
           </tbody>
         </table>}
       </div>
-      <div className="tradein-pagination"><span>Trang {page} / {totalPages}</span><div><button className="secondary-button" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Trước</button><button className="secondary-button" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Sau</button></div></div>
+      <footer className="trade-total">Giá trị hoàn tất trong kết quả lọc <strong>{counts.data?currency.format(counts.data.filter(x=>x.status==='Completed'&&(!status||status===x.status)).reduce((v,x)=>v+x.value,0)):'…'}</strong></footer>
+      <div className="pagination-bar">
+        <div className="pagination-summary">{listQuery.data?.total??0} phiếu · Trang {page} / {totalPages}</div>
+        <nav className="pagination"><button disabled={page<=1} onClick={()=>setPage(page-1)}>Trước</button><button disabled={page>=totalPages} onClick={()=>setPage(page+1)}>Sau</button></nav>
+      </div>
     </section>
     {(showCreate || editId) && <TradeInWizard key={editId??'new'} receiptId={editId??undefined} canManage={canManage}
       onSaved={saved} onClose={()=>{setEditId(null);setShowCreate(false)}}/>}

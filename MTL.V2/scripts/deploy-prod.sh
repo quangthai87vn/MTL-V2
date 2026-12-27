@@ -24,6 +24,11 @@ export RECOVERY_AGENT_TAG
 
 "$PROJECT_DIR/scripts/backup-postgres.sh"
 
+# Keep the optional backup worker running during ordinary app-only releases.
+orphans=--remove-orphans
+if grep -q '^MTL_BACKUP_DIR=.' "$ENV_FILE"; then
+  orphans=
+fi
 if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull; then
   cat >&2 <<'EOF'
 
@@ -39,7 +44,7 @@ EOF
   exit 1
 fi
 
-if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --remove-orphans --wait; then
+if ! docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d $orphans --wait; then
   cat >&2 <<'EOF'
 
 The application did not become healthy. Container status and recent API/

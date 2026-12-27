@@ -24,20 +24,12 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
     private bool IdentityAccess => Can(Permissions.TradeInsManage) && Can(Permissions.CustomersManage);
     private static string? Mask(string? value) => string.IsNullOrEmpty(value) ? null : "••••" + value[^Math.Min(4, value.Length)..];
 
-    [Authorize(Policy = Permissions.TradeInsRead)]
-    [HttpGet]
-    public async Task<ActionResult<PagedResult<TradeInListItem>>> GetAll(
-        [FromQuery] string? search,
-        [FromQuery] TradeInReceiptStatus? status,
-        [FromQuery] DateOnly? from,
-        [FromQuery] DateOnly? to,
-        [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 50,
-        CancellationToken cancellationToken = default)
+    internal Guid[]? ExportIds { get; set; }
+
+    private IQueryable<TradeInReceipt> Filter(string? search, DateOnly? from, DateOnly? to)
     {
-        page = Math.Max(1, page);
-        pageSize = Math.Clamp(pageSize, 1, 100);
         var query = db.TradeInReceipts.AsNoTracking();
+        if (ExportIds is { Length: > 0 } exportIds) query = query.Where(x => exportIds.Contains(x.Id));
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -50,13 +42,36 @@ public sealed partial class TradeInsController(AppDbContext db, ICurrentUser cur
                 x.Lines.Any(line => EF.Functions.ILike(line.ProductName, $"%{term}%")));
         }
 
-        if (status.HasValue) query = query.Where(x => x.Status == status.Value);
         if (from.HasValue) query = query.Where(x => x.ReceivedAtUtc >= LocalDateStartUtc(from.Value));
         if (to.HasValue) query = query.Where(x => x.ReceivedAtUtc < LocalDateStartUtc(to.Value.AddDays(1)));
 
+        return query;
+    }
+
+    [Authorize(Policy = Permissions.TradeInsRead)]
+    [HttpGet("counts")]
+    public async Task<IActionResult> Counts(string? search, DateOnly? from, DateOnly? to, CancellationToken ct)
+        => Ok(await Filter(search, from, to).GroupBy(x => x.Status)
+            .Select(g => new { status = g.Key, count = g.Count(), value = g.Sum(x => x.TotalAmount) }).ToListAsync(ct));
+
+    [Authorize(Policy = Permissions.TradeInsRead)]
+    [HttpGet]
+    public async Task<ActionResult<PagedResult<TradeInListItem>>> GetAll(
+        [FromQuery] string? search,
+        [FromQuery] TradeInReceiptStatus? status,
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, ExportIds == null ? 100 : 500);
+        var query = Filter(search, from, to);
+        if (status.HasValue) query = query.Where(x => x.Status == status.Value);
         var total = await query.CountAsync(cancellationToken);
         var rawItems = await query
-            .OrderByDescending(x => x.UpdatedAtUtc)
+            .OrderByDescending(x => x.UpdatedAtUtc).ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(x => new

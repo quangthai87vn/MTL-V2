@@ -1,3 +1,4 @@
+import { ExcelButton } from '../components/Excel'
 import { useNavigate } from 'react-router-dom'
 import { useQuoteOptions } from '../lib/quoteOptions'
 import { WooMenu, WooProgress } from '../components/WooCenter'
@@ -112,19 +113,20 @@ export function ProductsPage() {
     const timer = window.setTimeout(() => setSaveNotice(''), 3000)
     return () => window.clearTimeout(timer)
   }, [saveNotice])
+  const parameters = new URLSearchParams({ page: String(page), pageSize: String(pageSize), stock, sort })
+  if (scannedSku) parameters.set('exactSku', scannedSku)
+  else if (deferredSearch) parameters.set('search', deferredSearch)
+  if (status) parameters.set('status', status)
+  if (syncState) parameters.set('syncState', syncState)
+  if (category.startsWith('id:')) parameters.set('categoryId', category.slice(3))
+  if (category.startsWith('name:')) parameters.set('category', category.slice(5))
+  if (brand) parameters.set('brand', brand)
+  if (warning !== 'all') parameters.set('warning', warning)
+  const excel = <ExcelButton params={parameters} kind="products" selected={[...selectedIds]} disabled={search.trim()!==deferredSearch}/>
   const query = useQuery({
     queryKey: ['products', scannedSku ? { exactSku: scannedSku } : deferredSearch, stock, status, syncState, category, brand, warning, sort, page, pageSize],
     enabled: search.trim() === deferredSearch,
     queryFn: ({ signal }) => {
-      const parameters = new URLSearchParams({ page: String(page), pageSize: String(pageSize), stock, sort })
-      if (scannedSku) parameters.set('exactSku', scannedSku)
-      else if (deferredSearch) parameters.set('search', deferredSearch)
-      if (status) parameters.set('status', status)
-      if (syncState) parameters.set('syncState', syncState)
-      if (category.startsWith('id:')) parameters.set('categoryId', category.slice(3))
-      if (category.startsWith('name:')) parameters.set('category', category.slice(5))
-      if (brand) parameters.set('brand', brand)
-      if (warning !== 'all') parameters.set('warning', warning)
       return api.get<PagedResult<Product>>(`/api/products?${parameters.toString()}`, signal)
     },
     placeholderData: phone || scannedSku ? undefined : previous => previous,
@@ -402,6 +404,7 @@ export function ProductsPage() {
         description=""
         actions={
           <>
+            {excel}
             {hasPermission('woocommerce.manage') && <WooMenu phone={phone} busy={busy} start={mode=>startTask({kind:'pull',mode})}/>}
             {hasPermission('products.manage') && <button type="button" aria-label="Thêm sản phẩm" title="Thêm sản phẩm"
               className="primary-button" disabled={busy} onClick={() => openEditor('new')}><Plus size={18} />{!phone && ' Thêm sản phẩm'}</button>}
@@ -523,7 +526,7 @@ function ProductTable({ onQuick, products, isLoading, canPush, canEdit, pendingI
       return <tr key={product.id} className={`product-row${outOfStock ? ' is-out-of-stock' : ''}${onBackorder ? ' is-backorder' : ''}`}>
         <td className="select-column"><input type="checkbox" checked={selectedIds.has(product.id)} disabled={locked || !canEdit} onChange={() => onToggle(product.id)} aria-label={`Chọn ${product.name}`} /></td>
         <td><div className="product-cell"><ProductThumbnail product={product} canEdit={canEdit} locked={locked} onEdit={onEdit} /><span className="product-identity"><button type="button" onClick={() => canEdit && onEdit(product.id)} disabled={locked || !canEdit}>{product.name}</button><small>{product.slug ? `/${product.slug}` : 'Chưa có đường dẫn'}</small><ProductWarnings product={product} /></span></div></td>
-        <td data-label="SKU" className="product-sku">{product.sku || '—'}</td>
+        <td data-label="SKU" className="product-sku"><CopySku product={product}/></td>
         <td data-label="Tồn kho"><button className="catalog-edit" disabled={locked || !canEdit} title="Sửa trạng thái kho" onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} /></button></td>
         <td data-label="Giá"><button className="catalog-edit sale-price" disabled={locked || !canEdit} title="Sửa giá bán" onClick={() => onQuick(product,'price')}>{currency.format(product.salePrice)}</button>{product.regularPrice && product.regularPrice > product.salePrice ? <small className="regular-price">{currency.format(product.regularPrice)}</small> : null}</td>
         <td data-label="Danh mục"><ProductTaxonomy values={product.categoryNames?.length ? product.categoryNames : product.categoryName ? [product.categoryName] : []} empty="Chưa phân loại" /></td>
@@ -569,7 +572,7 @@ function ProductCards({ onPrint, onQuick, products, isLoading, canPush, canEdit,
       <button className="catalog-edit catalog-stock" title="Sửa trạng thái kho" disabled={locked || !canEdit} onClick={() => onQuick(product,'stock')}><AvailabilityBadge product={product} compact /></button>
       {product.status !== 'Active' && <span className="card-status">{statusLabel(product.status)}</span>}
       <div className="product-card-body">
-        <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><span>{product.sku || (phone ? 'Thiếu SKU' : '')}</span></div>
+        <div className="product-card-meta"><span>{product.categoryName ?? product.brand ?? 'Sản phẩm'}</span><CopySku product={product}/></div>
         <button className="product-card-title" type="button" onClick={() => canEdit && onEdit(product.id)}
           disabled={locked || !canEdit} title={product.name} aria-label={summary ? product.name : undefined}>
           {summary ? <>{summary.model}<span className="catalog-specs">{summary.specs}</span></> : product.name}
@@ -689,4 +692,10 @@ function syncTone(state: Product['syncState']): 'success' | 'danger' | 'warning'
   if (state === 'Failed' || state === 'Conflict') return 'danger'
   if (state === 'PendingPush' || state === 'PendingPull') return 'warning'
   return 'neutral'
+}
+
+function CopySku({product}:{product:Product}){
+  const [copied,mark]=useState(false)
+  if(!product.sku)return <span>Thiếu SKU</span>
+  return <button type="button" className="sku-copy" title="Sao chép SKU" onClick={async e=>{const el=e.currentTarget;try{await navigator.clipboard.writeText(product.sku);el.title='Đã sao chép';mark(true);window.setTimeout(()=>mark(false),1300)}catch{window.prompt('Sao chép SKU',product.sku)}}}>{copied?'Đã chép':product.sku}</button>
 }

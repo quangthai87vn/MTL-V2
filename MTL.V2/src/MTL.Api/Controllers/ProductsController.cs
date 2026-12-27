@@ -105,6 +105,8 @@ public sealed class ProductsController(
         return Ok(new { warning = (string?)null, code = (string?)null, traceId = (string?)null });
     }
 
+    internal Guid[]? ExportIds { get; set; }
+
     [Authorize(Policy = Permissions.ProductsRead)]
     [HttpGet]
     public async Task<ActionResult<PagedResult<ProductListItem>>> GetAll(
@@ -126,6 +128,7 @@ public sealed class ProductsController(
         pageSize = Math.Clamp(pageSize, 1, 500);
 
         var query = db.Products.AsNoTracking();
+        if (ExportIds is { Length: > 0 } exportIds) query = query.Where(x => exportIds.Contains(x.Id));
         if (exactSku != null)
         {
             query = query.Where(x => x.Sku == exactSku);

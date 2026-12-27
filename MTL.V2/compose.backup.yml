@@ -1,0 +1,29 @@
+services:
+  backup:
+    build: ./tools/backup
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      BIND: 0.0.0.0
+      DRIVE_UPLOAD: ${BACKUP_DRIVE_UPLOAD:-0}
+      BACKUP_SECRET: ${BACKUP_SECRET:?required}
+      BACKUP_ROOT: /store
+      PHOTO_ROOT: /photos
+      PRE_UPDATE_ROOT: /previous
+      BACKUP_KEY_FILE: /run/secrets/bundle
+      APP_VERSION: ${BACKUP_APP_VERSION:?required}
+      PGHOST: postgres
+      PGUSER: ${BACKUP_PGUSER:?required}
+      PGPASSWORD: ${BACKUP_PGPASSWORD:?required}
+      PGDATABASE: ${POSTGRES_DB:?required}
+    volumes:
+      - ${MTL_BACKUP_DIR:?required}:/store
+      - ${BACKUP_KEY_FILE:?required}:/run/secrets/bundle:ro
+      - repair-photos:/photos:ro
+      - ./backups/postgres:/previous:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
