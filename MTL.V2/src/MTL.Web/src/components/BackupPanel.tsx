@@ -1,5 +1,7 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { backupError, downloadBackup } from './backupDownload'
+import { useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
+import { useAuth } from '../auth/AuthProvider'
 import { api } from '../lib/api'
 import { formatDateTime } from '../lib/displayFormat'
 
@@ -13,6 +15,7 @@ const status:Record<string,string>={ready:'Thành công',pruned:'Đã dọn',ext
 const sources:Record<string,string>={Manual:'Thủ công',Auto:'Tự động',PreUpdate:'Trước cập nhật'}
 
 export function BackupPanel(){
+  const {user}=useAuth()
   const query=useQuery({queryKey:['backup-history'],queryFn:()=>api.get<History>('/api/backups'),refetchInterval:q=>q.state.data?.items.some(x=>['queued','running'].includes(x.status))?2500:30000})
   const [edit,set]=useState<Schedule>()
   const [action,choose]=useState('')
@@ -20,38 +23,47 @@ export function BackupPanel(){
   const input=useRef<HTMLInputElement>(null)
   const h=query.data
   const cfg=edit??h?.config
-  const save=useMutation({mutationFn:async()=>{
-    const password=input.current!.value
-    input.current!.value=''
-    if(action==='run'||action==='schedule'){
-      await api.post('/api/backups/'+action,{password,schedule:cfg})
-      if(action==='schedule')set(undefined)
-      await query.refetch()
-    }else{
-      // A normal attachment navigation lets the browser stream large files directly to disk.
-      const csrf=await api.get<{token:string}>('/api/auth/csrf')
-      const form=document.createElement('form')
-      form.method='post'
-      form.action='/api/backups/'+action+'/download'
-      for(const [name,value] of Object.entries({password,__RequestVerificationToken:csrf.token})){
-        const field=document.createElement('input')
-        field.type='hidden';field.name=name;field.value=value;form.append(field)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [notice,setNotice]=useState('')
+  const pending=useRef(false)
+  const file=h?.items.find(x=>x.id===action)
+  async function submit(){
+    if(pending.current || !input.current)return
+    pending.current=true
+    const password=input.current.value
+    input.current.value=''
+    setBusy(true)
+    setError('')
+    try{
+      if(action==='run'||action==='schedule'){
+        await api.post('/api/backups/'+action,{password,schedule:cfg})
+        if(action==='schedule')set(undefined)
+        await query.refetch()
+        setNotice(action==='schedule'?'Đã lưu lịch sao lưu.':'Đã gửi yêu cầu sao lưu.')
+      }else{
+        await downloadBackup(action,password)
+        setNotice('Đã bắt đầu tải tệp. Theo dõi tiến độ trong mục Tải xuống của trình duyệt.')
       }
-      document.body.append(form);form.submit();form.remove()
+      dialog.current?.close()
+    }catch(e){
+      setError(backupError(e))
+    }finally{
+      pending.current=false
+      setBusy(false)
     }
-    dialog.current?.close()
-  }})
+  }
   function ask(name:string){
-    save.reset();choose(name)
+    setError('');setNotice('');choose(name)
     input.current!.value=''
     dialog.current!.showModal()
     input.current!.focus()
   }
-  if(!cfg||!h)return <section className="panel backup-panel">{query.error?.message??'Đang tải lịch sao lưu…'}<button className="secondary-button" onClick={()=>void query.refetch()}>Thử lại</button></section>
+  if(!cfg||!h)return <section className="panel backup-panel">{query.error?backupError(query.error):'Đang tải lịch sao lưu…'}<button className="secondary-button" onClick={()=>void query.refetch()}>Thử lại</button></section>
   return <section className="panel backup-panel">
     <h2>Sao lưu dữ liệu</h2>
     {!h.ready && <p role="alert">BACKUP_CONFIG · Kiểm tra nơi lưu, thư mục ảnh và khóa mã hóa.</p>}
-    {query.error && <p role="alert">{query.error.message}</p>}
+    {query.error && <p role="alert">{backupError(query.error)}</p>}
     {h.items.find(x=>x.source!=='PreUpdate')?.status==='failed' && <p role="alert">Lần sao lưu gần nhất thất bại. Kiểm tra mã lỗi trong lịch sử rồi chạy lại.</p>}
     <div className="backup-grid">
       <div>{h.store}<strong>Còn {size(h.free)}</strong></div>
@@ -69,6 +81,7 @@ export function BackupPanel(){
       <button className="primary-button" disabled={!edit||!cfg.hour||cfg.keep<1||cfg.keep>365||!Number.isInteger(cfg.keep)} onClick={()=>ask('schedule')}>Lưu lịch</button>
       <button className="secondary-button" disabled={!h.ready||h.items.some(x=>['queued','running'].includes(x.status))} onClick={()=>ask('run')}>Sao lưu ngay</button>
     </div>
+    {notice&&<p role="status">{notice}</p>}
     <h3>Lịch sử sao lưu</h3>
     <small>Tệp mã hóa chứa dữ liệu toàn hệ thống. Khóa được giữ riêng. Kiểm tra tệp chưa bao gồm phục hồi thử.</small>
     {!h.items.length && <p>Chưa có bản sao lưu.</p>}
@@ -80,12 +93,19 @@ export function BackupPanel(){
       {x.status==='failed'&&<p role="alert">BACKUP_{x.stage} · Kiểm tra {stages[x.stage]?.toLowerCase()} và nhật ký máy chủ trước khi thử lại.</p>}
       {x.status==='ready'&&x.id&&<><button className="secondary-button" onClick={()=>ask(x.id!)}>Tải về máy</button><small>SHA-256 · {x.sha}</small></>}
     </article>)}
-    <dialog ref={dialog} className="excel-dialog">
-      <form onSubmit={e=>{e.preventDefault();save.mutate()}}>
-        <label>Xác nhận mật khẩu quản trị<input ref={input} required type="password" autoComplete="current-password"/></label>
-        {save.error&&<p role="alert">{save.error.message}</p>}
-        <button className="primary-button" disabled={save.isPending}>{action==='run'?'Sao lưu ngay':action==='schedule'?'Lưu lịch':'Tải bản mã hóa'}</button>
-        <button type="button" className="secondary-button" onClick={()=>dialog.current?.close()}>Đóng</button>
+    <dialog ref={dialog} className="excel-dialog" aria-labelledby="backup-title" onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>{if(input.current)input.current.value=''}}>
+      <form aria-busy={busy} onSubmit={e=>{e.preventDefault();void submit()}}>
+        <h3 id="backup-title">{action==='run'?'Sao lưu ngay':action==='schedule'?'Lưu lịch':'Tải bản sao lưu'}</h3>
+        {file&&<div style={{overflowWrap:'anywhere'}}>
+          <strong>MTL_{file.id?.replaceAll('-','')}.mtlb</strong>
+          <small>{sources[file.source]} · {time(file.started)} · {size(file.bytes)}</small>
+          <small>Cơ sở dữ liệu và ảnh tiếp nhận</small>
+        </div>}
+        <label>Mật khẩu tài khoản quản trị<input ref={input} required type="password" autoComplete="current-password" disabled={busy}/></label>
+        <small>Dùng mật khẩu đăng nhập MTL của <strong>{user?.email}</strong>. Khóa giải mã chỉ dùng khi phục hồi.</small>
+        {error&&<p role="alert">{error}</p>}
+        <button className="primary-button" disabled={busy}>{busy?'Đang xử lý…':action==='run'?'Sao lưu ngay':action==='schedule'?'Lưu lịch':'Xác nhận tải xuống'}</button>
+        <button type="button" disabled={busy} className="secondary-button" onClick={()=>dialog.current?.close()}>Hủy</button>
       </form>
     </dialog>
   </section>

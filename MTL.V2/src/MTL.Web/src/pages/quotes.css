@@ -103,7 +103,6 @@
   justify-content: space-between;
 }
 .q-head,
-.q-stats,
 .q-card {
   margin-bottom: 16px;
 }
@@ -118,115 +117,16 @@
 .quotes :is(.q-card, fieldset, details) > * + * {
   margin-top: 12px;
 }
-.q-stats,
 .q-fields,
-.q-filters,
 .q-split {
   display: grid;
   gap: 14px;
-}
-.q-stats {
-  grid-template-columns: repeat(4, 1fr);
-}
-.quotes .q-stats button {
-  justify-content: flex-start;
-  text-align: left;
-  gap: 14px;
-  padding: 18px;
-}
-.quotes .q-stats svg {
-  width: 40px;
-  height: 40px;
-  padding: 9px;
-  color: #2864cb;
-  background: #edf5ff;
-  border-radius: 12px;
-}
-.q-stats button:nth-child(2) svg {
-  background: #fff5e8;
-  color: #bd5a09;
-}
-.q-stats button:nth-child(3) svg {
-  background: #e6faf2;
-  color: #078257;
-}
-.q-stats button:last-child svg {
-  background: #f4eeff;
-  color: #7546c2;
-}
-.q-stats b {
-  display: block;
-  font-size: 23px;
-  color: inherit;
-}
-.q-list {
-  padding: 0;
-  overflow: hidden;
-}
-.q-list > p {
-  padding: 20px;
-}
-.q-filters {
-  grid-template-columns: 2fr 1fr 1fr;
-  padding: 4px 18px;
-}
-.q-filters svg {
-  vertical-align: middle;
-  margin-right: 6px;
-}
-.q-tabs {
-  display: flex;
-  overflow: auto;
-  border-bottom: 1px solid var(--line, #dce3ec);
-}
-.quotes .q-tabs button {
-  font-size: 13px;
-  white-space: nowrap;
-  border: 0;
-  border-radius: 0;
-  padding: 14px;
-}
-.quotes .q-tabs [aria-pressed='true'] {
-  box-shadow: inset 0 -3px var(--accent);
-  color: var(--accent);
-}
-.quotes .q-grid {
-  display: grid;
-  grid-template-columns: 1.2fr 1.25fr 1.3fr 1fr 0.9fr 0.86fr 0.6fr;
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  text-align: left;
-  border: none;
-  border-radius: 0;
-  border-top: 1px solid var(--line, #e6eaf0);
-  padding: 18px;
-  margin: 0;
-}
-.quotes .q-grid:hover {
-  background: #f7faff;
-}
-.quotes .q-grid > :nth-child(4) {
-  text-align: right;
-}
-.quotes .q-grid > :nth-child(5) {
-  text-align: center;
-}
-.quotes .q-grid > :last-child {
-  color: #2260af;
 }
 .q-items {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.quotes .q-col {
-  background: #f5f7fb;
-  font-size: 13px;
-  font-weight: 650;
-  margin-top: 14px;
-  padding-block: 12px;
 }
 .q-status {
   justify-self: start;
@@ -376,30 +276,6 @@
   .q-line .q-fields {
     grid-template-columns: 1fr 1fr;
   }
-  .quotes .q-col {
-    display: none;
-  }
-  .quotes button.q-grid {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-  }
-  .q-grid > :nth-child(2) {
-    grid-area: 1/1;
-    font-size: 17px;
-  }
-  .q-grid > :nth-child(4) {
-    grid-area: 1/2;
-  }
-  .q-grid > :nth-child(5) {
-    grid-area: 2/2;
-  }
-  .q-grid > :nth-child(3) {
-    grid-column: 1/-1;
-    font-weight: 400;
-  }
-  .q-grid > :last-child {
-    justify-self: end;
-  }
 }
 @media (max-width: 800px) {
   .quotes {
@@ -414,9 +290,6 @@
     max-height: none;
     overflow: visible;
   }
-  .q-stats {
-    display: none;
-  }
   .q-head {
     gap: 6px;
   }
@@ -424,20 +297,6 @@
     font-size: 19px;
   }
   .q-card {
-    padding: 14px;
-  }
-  .q-list {
-    padding: 0;
-  }
-  .q-filters {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    padding: 0 10px 12px;
-  }
-  .q-filters label:first-child {
-    grid-column: 1/-1;
-  }
-  .quotes button.q-grid {
     padding: 14px;
   }
   .quotes :is(button, a, input, select) {
@@ -501,16 +360,11 @@
 }
 @media (prefers-color-scheme: dark) {
   .quotes .q-info,
-  .quotes .q-paper,
-  .quotes .q-col,
-  .quotes .q-grid:hover {
+  .quotes .q-paper {
     color: #16243b;
   }
 }
 
-.quotes .q-tabs button {
-  flex: none;
-}
 .quotes .q-modal .q-check {
   padding: 6px 0;
   margin-top: 6px;
@@ -641,3 +495,63 @@ body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
   .qw-cart .qw-controls .qw-warranty {flex-basis:100%;max-width:none}
 }
 :root[data-theme=dark] .qw-root :is(.qw-dates span,.qw-add button,.qw-tick:has(:checked)) {background:var(--soft)}
+
+/* Use the sales browser and phone bill cards, outside the bounded A4 editor. */
+.quote-metrics button span {min-width:0;overflow-wrap:anywhere}
+.quote-metrics button small {display:block;margin-top:3px}
+.quote-browser .quote-list-row {--edge:#8997aa;--order-edge:var(--edge);--row:var(--surface);cursor:pointer}
+.quote-list-row:is([data-status=Issued],[data-status=Sent]) {--edge:#3074cb}
+.quote-list-row[data-status=Accepted] {--edge:#099568}
+.quote-list-row[data-status=Converted] {--edge:#8051bd}
+.quote-list-row[data-status=Expired] {--edge:#dc790b}
+.quote-list-row[data-status=Rejected] {--edge:#ea7582}
+.quote-list-row[data-status=Cancelled] {--edge:#c11430}
+.q-status.Expired {color:#924300;background:#fff0d9}
+.q-status.Rejected {color:#ae344a;background:#ffedf1}
+.quote-browser .q-status {display:inline-block;white-space:nowrap}
+.quote-browser .sales-table {table-layout:auto;width:100%}
+.quote-browser .sales-table :is(th,td) {text-align:left;vertical-align:middle}
+.quote-browser .sales-table th {white-space:nowrap;position:sticky;top:0;z-index:3}
+.quote-browser .sales-table :is(.sales-actions-column,.ic-number) {width:1%;white-space:nowrap}
+.invoice-index.quote-browser .sales-table tr>td.ic-number .ic-link {width:max-content;display:flex;align-items:center;gap:4px;white-space:nowrap;font-weight:700}
+.quote-browser .sales-table small {display:block;margin-top:4px}
+.quote-browser .sales-table .quote-total {white-space:nowrap;text-align:right}
+.quote-browser .sales-table .quote-customer {min-width:135px}
+.quote-browser .quote-customer strong {display:block;color:var(--ink)}
+.quote-browser .quote-customer .customer-call {display:inline-block;color:#2467c5;margin-top:4px;font-weight:600}
+.quote-browser .quote-items {min-width:140px;width:21%}
+.quote-browser .quote-agent span {max-width:106px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.invoice-index.quote-browser .sales-table tr>:nth-child(2) {left:142px}
+.invoice-index.quote-browser .sales-table .sales-actions-column {min-width:142px;width:142px;box-sizing:border-box;padding-inline:6px}
+.quote-browser .quote-updated {min-width:80px}
+.quote-browser .quote-invoice a {white-space:nowrap}
+.invoice-index.quote-browser .sales-table td.ic-number {min-width:117px}
+@media(max-width:980px){
+  .invoice-index.quote-browser .sales-table tr>:nth-child(2) {position:static}
+  .invoice-index.quote-browser .sales-table thead tr>:nth-child(2) {position:sticky;left:auto}
+  .quote-browser .sales-table .quote-customer {min-width:110px}
+  .quote-browser .quote-items {min-width:110px}
+}
+.quote-tools,.quote-actions>div {display:flex;align-items:center;gap:4px}
+.quote-tools .icon-button {width:30px;min-width:30px;height:32px;padding:0}
+.quote-actions>div {align-items:stretch;flex-direction:column;gap:8px}
+.quote-actions>div>* {justify-content:flex-start}
+.quote-browser input[type=checkbox] {width:17px;height:17px;vertical-align:middle;accent-color:var(--red)}
+.quote-browser .sales-toolbar .sales-search {flex:1 1 210px;min-width:160px}
+.quote-filters :is(input,select) {width:100%;min-width:0;height:42px;box-sizing:border-box;padding:6px;border-radius:8px;background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+.quote-browser .bill-actions :is(input,a) {position:relative;z-index:1}
+.quote-browser .bill-actions input {margin-right:auto}
+.quote-browser .bill-actions span {font-size:13px;color:var(--muted)}
+.quote-browser .bill-actions small {display:block}
+.quote-browser.bill-browser .invoice-tabs-quick {padding:6px 0;overflow:auto;flex-wrap:nowrap}
+.quote-browser.bill-browser .invoice-tabs-quick [role=group] {display:flex;flex-wrap:nowrap}
+.quote-browser.bill-browser .invoice-tabs-quick button {white-space:nowrap;min-height:42px}
+.quote-browser.bill-browser .invoice-sums {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.quote-browser.bill-browser .invoice-sums span {display:grid;white-space:normal}
+@media(max-width:1200px){
+  .page-content .invoice-metrics.quote-metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:767px){
+  .excel-dialog.quote-actions {margin:auto auto 0;width:100%;border-radius:18px 18px 0 0;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+  .pwa-shell .phone-page-head:has(~ .quote-browser) .phone-actions a {width:40px;min-width:40px;flex:none;padding:0;display:grid;place-items:center}
+}

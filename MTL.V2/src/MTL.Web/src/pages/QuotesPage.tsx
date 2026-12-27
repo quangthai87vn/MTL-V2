@@ -1,26 +1,21 @@
+import { QuoteList } from './QuoteList'
 import { createPortal } from 'react-dom'
 import { CustomerPicker } from '../components/CustomerPicker'
 import { useWizardBack } from '../mobile/useWizardBack'
 import { usePhoneLayout } from '../mobile/layout'
 import { localPhone } from '../lib/customerProfile'
-import { useLayoutEffect, useState, useRef, useDeferredValue } from 'react'
+import { useLayoutEffect, useState, useRef } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
-  Search,
   X,
-  Plus,
-  CheckCircle,
-  FileText,
-  Send,
-  ReceiptText,
   Printer,
   Download,
   Share2,
 } from 'lucide-react'
 import { api } from '../lib/api'
-import { useQuoteOptions, type QuoteOptions } from '../lib/quoteOptions'
+import { useQuoteOptions, quoteLabels, type QuoteOptions } from '../lib/quoteOptions'
 import { useAuth } from '../auth/AuthProvider'
 import { CustomerEditorDialog, CustomerCard } from '../components/CustomerEditorDialog'
 import { QuoteWizard as Editor } from './QuoteWizard'
@@ -29,24 +24,6 @@ import type { CustomerDetails, PaymentAccount } from '../types'
 import './quotes.css'
 
 import type { Form } from './QuoteWizard'
-type Row = {
-  id: string
-  number: string
-  version: number
-  customer: string
-  phone: string
-  items: string
-  until: string
-  status: string
-  total: number
-  issued: string
-  agent: string
-}
-type Listing = {
-  items: Row[]
-  counts: { status: string; count: number }[]
-  agents: { owner: string; agent: string }[]
-}
 type Price = { subtotal: number; offers: { name: string; amount: number }[]; total: number }
 export type Detail = {
   id: string
@@ -80,14 +57,7 @@ type Review = {
   }[]
 }
 const labels: Record<string, string> = {
-  Draft: 'Nháp',
-  Issued: 'Phát hành',
-  Sent: 'Đã gửi',
-  Accepted: 'Đã chốt',
-  Converted: 'Đã chuyển',
-  Expired: 'Hết hạn',
-  Rejected: 'Từ chối',
-  Cancelled: 'Đã hủy',
+  ...quoteLabels,
   Print: 'Yêu cầu in',
   Share: 'Chia sẻ',
   Download: 'Tải PDF',
@@ -157,6 +127,8 @@ export function QuotesPage() {
     staleTime: 0,
     refetchOnWindowFocus: false,
   })
+  if (options.data?.enabled && !id && !(p.has('new') && options.data.manage))
+    return <QuoteList o={options.data} customer={p.get('customer') || ''} />
   return (
     <div className="quotes">
       {!options.data?.enabled ? (
@@ -172,179 +144,24 @@ export function QuotesPage() {
             {result.isError ? err(result.error) : 'Đang mở…'} <Link to={root}>Báo giá</Link>
           </p>
         )
-      ) : p.has('new') && options.data.manage ? (
-        <NewQuote key={location.key} o={options.data} customer={p.get('customer')} />
       ) : (
-        <List o={options.data} customer={p.get('customer') || ''} />
+        <NewQuote key={location.key} o={options.data} customer={p.get('customer')} />
       )}
     </div>
-  )
-}
-
-function List({ o, customer }: { o: QuoteOptions; customer: string }) {
-  const scope = useScope()
-  const [search, set] = useState(''),
-    [status, filter] = useState(''),
-    [owner, agent] = useState(''),
-    [until, due] = useState(''),
-    [page, go] = useState(1)
-  const term = useDeferredValue(search)
-  const params = new URLSearchParams({ search: term, status, page: String(page) })
-  if (owner) params.set('owner', owner)
-  if (customer) params.set('customer', customer)
-  if (until) params.set('until', until)
-  const { data, error, isLoading } = useQuery({
-    queryKey: ['quotes', params.toString(), ...scope],
-    queryFn: ({ signal }) => api.get<Listing>(url + '?' + params, signal),
-  })
-  const count = (s: string) =>
-    data?.counts.filter((c) => !s || c.status === s).reduce((n, c) => n + c.count, 0) ?? 0
-  const navigate = useNavigate()
-  return (
-    <>
-      <div className="q-head">
-        <Link to="/sales" aria-label="Hóa đơn">
-          <ArrowLeft />
-        </Link>
-        <h2>{customer ? 'Báo giá của khách' : 'Báo giá'}</h2>
-        {o.manage && (
-          <Link
-            className="q-primary"
-            to={root + '?new=1' + (customer ? '&customer=' + encodeURIComponent(customer) : '')}
-          >
-            <Plus />
-            Tạo báo giá
-          </Link>
-        )}
-      </div>
-      <div className="q-stats">
-        {[FileText, Send, CheckCircle, ReceiptText].map((Icon, i) => {
-          const s = ['', 'Sent', 'Accepted', 'Converted'][i] ?? ''
-          return (
-            <button
-              key={s}
-              onClick={() => {
-                filter(s)
-                go(1)
-              }}
-            >
-              <Icon />
-              <span>
-                {labels[s] || 'Tổng báo giá'}
-                <b>{count(s)}</b>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-      <section className="q-card q-list">
-        <div className="q-tabs">
-          {['', ...Object.keys(labels).slice(0, 8)].map((s) => (
-            <button
-              key={s}
-              aria-pressed={s === status}
-              onClick={() => {
-                filter(s)
-                go(1)
-              }}
-            >
-              {labels[s] || 'Tất cả'} · {count(s)}
-            </button>
-          ))}
-        </div>
-        <div className="q-filters">
-          <label>
-            <Search />
-            Tìm kiếm
-            <input
-              placeholder="Mã BG, tên, SĐT, sản phẩm…"
-              value={search}
-              onChange={(e) => {
-                set(e.target.value)
-                go(1)
-              }}
-            />
-          </label>
-          <label>
-            Phụ trách
-            <select
-              value={owner}
-              onChange={(e) => {
-                agent(e.target.value)
-                go(1)
-              }}
-            >
-              <option value="">Tất cả nhân viên</option>
-              {data?.agents.map((a) => (
-                <option key={a.owner} value={a.owner}>
-                  {a.agent}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Hết hạn đến
-            <input
-              type="date"
-              value={until}
-              onChange={(e) => {
-                due(e.target.value)
-                go(1)
-              }}
-            />
-          </label>
-        </div>
-        <div className="q-grid q-col">
-          {['Mã báo giá', 'Khách hàng', 'Sản phẩm', 'Tổng tiền', 'Hiệu lực', 'Trạng thái', ''].map((t) => (
-            <span key={t}>{t}</span>
-          ))}
-        </div>
-        {data?.items.map((r) => (
-          <button className="q-grid" key={r.id} onClick={() => navigate(root + '?id=' + r.id)}>
-            <span>
-              {r.number}
-              <small>
-                {ver(r.version)} · {date(r.issued)}
-              </small>
-            </span>
-            <span>
-              {r.customer}
-              <small>{r.phone}</small>
-            </span>
-            <span className="q-items">{r.items}</span>
-            <b>{money(r.total)}</b>
-            <span>{date(r.until)}</span>
-            {pill(r.status)}
-            <span>{r.status === 'Converted' ? 'Xem HĐ' : r.status === 'Accepted' ? 'Lập HĐ' : 'Mở'} ›</span>
-          </button>
-        ))}
-        {error ? (
-          <p role="alert">{err(error)}</p>
-        ) : isLoading ? (
-          <p>Đang tải…</p>
-        ) : (
-          !data?.items.length && <p>Chưa có báo giá phù hợp.</p>
-        )}
-        {count(status) > 30 && (
-          <div className="q-row">
-            <button disabled={page === 1} onClick={() => go(page - 1)}>
-              Trước
-            </button>
-            Trang {page}
-            <button disabled={page * 30 >= count(status)} onClick={() => go(page + 1)}>
-              Sau
-            </button>
-          </div>
-        )}
-      </section>
-    </>
   )
 }
 
 function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
   const { hasPermission } = useAuth()
   const scope = useScope()
-  const [mode, set] = useState(''),
+  const requested = useLocation().state
+  const [mode, set] = useState<string>(() => {
+    if (requested?.revision !== d.revisionId || requested?.versionToken !== d.token || d.current !== d.revisionId) return ''
+    if (requested.action === 'edit' && o.manage && d.status === 'Draft') return 'edit'
+    if (requested.action === 'copy' && o.manage) return 'copy'
+    if (requested.action === 'convert' && o.convert && d.status === 'Accepted') return 'confirm-conversion'
+    return ''
+  }),
     [busy, wait] = useState(false),
     [error, fail] = useState('')
   const navigate = useNavigate()

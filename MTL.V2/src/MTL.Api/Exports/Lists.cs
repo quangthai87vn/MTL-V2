@@ -16,13 +16,14 @@ public sealed record ExportRequest(string Kind, string Scope, bool Details, Dict
 {
     internal string Label => Kind switch
     {
+        "quotes" => "BaoGia",
         "products" => "SanPham",
         "trade" => "ThuHang",
         "sales" => "BanHang",
         "repair" => "SuaChua",
         _ => "HoaDon"
     };
-    internal bool Valid => Kind is "products" or "trade" or "sales" or "repair" or "both"
+    internal bool Valid => Kind is "products" or "trade" or "sales" or "repair" or "both" or "quotes"
         && Filters is { Count: <= 40 } && Filters.All(k => k.Value is { Length: <= 500 })
         && (Scope == "filtered" || Scope == "all" && Confirm || Scope == "selected" && Ids is { Length: > 0 and <= 5000 });
 }
@@ -57,7 +58,23 @@ internal sealed class Lists(IServiceProvider services, AppDbContext db, IHttpCon
             int count = 0;
             for (int page = 1; page == 1 || book != null && (page - 1) * batch < count; page++)
             {
-                if (kind == "products")
+                if (kind == "quotes")
+                {
+                    var ctl = Controller<SalesController>();
+                    decimal? Amount(string key) => F(key) is { Length: > 0 } n
+                        ? decimal.Parse(n, System.Globalization.CultureInfo.InvariantCulture) : null;
+                    var filter = new QuoteFilter(F("search"), F("status"),
+                        F("until") is { Length: > 0 } day ? DateOnly.ParseExact(day, "yyyy-MM-dd") : null,
+                        G("owner"), G("customer"), from, to, Amount("min"), Amount("max"),
+                        F("converted") is { Length: > 0 } flag ? bool.Parse(flag) : null, F("sort"), F("asc") == "true");
+                    var query = ctl.QuoteRows(filter, access.Invoice, access.Phone);
+                    if (ids.Length > 0) query = query.Where(x => ids.Contains(x.Id));
+                    if (page == 1) count = await query.CountAsync(ct);
+                    if (book == null) break;
+                    var rows = await SalesController.OrderQuotes(query, filter).Skip((page - 1) * batch).Take(batch).ToListAsync(ct);
+                    await Quotes(book, detail, rows, ct);
+                }
+                else if (kind == "products")
                 {
                     var ctl = Controller<ProductsController>();
                     ctl.ExportIds = ids;
@@ -229,5 +246,32 @@ internal sealed class Lists(IServiceProvider services, AppDbContext db, IHttpCon
             && x.Status != PaymentStatus.Reversed && x.Status != PaymentStatus.Failed);
         await foreach (var x in refunds.AsAsyncEnumerable().WithCancellation(ct))
             money.Row(numbers[x.Invoice!.Value], x.EffectiveAtUtc, "Hoàn", x.Name, -x.Amount, x.Id);
+    }
+
+    private async Task Quotes(Workbook book, Workbook? detail, List<QuoteRow> rows, CancellationToken ct)
+    {
+        var sheet = book.Tab("Tổng hợp báo giá", "Mã báo giá|Phiên bản|Ngày lập|Khách hàng|Số điện thoại|Công ty|Trạng thái|Ngày hết hạn|Tổng tiền hàng|Giảm giá|Tổng báo giá|Người phụ trách|Hóa đơn liên kết");
+        var lines = detail?.Tab("Chi tiết báo giá", "Mã báo giá|SKU|Sản phẩm|Cấu hình|Bảo hành|Đơn vị|Số lượng|Đơn giá|Giảm giá|Thành tiền");
+        var keys = rows.Select(r => r.Revision).ToArray();
+        // Avoid loading published PDFs or logos when reading the immutable line items.
+        var forms = await db.QuoteVersions.Where(v => keys.Contains(v.Id)).Select(v => new { v.Id, v.Snapshot })
+            .ToDictionaryAsync(v => v.Id, v => System.Text.Json.JsonSerializer.Deserialize<Quoted>(v.Snapshot)!.Form, ct);
+        foreach (var row in rows)
+        {
+            var form = forms[row.Revision];
+            var gross = form.Lines.Sum(l => l.Quantity * l.Price);
+            var status = row.Status switch {
+                "Draft" => "Nháp", "Issued" => "Phát hành", "Sent" => "Đã gửi", "Accepted" => "Đã chốt",
+                "Converted" => "Đã chuyển", "Expired" => "Hết hạn", "Rejected" => "Từ chối", "Cancelled" => "Đã hủy", _ => row.Status };
+            // The existing wizard uses one buyer/company title and an optional contact.
+            var business = !string.IsNullOrWhiteSpace(form.Contact) || !string.IsNullOrWhiteSpace(form.TaxCode)
+                || row.Customer.StartsWith("Công ty ", StringComparison.OrdinalIgnoreCase);
+            sheet.Row(row.Number, row.Version, row.Issued, string.IsNullOrWhiteSpace(form.Contact) ? row.Customer : form.Contact,
+                row.Phone, business ? row.Customer : null, status, row.Until, gross, gross - row.Total, row.Total, row.Agent, row.Invoice);
+            if (lines == null) continue;
+            foreach (var l in form.Lines)
+                lines.Row(row.Number, l.Sku, l.Name, l.Configuration, l.Warranty, l.Unit, l.Quantity, l.Price,
+                    l.Discount, SalePricing.LineNet(l.Quantity, l.Price, l.Discount));
+        }
     }
 }

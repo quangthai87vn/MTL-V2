@@ -252,7 +252,7 @@ async function exercise(engine) {
           )
           await click('Lưu nháp')
           const id = (await (await saved).json()).id
-          await p.locator('button.q-grid').first().waitFor()
+          await p.locator('.quote-list-row').first().waitFor()
           await p.goto(prefix + '/sales/quotes?id=' + id)
           await p.waitForSelector('.q-paper canvas')
           const more = () =>

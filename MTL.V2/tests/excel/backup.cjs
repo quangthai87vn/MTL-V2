@@ -58,14 +58,20 @@ try{
     const job=initial.items.find(x=>x.source==='Auto'&&x.status==='ready')
     assert.ok(job)
     const link=base+'/api/backups/'+job.id+'/download'
-    const file=await api.post(link,{headers:await token(),form:{password}})
+    const authorize='backups/'+job.id+'/authorize-download'
+    const {ticket}=await auth(authorize,{password})
+    assert.equal((await api.post(link,{form:{ticket}})).status(),400)
+    const file=await api.post(link,{headers:await token(),form:{ticket}})
+    assert.equal((await api.post(link,{headers:await token(),form:{ticket}})).status(),403)
+    assert.equal(require('node:crypto').createHash('sha256').update(await file.body()).digest('hex'),job.sha)
+    assert.equal((await file.body()).length,job.bytes)
     assert.equal(file.status(),200)
     assert.match(file.headers()['cache-control'],/no-store/)
     assert.match(file.headers()['content-disposition'],/attachment/)
     fs.writeFileSync(dir+'/download.mtlb',await file.body())
     fs.writeFileSync(dir+'/digest',job.sha)
     await auth('backups/schedule',{password,schedule:{...initial.config,enabled:false}})
-    assert.equal((await api.post(link,{headers:await token(),form:{password:'invalid'}})).status(),403)
+    assert.equal((await post(authorize,{password:'invalid'})).status(),403)
     console.log('PASS protected download')
   }
 }finally{await b.close()}

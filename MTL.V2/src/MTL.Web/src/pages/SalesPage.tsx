@@ -1,3 +1,4 @@
+import { ListPagination } from '../components/ListPagination'
 import { ExcelButton } from '../components/Excel'
 import { dialHref } from '../mobile/dial'
 import { useQuoteOptions } from '../lib/quoteOptions'
@@ -24,8 +25,6 @@ import {
   Banknote,
   CalendarClock,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   CircleDollarSign,
   Clock3,
   CreditCard,
@@ -343,9 +342,7 @@ export function SalesPage() {
     groups.waitingMachines && groups.waitingMachines+' chờ nhận'
   ].filter(Boolean).join(' · ')
   const total = invoices?.total ?? 0
-  const pageCount = Math.max(1, Math.ceil(total / pageSize))
-  const firstItem = total === 0 ? 0 : (page - 1) * pageSize + 1
-  const lastItem = Math.min(page * pageSize, total)
+
   const filters = [
     {value: phone ? range : '', label: range === 'custom' ? [from,to].filter(Boolean).join(' – ') || 'Tùy chọn' : invoiceRanges[range],
       clear: () => { setRange(''); setFrom(''); setTo('') }},
@@ -697,17 +694,7 @@ export function SalesPage() {
         <span>Đã thu <b className="invoice-money">{currency.format(totals.paidAmount)}</b></span>
         <span>Còn nợ <b className="invoice-money">{currency.format(totals.outstandingAmount)}</b></span>
       </div>}
-      <div className="pagination-bar" style={{ visibility: invoices ? undefined : 'hidden' }}>
-        <div className="pagination-summary">
-          <span>Hiển thị <strong>{firstItem}–{lastItem}</strong> trên <strong>{total.toLocaleString('vi-VN')}</strong></span>
-          <label><span>Mỗi trang</span><select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1) }}><option value={25}>25</option><option value={50}>50</option><option value={100}>100</option></select></label>
-        </div>
-        <nav className="pagination" aria-label="Phân trang hóa đơn">
-          <button onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1} aria-label="Trang trước"><ChevronLeft size={18} /></button>
-          {paginationItems(page, pageCount).map((item, index) => item === '…' ? <span key={`ellipsis-${index}`}>…</span> : <button key={item} className={item === page ? 'is-active' : ''} onClick={() => setPage(item)} aria-current={item === page ? 'page' : undefined}>{item}</button>)}
-          <button onClick={() => setPage((value) => Math.min(pageCount, value + 1))} disabled={page >= pageCount} aria-label="Trang sau"><ChevronRight size={18} /></button>
-        </nav>
-      </div>
+      <ListPagination page={page} pageSize={pageSize} total={total} setPage={setPage} setPageSize={setPageSize} visible={!!invoices} label="Phân trang hóa đơn"/>
     </section>
 
     {preview && <InvoicePreview id={preview.id} close={() => setPreview(null)} actions={details => {
@@ -893,14 +880,6 @@ function InvoiceSources({id}: {id: string}) {
   if (!details.data) return <p>Đang tải lịch sử thanh toán…</p>
   return <PaymentHistory payments={details.data.payments}/>
 }
-
-function paginationItems(current: number, total: number): Array<number | '…'> {
-  if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1)
-  if (current <= 4) return [1, 2, 3, 4, 5, '…', total]
-  if (current >= total - 3) return [1, '…', total - 4, total - 3, total - 2, total - 1, total]
-  return [1, '…', current - 1, current, current + 1, '…', total]
-}
-
 
 type InvoiceEvent={occurredAtUtc:string;action:string;actor:string;subject:string;changesJson?:string}
 const fieldLabels:Record<string,string>={

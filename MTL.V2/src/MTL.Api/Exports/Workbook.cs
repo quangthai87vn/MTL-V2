@@ -49,6 +49,8 @@ internal sealed class Workbook(string root) : IDisposable
             foreach (var value in values)
             {
                 if (value == null) writer.Write("<c/>");
+                else if (value is DateOnly day)
+                    writer.Write(FormattableString.Invariant($"<c s=\"4\"><v>{day.ToDateTime(TimeOnly.MinValue).ToOADate()}</v></c>"));
                 else if (value is DateTimeOffset date)
                     writer.Write(FormattableString.Invariant($"<c s=\"2\"><v>{date.ToOffset(TimeSpan.FromHours(7)).DateTime.ToOADate()}</v></c>"));
                 else if (value is decimal or long or int)
@@ -102,11 +104,11 @@ internal sealed class Workbook(string root) : IDisposable
         Put("xl/_rels/workbook.xml.rels", links + "</Relationships>");
         Put("xl/styles.xml", $"""
             <styleSheet xmlns="{Ns}">
-            <numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>
+            <numFmts count="2"><numFmt numFmtId="165" formatCode="dd/mm/yyyy"/><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/></numFmts>
             <fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts>
             <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF17304C"/><bgColor indexed="64"/></patternFill></fill></fills>
             <borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-            <cellXfs count="4"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf xfId="0" numFmtId="164" applyNumberFormat="1"/><xf xfId="0" numFmtId="3" applyNumberFormat="1"/></cellXfs>
+            <cellXfs count="5"><xf xfId="0"/><xf xfId="0" fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf xfId="0" numFmtId="164" applyNumberFormat="1"/><xf xfId="0" numFmtId="3" applyNumberFormat="1"/><xf xfId="0" numFmtId="165" applyNumberFormat="1"/></cellXfs>
             <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>
             """);
     }

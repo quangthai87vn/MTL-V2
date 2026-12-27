@@ -40,3 +40,8 @@ export function quoteAvailability(
     ? 'Khả dụng ' + item.availableQuantity
     : 'Cần xác nhận hàng'
 }
+
+export const quoteLabels: Record<string, string> = {
+  Draft:'Nháp', Issued:'Phát hành', Sent:'Đã gửi', Accepted:'Đã chốt', Converted:'Đã chuyển',
+  Expired:'Hết hạn', Rejected:'Từ chối', Cancelled:'Đã hủy',
+}

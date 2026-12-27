@@ -2,18 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Ellipsis, FileSpreadsheet, X } from 'lucide-react'
+import { quoteLabels } from '../lib/quoteOptions'
 import { api } from '../lib/api'
 import { useAuth } from '../auth/AuthProvider'
 import { usePhoneLayout } from '../mobile/layout'
 import './excel.css'
 
-const kinds = { products: 'Sản phẩm', trade: 'Thu hàng', sales: 'Bán hàng', repair: 'Sửa chữa', both: 'Bán hàng và sửa chữa · 2 sheet riêng' }
+const kinds = { quotes: 'Báo giá', products: 'Sản phẩm', trade: 'Thu hàng', sales: 'Bán hàng', repair: 'Sửa chữa', both: 'Bán hàng và sửa chữa · 2 sheet riêng' }
 type Kind = keyof typeof kinds
 type Props = { kind: Kind; params: URLSearchParams; selected?: string[]; disabled?: boolean }
 type Job = { id:string; name:string; state:string; count:number }
-const labels:Record<string,string> = { stock:'Kho',search:'Tìm',brand:'Hãng',category:'Danh mục',categoryId:'Mã danh mục',status:'Trạng thái',from:'Từ',to:'Đến',paymentMethod:'Thanh toán',paymentAccountId:'Nguồn tiền',sort:'Sắp xếp',serviceTypeId:'Dịch vụ',createdByUserId:'Người lập',syncState:'Đồng bộ',outstandingOnly:'Còn nợ',debtStatus:'Công nợ',quick:'Lọc nhanh',saleMode:'Hình thức',repairProgress:'Tiến độ',recordView:'Phạm vi',paymentStatus:'Thanh toán',salesOrderStatus:'Giao hàng',warning:'Cảnh báo',exactSku:'SKU' }
+const labels:Record<string,string> = { until:'Hạn đến',owner:'Phụ trách',min:'Tối thiểu',max:'Tối đa',converted:'Đã chuyển',customer:'Khách hàng',asc:'Tăng dần',stock:'Kho',search:'Tìm',brand:'Hãng',category:'Danh mục',categoryId:'Mã danh mục',status:'Trạng thái',from:'Từ',to:'Đến',paymentMethod:'Thanh toán',paymentAccountId:'Nguồn tiền',sort:'Sắp xếp',serviceTypeId:'Dịch vụ',createdByUserId:'Người lập',syncState:'Đồng bộ',outstandingOnly:'Còn nợ',debtStatus:'Công nợ',quick:'Lọc nhanh',saleMode:'Hình thức',repairProgress:'Tiến độ',recordView:'Phạm vi',paymentStatus:'Thanh toán',salesOrderStatus:'Giao hàng',warning:'Cảnh báo',exactSku:'SKU' }
 
-const display:Record<string,string>={InProgress:'Đang xử lý',Completed:'Đã hoàn tất',Cancelled:'Đã hủy',in_stock:'Còn hàng',out_of_stock:'Hết hàng',newest:'Mới nhất',oldest:'Cũ nhất',date:'Ngày lập',active:'Đang hoạt động',true:'Có',price_desc:'Giá giảm dần',price_asc:'Giá tăng dần',stock_desc:'Tồn giảm dần',BankTransfer:'Chuyển khoản',Cash:'Tiền mặt'}
+const display:Record<string,string>={...quoteLabels,updated:'Cập nhật',issued:'Ngày lập',until:'Hạn',total:'Tổng tiền',false:'Không',InProgress:'Đang xử lý',Completed:'Đã hoàn tất',Cancelled:'Đã hủy',in_stock:'Còn hàng',out_of_stock:'Hết hàng',newest:'Mới nhất',oldest:'Cũ nhất',date:'Ngày lập',active:'Đang hoạt động',true:'Có',price_desc:'Giá giảm dần',price_asc:'Giá tăng dần',stock_desc:'Tồn giảm dần',BankTransfer:'Chuyển khoản',Cash:'Tiền mặt'}
 
 export function ExcelButton(props: Props) {
   const phone = usePhoneLayout()
@@ -51,7 +52,7 @@ function ExportDialog({kind,params,selected=[],menu,next,close}:Props & {menu:bo
       client.setQueryData<Job[]>(['excel-jobs',user?.id],old=>[info,...(old??[]).filter(x=>x.id!==info.id)])
       close()
     }})
-  const summary=Object.entries(filters).filter(([,v])=>!['all','false',''].includes(v)).map(([k,v])=>(labels[k]||k)+' · '+(display[v]||v)).join('  /  ')
+  const summary=Object.entries(filters).filter(([k,v])=>!['all',''].includes(v)&&(k==='converted'||v!=='false')).map(([k,v])=>(labels[k]||k)+' · '+(display[v]||v)).join('  /  ')
   const error=pre.error||job.error
   return <dialog className="excel-dialog" ref={ref} onCancel={close} aria-label="Xuất Excel">
     <header><strong>{menu?'Thao tác danh sách':'Xuất Excel'}</strong><button className="icon-button" aria-label="Đóng" onClick={close}><X size={19}/></button></header>

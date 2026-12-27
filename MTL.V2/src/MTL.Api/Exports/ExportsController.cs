@@ -6,7 +6,7 @@ using MTL.Infrastructure.Identity;
 
 namespace MTL.Api.Exports;
 
-internal sealed record Access(Guid User, Guid Company, bool Phone, bool Cost, bool Serial, bool Admin)
+internal sealed record Access(Guid User, Guid Company, bool Phone, bool Cost, bool Serial, bool Admin, bool Invoice = false)
 {
     public static async Task<Access?> Read(IServiceProvider services, Guid id, Guid company, string kind)
     {
@@ -16,9 +16,10 @@ internal sealed record Access(Guid User, Guid Company, bool Phone, bool Cost, bo
             await users.IsLockedOutAsync(person)) return null;
         var principal = await services.GetRequiredService<IUserClaimsPrincipalFactory<ApplicationUser>>().CreateAsync(person);
         bool Can(string permission) => principal.HasClaim("permission", permission);
-        if (!Can(kind switch { "products" => Permissions.ProductsRead, "trade" => Permissions.TradeInsRead, _ => Permissions.SalesRead })) return null;
+        if (kind == "quotes" && !services.GetRequiredService<IConfiguration>().GetValue<bool>("Quotes:Enabled")) return null;
+        if (!Can(kind switch { "quotes" => Permissions.QuotesRead, "products" => Permissions.ProductsRead, "trade" => Permissions.TradeInsRead, _ => Permissions.SalesRead })) return null;
         return new(id, company, Can(Permissions.CustomersRead), Can(Permissions.FinanceRead) && Can(Permissions.ProductsManage),
-            Can(Permissions.InventoryRead), principal.IsInRole(SystemRoles.Administrator));
+            Can(Permissions.InventoryRead), principal.IsInRole(SystemRoles.Administrator), kind == "quotes" && Can(Permissions.SalesRead));
     }
 }
 

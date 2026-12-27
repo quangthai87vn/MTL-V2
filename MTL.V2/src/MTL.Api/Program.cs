@@ -70,6 +70,11 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.SlidingExpiration = true;
     options.Events = new CookieAuthenticationEvents
     {
+        OnSigningIn = context =>
+        {
+            context.Properties.Items.TryAdd("mtl.session", Guid.NewGuid().ToString("N"));
+            return Task.CompletedTask;
+        },
         OnRedirectToLogin = context =>
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -92,6 +97,7 @@ builder.Services.AddAntiforgery(options =>
     options.Cookie.SecurePolicy = cookieSecurePolicy;
 });
 
+builder.Services.AddSingleton(new MTL.Api.Controllers.BackupTickets(TimeProvider.System));
 builder.Services.AddHttpClient("Backup", c=>c.Timeout=TimeSpan.FromMinutes(5))
     .ConfigurePrimaryHttpMessageHandler(()=>new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false, UseProxy=false })
     .RedactLoggedHeaders(["X-Backup"]);
@@ -154,6 +160,19 @@ if (!app.Environment.IsDevelopment())
 
 app.UseExceptionHandler();
 app.UseRateLimiter();
+app.UseWhen(ctx => ctx.Request.Path.StartsWithSegments("/api/backups"), branch =>
+    branch.UseStatusCodePages(async page =>
+    {
+        var response = page.HttpContext.Response;
+        response.Headers.CacheControl = "no-store";
+        var message = response.StatusCode switch
+        {
+            401 or 400 => "BACKUP_SESSION_EXPIRED · Tải lại trang và đăng nhập lại.",
+            403 => "BACKUP_FORBIDDEN · Tài khoản không đủ quyền.",
+            _ => "BACKUP_DOWNLOAD_FAILED · Yêu cầu không hoàn tất."
+        };
+        await response.WriteAsJsonAsync(new { message });
+    }));
 app.UseAuthentication();
 app.Use(async (context, next) =>
 {

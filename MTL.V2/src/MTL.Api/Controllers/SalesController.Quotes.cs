@@ -94,34 +94,6 @@ public sealed partial class SalesController
         today = Today, until = Today.AddDays(Math.Clamp(QuoteSettings.GetValue("Quotes:Days", 7), 1, 365) - 1)
     });
 
-    [Authorize(Policy = Permissions.QuotesRead), HttpGet("/api/quotes")]
-    public async Task<IActionResult> QuoteList(CancellationToken ct, string? search = null, string? status = null,
-        DateOnly? until = null, Guid? owner = null, Guid? customer = null, int page = 1)
-    {
-        if (!QuotesOn) return Forbid();
-        var day = Today;
-        var rows = from q in db.Quotes.AsNoTracking()
-                   join v in db.QuoteVersions on q.Current equals v.Id
-                   select new { q.Id, q.Number, q.Owner, q.Agent, q.CustomerId, q.Updated, v.Version, v.Customer, v.Phone,
-                       v.Items, v.Issued, v.Until, v.Total,
-                       Status = v.Until < day && q.Status != "Converted" && q.Status != "Rejected" && q.Status != "Cancelled"
-                           ? "Expired" : q.Status };
-        if (customer != null) rows = rows.Where(r => r.CustomerId == customer);
-        if (owner != null) rows = rows.Where(r => r.Owner == owner);
-        if (until != null) rows = rows.Where(r => r.Until <= until);
-        if (Clean(search) is string term)
-        {
-            var pattern = $"%{term}%";
-            rows = rows.Where(r => EF.Functions.ILike(r.Number + " " + r.Phone + " " + r.Customer + " " + r.Items, pattern));
-        }
-        var counts = await rows.GroupBy(r => r.Status).Select(g => new { status = g.Key, count = g.Count() }).ToListAsync(ct);
-        if (Clean(status) != null) rows = rows.Where(r => r.Status == status);
-        var items = await rows.OrderByDescending(r => r.Updated).ThenBy(r => r.Id)
-            .Skip((Math.Clamp(page, 1, 1000000) - 1) * 30).Take(30).ToListAsync(ct);
-        var agents = await db.Quotes.Select(q => new { q.Owner, q.Agent }).Distinct().ToListAsync(ct);
-        return Ok(new { counts, items, agents });
-    }
-
     [Authorize(Policy = Permissions.QuotesRead), HttpGet("/api/quotes/{id:guid}")]
     public async Task<IActionResult> QuoteDetails(Guid id, CancellationToken ct, Guid? revision = null)
     {

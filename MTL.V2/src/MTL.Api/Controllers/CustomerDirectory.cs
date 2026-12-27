@@ -13,8 +13,8 @@ internal static class CustomerDirectory
 {
     private const string Accents = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ";
     private const string Marks = "\u0300\u0301\u0303\u0309\u0323\u0302\u0306\u031b";
-    private static readonly string From = Accents + Accents.ToUpperInvariant() + Marks;
-    private static readonly string To = Fold(Accents + Accents);
+    internal static readonly string From = Accents + Accents.ToUpperInvariant() + Marks;
+    internal static readonly string To = Fold(Accents + Accents);
 
     internal sealed class Match
     {
@@ -22,7 +22,7 @@ internal static class CustomerDirectory
         public int Rank { get; init; }
     }
 
-    private static string Fold(string text) => Regex.Replace(
+    internal static string Fold(string text) => Regex.Replace(
         string.Concat(text.Normalize(NormalizationForm.FormD).ToLowerInvariant().Replace('đ','d')
             .Where(ch => CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)), @"\s+", " ").Trim();
 
