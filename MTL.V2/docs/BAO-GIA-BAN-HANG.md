@@ -20,6 +20,12 @@ Migration 20261222150000_SalesQuotes bổ sung Quotes, QuoteVersions, QuoteEvent
 
 Bản V2 giữ nguyên schema và cờ tính năng hiện có. Cờ IsWalkIn và thông tin người lập, địa chỉ, email bên bán nằm trong JSONB. Mặc định bản cũ là báo giá đích danh. Bản phát hành tiếp tục dùng nguyên dữ liệu PDF đã lưu. Bộ dựng A4 thử ba bố cục theo chiều cao thực trước khi tách trang.
 
+### Xóa và khôi phục
+
+- Người có quyền xem và quản lý báo giá chọn **⋯ → Xóa báo giá** trong danh sách hoặc **Thêm → Xóa báo giá** trên bản mới nhất. Kiểm tra mã, khách và số tiền trước khi xác nhận. Muốn ghi nhận khách từ chối hoặc hủy giao dịch, dùng trạng thái tương ứng để phiếu vẫn có trong danh sách.
+- **Thùng rác → Khôi phục** trả lại đúng mã, phiên bản và trạng thái trước khi xóa. Hạn báo giá vẫn tính theo ngày ban đầu. Báo giá đã chuyển thành hóa đơn không thể xóa, kể cả khi hóa đơn đã hủy.
+- API dùng POST `/api/quotes/{id}/status/Deleted` và `/api/quotes/{id}/status/Restored` với `revisionId` và `token`. Cả hai thao tác khóa dòng, đổi token, ghi nhân viên và thời điểm vào lịch sử. Danh sách mặc định, số liệu, Excel, PDF và chuyển hóa đơn loại trừ báo giá trong thùng rác. Mã đã cấp không dùng lại. Không cần migration.
+
 ## Q2 · Chuyển bán
 
 Với báo giá khách lẻ, chọn khách thật hoặc chủ động thêm hồ sơ trong màn hình chuyển. Cần có tên và số điện thoại hợp lệ. API so sánh tên, số và thời điểm cập nhật với hồ sơ đã khóa trong công ty. Nếu có thay đổi, chọn lại trước khi xác nhận. Hồ sơ được gắn lên hóa đơn, bản báo giá gốc vẫn là khách lẻ.

@@ -1,4 +1,5 @@
 import { QuoteList } from './QuoteList'
+import { QuoteTrashDialog } from './QuoteTrashDialog'
 import { createPortal } from 'react-dom'
 import { CustomerPicker } from '../components/CustomerPicker'
 import { useWizardBack } from '../mobile/useWizardBack'
@@ -10,6 +11,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   X,
+  Trash2,
   Printer,
   Download,
   Share2,
@@ -62,6 +64,8 @@ const labels: Record<string, string> = {
   Share: 'Chia sẻ',
   Download: 'Tải PDF',
   Price: 'Duyệt giá',
+  Deleted: 'Đã xóa',
+  Restored: 'Đã khôi phục',
 }
 const root = '/sales/quotes'
 const url = '/api/quotes'
@@ -126,6 +130,7 @@ export function QuotesPage() {
     queryFn: () => api.get<Detail>(url + '/' + id + (revision ? '?revision=' + revision : '')),
     staleTime: 0,
     refetchOnWindowFocus: false,
+    retry: false,
   })
   if (options.data?.enabled && !id && !(p.has('new') && options.data.manage))
     return <QuoteList o={options.data} customer={p.get('customer') || ''} />
@@ -137,7 +142,7 @@ export function QuotesPage() {
           <Link to="/sales">Hóa đơn</Link>
         </p>
       ) : id ? (
-        result.data ? (
+        result.data && !result.isError ? (
           <Viewer key={location.key + result.data.token} d={result.data} o={options.data} />
         ) : (
           <p>
@@ -163,6 +168,7 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
     return ''
   }),
     [busy, wait] = useState(false),
+    [deleting, setDeleting] = useState(false),
     [error, fail] = useState('')
   const navigate = useNavigate()
   const client = useQueryClient()
@@ -317,6 +323,10 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
                   <button onClick={() => change('Rejected')}>Khách từ chối</button>
                 )}
                 {active && <button onClick={() => change('Cancelled')}>Hủy báo giá</button>}
+                {current && d.status !== 'Converted' && !d.invoiceId &&
+                  <button className="quote-delete" onClick={() => setDeleting(true)}>
+                    <Trash2 size={17} /> Xóa báo giá
+                  </button>}
               </details>
             </fieldset>
           )}
@@ -357,6 +367,15 @@ function Viewer({ o, d }: { o: QuoteOptions; d: Detail }) {
           </div>
         </aside>
       </div>
+      {deleting && <QuoteTrashDialog
+        quote={{ id: d.id, number: d.number, customer: d.data.form.customer ?? '', total: d.data.total,
+          status: d.status, revision: d.revisionId, token: d.token }}
+        close={() => {
+          setDeleting(false)
+          void client.invalidateQueries({ queryKey: ['quote', d.id] })
+        }}
+        done={(message) => navigate(root, { replace: true, state: { quoteNotice: { message, at: Date.now(), deleted: true } } })}
+      />}
       {mode === 'confirm-conversion' && (
         <div className="q-back">
           <section

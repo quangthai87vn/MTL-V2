@@ -532,6 +532,20 @@ body:has(.qw-root) :is(.pwa-header,.pwa-tabs,.pwa-nav) {display:none}
   .quote-browser .sales-table .quote-customer {min-width:110px}
   .quote-browser .quote-items {min-width:110px}
 }
+.quotes button.quote-delete,.quote-actions button.quote-delete {color:var(--red-dark,#b42335)}
+.quote-actions button.quote-delete {border-color:color-mix(in srgb,var(--red) 28%,var(--line))}
+.quote-trash.excel-dialog {max-width:min(440px,calc(100vw - 20px));margin:auto;border-radius:18px}
+.quote-trash section {display:grid;gap:5px;background:var(--canvas);border-radius:12px;padding:14px}
+.quote-trash p {margin:0;line-height:1.5}
+.quote-trash footer {display:flex;gap:10px;flex-wrap:wrap}
+.quote-trash footer button {flex:1 0 auto;min-height:44px}
+.quote-browser button.quote-restore {display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.quote-browser .bill-actions button.quote-restore {display:inline-flex;margin-right:auto}
+.quote-browser .q-status.Deleted {color:var(--muted);background:var(--canvas)}
+.quote-browser .invoice-tabs-quick svg {vertical-align:middle;margin-right:4px}
+.quote-browser [data-status=Deleted] {cursor:default}
+.quote-notice {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:8px 12px;padding:10px 14px;border-radius:10px;background:var(--surface);border:1px solid var(--line);color:var(--ink)}
+.quote-notice button {color:var(--red-dark);font-weight:650;min-height:40px;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
 .quote-tools,.quote-actions>div {display:flex;align-items:center;gap:4px}
 .quote-tools .icon-button {width:30px;min-width:30px;height:32px;padding:0}
 .quote-actions>div {align-items:stretch;flex-direction:column;gap:8px}

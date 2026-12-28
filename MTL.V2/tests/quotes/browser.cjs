@@ -77,6 +77,71 @@ async function exercise(engine) {
         const prefix = base + (mobile ? '/mobile/#' : '')
         const height = width === 360 ? 780 : width === 390 ? 844 : 932
         await p.setViewportSize({ width, height })
+        if (process.argv.includes('--trash')) {
+          const csrf = await (await api.get(base + '/api/auth/csrf')).json()
+          const options = await (await api.get(base + '/api/quotes/options')).json()
+          const response = await api.post(base + '/api/quotes', {
+            headers: { 'X-CSRF-TOKEN': csrf.token },
+            data: {
+              customer: 'Khách thử ' + width, phone: '', until: options.until, discount: 0,
+              lines: [{ service: true, name: 'Vệ sinh laptop', sku: 'DV', unit: 'Lần',
+                warranty: 'Không BH', quantity: 1, price: 150000, discount: 0 }],
+            },
+          })
+          assert.ok(response.ok(), 'Could not create test quote')
+          const q = await response.json()
+          const get = async () => api.get(base + '/api/quotes/' + q.id)
+          const number = (await (await get()).json()).number
+          await p.goto(prefix + '/sales/quotes')
+          const more = button('Thao tác khác ' + number)
+          await more.click()
+          await click('Xóa báo giá ' + number)
+          const confirm = p.getByRole('dialog', { name: 'Xóa báo giá' })
+          await confirm.waitFor()
+          assert((await confirm.innerText()).includes(number))
+          assert(await confirm.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+          await shot(width + '-delete')
+          await click('Quay lại')
+          assert.equal((await get()).status(), 200)
+          if (mobile) {
+            await more.click()
+            await click('Xóa báo giá ' + number)
+          } else {
+            await p.goto(prefix + '/sales/quotes?id=' + q.id)
+            await p.locator('summary').filter({ hasText: /^Thêm$/ }).click()
+            await click('Xóa báo giá')
+          }
+          await confirm.getByRole('button', { name: 'Xóa báo giá' }).click()
+          await p.getByText('Đã chuyển ' + number + ' vào thùng rác.').waitFor()
+          await more.waitFor({state:'detached'})
+          assert.equal((await get()).status(), 404)
+          const tabs = p.getByRole('group', { name: 'Trạng thái báo giá' })
+          if (mobile) await click('Mở thùng rác')
+          else await tabs.getByRole('button', { name: /Thùng rác/ }).click()
+          await button('Khôi phục ' + number).waitFor()
+          const activeTab = tabs.locator('[aria-pressed="true"]')
+          assert((await activeTab.innerText()).includes('Thùng rác'))
+          if (mobile) {
+            const box = await activeTab.boundingBox()
+            assert(box.x >= 0 && box.x + box.width <= width + 1)
+            assert(await button('Khôi phục ' + number).evaluate(el => {
+              const icon = el.querySelector('svg').getBoundingClientRect()
+              const label = document.createRange()
+              label.selectNodeContents(el.lastChild)
+              const bounds = label.getBoundingClientRect()
+              return icon.right <= bounds.left && icon.bottom >= bounds.top && icon.top <= bounds.bottom
+            }), 'Restore icon and text must share one line')
+          }
+          await shot(width + '-trash')
+          await click('Khôi phục ' + number)
+          await click('Khôi phục')
+          await p.getByText('Đã khôi phục báo giá ' + number + '.').waitFor()
+          await tabs.getByRole('button', { name: /Tất cả/ }).click()
+          await more.waitFor()
+          assert.equal((await (await get()).json()).status, 'Draft')
+          console.log('PASS delete, cancel, restore', width)
+          continue
+        }
         const walk = ui.getByRole('checkbox', { name: /KHÁCH LẺ/ })
         await p.goto(prefix + '/sales')
         if (mobile) {
