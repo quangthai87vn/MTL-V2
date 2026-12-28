@@ -103,6 +103,13 @@ async function session(email) {
     fs.writeFileSync(path.join(dir, file + '.xlsx'), await result.body())
     return job.id
   }
+  const extra = await (await post('quotes', {
+    customer: company, phone: '0900123456', until, discount: 0, lines: [{...line, discount: 0, price: 420000}],
+  })).json()
+  const deleted = await post('quotes/' + extra.id + '/status/Deleted', extra)
+  assert.ok(deleted.ok())
+  assert.equal((await list(filters)).total, 27)
+  assert.equal((await list({ ...filters, status: 'Deleted' })).total, 1)
   const id = await workbook(body, 27, 'quotes-filtered')
   await workbook({ ...body, scope: 'selected', ids: selected, details: false }, 2, 'quotes-selected')
   await workbook({ ...body, scope: 'all', confirm: true }, (await list({})).total, 'quotes-all')

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -20,8 +20,10 @@ import {
   Search,
   Send,
   Settings2,
+  Trash2,
   X,
 } from 'lucide-react'
+import { QuoteTrashDialog } from './QuoteTrashDialog'
 import { useAuth } from '../auth/AuthProvider'
 import { ExcelButton } from '../components/Excel'
 import { ListPagination } from '../components/ListPagination'
@@ -55,6 +57,7 @@ type Listing = {
   items: Row[]
   counts: { status: string; count: number; amount: number }[]
   agents: { owner: string; agent: string }[]
+  deletedCount?: number
   total: number
   page: number
   valid: number
@@ -87,7 +90,6 @@ const empty = { from: '', to: '', until: '', owner: '', status: '', min: '', max
 const money = (value: number) => value.toLocaleString('vi-VN') + ' ₫'
 const date = (s: string) => s.split('-').reverse().join('/')
 const root = '/sales/quotes'
-const statuses = { '': 'Tất cả', ...quoteLabels }
 const advanced = { '': 'Tất cả', true: 'Đã chuyển', false: 'Chưa chuyển' }
 const metrics = [
   ['', 'Tổng báo giá', FileText],
@@ -124,6 +126,20 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
   const [search, setSearch] = useState('')
   const term = useDebouncedSearch(search.trim())
   const [filter, setFilter] = useState(empty)
+  const trash = filter.status === 'Deleted'
+  const statuses = { '': 'Tất cả', ...quoteLabels, ...(o.manage ? { Deleted: 'Thùng rác' } : {}) }
+  const tabs = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (phone) tabs.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [phone, filter.status])
+  const [target, setTarget] = useState<Row>()
+  const location = useLocation()
+  const [notice, notify] = useState<{ message: string; deleted: boolean; at: number } | undefined>(location.state?.quoteNotice)
+  useEffect(() => {
+    if (!notice) return
+    const id = window.setTimeout(() => notify(undefined), Math.max(0, notice.at + 7000 - Date.now()))
+    return () => window.clearTimeout(id)
+  }, [notice])
   const [sort, setSort] = useState('updated')
   const [asc, setAsc] = useState(false)
   const [page, go] = useState(1)
@@ -169,7 +185,10 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
   const waiting = query.isFetching || term !== search.trim()
   const active = Object.values(filter).filter(Boolean).length + Number(!!customer)
   const all = data?.counts.reduce((n, c) => n + c.count, 0) ?? 0
-  const count = (key: string) => (key ? (data?.counts.find((c) => c.status === key)?.count ?? 0) : all)
+  const count = (key: string) => {
+    if (key === 'Deleted') return data?.deletedCount ?? 0
+    return key ? (data?.counts.find((c) => c.status === key)?.count ?? 0) : all
+  }
   const value = (key: string) =>
     data?.counts.reduce(
       (n, c) =>
@@ -180,6 +199,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
       0,
     ) ?? 0
   const change = (key: keyof typeof empty, v: string) => {
+    if (key === 'status' && (trash || v === 'Deleted')) select([])
     setFilter({ ...filter, [key]: v })
     go(1)
   }
@@ -225,13 +245,13 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
       .catch(() => warn('Không ghi được lịch sử yêu cầu in.'))
   }
   const operation = (r: Row, full = false) => {
-    function button(title: string, icon: ReactNode, onClick: () => void) {
+    function button(title: string, icon: ReactNode, onClick: () => void, danger = false) {
       return (
         <button
           type="button"
           title={title}
           aria-label={title + ' ' + r.number}
-          className={full ? 'secondary-button' : 'icon-button'}
+          className={(full ? 'secondary-button' : 'icon-button') + (danger ? ' quote-delete' : '')}
           onClick={() => {
             open(undefined)
             onClick()
@@ -242,6 +262,10 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
         </button>
       )
     }
+    if (r.status === 'Deleted') return o.manage && (
+      <button className="secondary-button quote-restore" aria-label={'Khôi phục ' + r.number}
+        onClick={() => setTarget(r)}><RotateCcw size={16} /> Khôi phục</button>
+    )
     return (
       <>
         {full && button('Xem chi tiết', <Eye size={17} />, () => view(r))}
@@ -251,6 +275,8 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
           button('Chuyển thành hóa đơn', <ReceiptText size={17} />, () => view(r, 'convert'))}
         {button('In báo giá', <Printer size={17} />, () => print(r))}
         {full && o.manage && button('Nhân bản', <Copy size={17} />, () => view(r, 'copy'))}
+        {full && o.manage && r.status !== 'Converted' && !r.invoiceId &&
+          button('Xóa báo giá', <Trash2 size={17} />, () => setTarget(r), true)}
         {full && r.invoiceId && (
           <Link className="secondary-button" to={'/sales?detail=' + r.invoiceId}>
             Mở {r.invoice}
@@ -260,7 +286,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
       </>
     )
   }
-  const badge = (r: Row) => <span className={'q-status ' + r.status}>{quoteLabels[r.status]}</span>
+  const badge = (r: Row) => <span className={'q-status ' + r.status}>{r.status === 'Deleted' ? 'Đã xóa' : quoteLabels[r.status]}</span>
   const contact = (r: Row) => (
     <>
       <strong>{r.customer}</strong>
@@ -313,7 +339,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
     </button>
   )
   const placeholder = 'Mã báo giá, tên, SĐT, công ty, sản phẩm, SKU…'
-  const excel = (
+  const excel = !trash && (
     <ExcelButton
       kind="quotes"
       params={params}
@@ -328,7 +354,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
     </div>
   ) : data && !data.items.length ? (
     <div className="bill-empty">
-      Chưa có báo giá phù hợp.
+      {trash && !search && active === 1 ? 'Thùng rác trống.' : 'Chưa có báo giá phù hợp.'}
       {(search || active > 0) && (
         <button className="secondary-button" onClick={reset}>
           Xóa bộ lọc
@@ -377,6 +403,13 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
           </>
         }
       />
+      {notice && <div role="status" className="quote-notice">
+        <span>{notice.message}</span>
+        {o.manage && notice.deleted && !trash && <button type="button" onClick={() => {
+          change('status', 'Deleted')
+          notify(undefined)
+        }}>Mở thùng rác</button>}
+      </div>}
       {error && (
         <div className="form-alert" role="alert">
           {error} {query.error && <button onClick={() => void query.refetch()}>Thử lại</button>}
@@ -404,10 +437,10 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
         }
       >
         <div className="invoice-tabs-quick">
-          <div role="group" aria-label="Trạng thái báo giá">
+          <div ref={tabs} role="group" aria-label="Trạng thái báo giá">
             {Object.entries(statuses).map(([key, title]) => (
               <button key={key} aria-pressed={filter.status === key} onClick={() => change('status', key)}>
-                {title} <small>{data ? count(key) : '…'}</small>
+                {key === 'Deleted' && <Trash2 size={15} aria-hidden="true" />}{title} <small>{data ? count(key) : '…'}</small>
               </button>
             ))}
           </div>
@@ -451,7 +484,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
             </span>
           </div>
         )}
-        {selected.length > 0 && (
+        {!trash && selected.length > 0 && (
           <div className="applied-filters">
             <button onClick={() => select([])}>
               Đã chọn {selected.length} · Bỏ chọn <X size={14} />
@@ -563,13 +596,13 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
                   <b>{money(r.total)}</b>
                 </footer>
                 <div className="bill-actions">
-                  {check(r)}
+                  {trash ? operation(r) : check(r)}
                   {r.invoiceId ? cell('invoice', r) : expiry(r)}
-                  <button aria-label={'Thao tác khác ' + r.number} onClick={() => open(r)}>
+                  {!trash && <button aria-label={'Thao tác khác ' + r.number} onClick={() => open(r)}>
                     <Ellipsis size={20} />
-                  </button>
+                  </button>}
                 </div>
-                <button className="bill-open" aria-label={'Xem ' + r.number} onClick={() => view(r)} />
+                {!trash && <button className="bill-open" aria-label={'Xem ' + r.number} onClick={() => view(r)} />}
               </article>
             ))}
           </div>
@@ -585,7 +618,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
               <thead>
                 <tr>
                   <th className="sales-actions-column">
-                    <input
+                    {!trash && <input
                       type="checkbox"
                       aria-label="Chọn trang"
                       checked={checked}
@@ -597,7 +630,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
                             : [...new Set([...selected, ...ids])],
                         )
                       }
-                    />{' '}
+                    />}{' '}
                     Thao tác
                   </th>
                   <th className="ic-number">{sortHeading('number', 'Mã báo giá')}</th>
@@ -624,20 +657,20 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
                     className="sales-invoice-row quote-list-row"
                     data-status={r.status}
                     onClick={(e) => {
-                      if (!(e.target as Element).closest('button,a,input,label')) view(r)
+                      if (!trash && !(e.target as Element).closest('button,a,input,label')) view(r)
                     }}
                   >
                     <td className="sales-actions-column">
                       <div className="quote-tools">
-                        {check(r)}
+                        {!trash && check(r)}
                         {operation(r)}
                       </div>
                     </td>
                     <td className="ic-number">
-                      <button className="ic-link" onClick={() => view(r)}>
+                      {trash ? <strong>{r.number}</strong> : <button className="ic-link" onClick={() => view(r)}>
                         <FileText size={15} />
                         {r.number}
-                      </button>
+                      </button>}
                       <small>
                         {date(r.issued)} · V{r.version}
                       </small>
@@ -653,7 +686,7 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
             </table>
           </div>
         )}
-        {data && (
+        {data && !trash && (
           <div className="invoice-sums" aria-label="Tổng toàn bộ kết quả lọc" role="group">
             <span>
               Kết quả <b>{data.total} báo giá</b>
@@ -688,6 +721,15 @@ export function QuoteList({ o, customer }: { o: QuoteOptions; customer: string }
           </Actions>
         )}
       </section>
+      {target && <QuoteTrashDialog quote={target} close={() => {
+        setTarget(undefined)
+        void query.refetch()
+      }} done={(message) => {
+        select((old) => old.filter((id) => id !== target.id))
+        setTarget(undefined)
+        warn('')
+        notify({ message, at: Date.now(), deleted: target.status !== 'Deleted' })
+      }} />}
     </>
   )
 }

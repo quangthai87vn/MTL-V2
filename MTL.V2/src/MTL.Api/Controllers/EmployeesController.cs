@@ -314,7 +314,7 @@ internal static class PermissionLabels
         new(Permissions.ProductsManage, "Sản phẩm", "Thêm, sửa và xóa sản phẩm"),
         new(Permissions.WooCommerceManage, "Sản phẩm", "Quản lý đồng bộ WooCommerce"),
         new(Permissions.QuotesRead, "Báo giá", "Xem và in báo giá"),
-        new(Permissions.QuotesManage, "Báo giá", "Lập, phát hành và chốt báo giá"),
+        new(Permissions.QuotesManage, "Báo giá", "Lập, phát hành, chốt, xóa và khôi phục báo giá"),
         new(Permissions.QuotesConvert, "Báo giá", "Chuyển thành hóa đơn"),
         new(Permissions.QuotesPrice, "Báo giá", "Duyệt chênh lệch giá"),
         new(Permissions.SalesRead, "Bán hàng", "Xem hóa đơn"),

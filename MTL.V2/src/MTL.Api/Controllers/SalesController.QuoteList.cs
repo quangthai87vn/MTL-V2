@@ -34,7 +34,7 @@ internal sealed class QuoteRow
 
 public sealed partial class SalesController
 {
-    internal IQueryable<QuoteRow> QuoteRows(QuoteFilter f, bool invoices, bool phones)
+    internal IQueryable<QuoteRow> QuoteRows(QuoteFilter f, bool invoices, bool phones, bool includeDeleted = false)
     {
         var day = Today;
         // One current version per quote. A conversion has a unique company + quote index.
@@ -44,13 +44,13 @@ public sealed partial class SalesController
                    from link in links.DefaultIfEmpty()
                    join i in db.SalesInvoices.Where(_ => invoices) on link.InvoiceId equals i.Id into invoicesForQuote
                    from invoice in invoicesForQuote.DefaultIfEmpty()
-                   where v.QuoteId == q.Id
+                   where v.QuoteId == q.Id && (includeDeleted || q.Status != "Deleted")
                    select new QuoteRow {
                        Id = q.Id, Token = q.Token, Number = q.Number, Owner = q.Owner, Agent = q.Agent, CustomerId = q.CustomerId,
                        Updated = q.Updated, Revision = v.Id, Version = v.Version, Customer = v.Customer,
                        Phone = phones ? v.Phone : "", Items = v.Items, Issued = v.Issued, Until = v.Until, Total = v.Total,
                        InvoiceId = (Guid?)invoice.Id, Invoice = invoice.Number,
-                       Status = v.Until < day && q.Status != "Converted" && q.Status != "Rejected" && q.Status != "Cancelled"
+                       Status = v.Until < day && q.Status != "Deleted" && q.Status != "Converted" && q.Status != "Rejected" && q.Status != "Cancelled"
                            ? "Expired" : q.Status };
         if (f.Customer != null) rows = rows.Where(r => r.CustomerId == f.Customer);
         if (f.Owner != null) rows = rows.Where(r => r.Owner == f.Owner);
@@ -92,17 +92,21 @@ public sealed partial class SalesController
         if (filter.From > filter.To || filter.Min > filter.Max || filter.Search?.Length > 500)
             return BadRequest(new { message = "Kiểm tra từ khóa, khoảng ngày hoặc giá trị báo giá." });
         if (pageSize is not (25 or 50 or 100)) pageSize = 25;
-        var rows = QuoteRows(filter with { Status = null }, Has(Permissions.SalesRead), true);
+        var status = Clean(filter.Status);
+        var manage = Has(Permissions.QuotesManage);
+        if (status == "Deleted" && !manage) return Forbid();
+        var rows = QuoteRows(filter with { Status = null }, Has(Permissions.SalesRead), true, includeDeleted: manage);
         var counts = await rows.GroupBy(r => r.Status)
             .Select(g => new { status = g.Key, count = g.Count(), amount = g.Sum(r => r.Total) }).ToListAsync(ct);
-        var status = Clean(filter.Status);
+        var deletedCount = counts.Where(c => c.status == "Deleted").Sum(c => c.count);
+        if (status != "Deleted") rows = rows.Where(r => r.Status != "Deleted");
         if (status != null) rows = rows.Where(r => r.Status == status);
-        var filtered = counts.Where(c => status == null || c.status == status).ToArray();
+        var filtered = counts.Where(c => status == null ? c.status != "Deleted" : c.status == status).ToArray();
         var total = filtered.Sum(c => c.count);
         page = Math.Clamp(page, 1, Math.Max(1, (total + pageSize - 1) / pageSize));
         var items = await OrderQuotes(rows, filter).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        var agents = await db.Quotes.Select(q => new { q.Owner, q.Agent }).Distinct().OrderBy(x => x.Agent).ToListAsync(ct);
-        return Ok(new { counts, items, agents, page, pageSize, total,
+        var agents = await db.Quotes.Where(q => manage || q.Status != "Deleted").Select(q => new { q.Owner, q.Agent }).Distinct().OrderBy(x => x.Agent).ToListAsync(ct);
+        return Ok(new { counts = counts.Where(c => c.status != "Deleted"), deletedCount, items, agents, page, pageSize, total,
             valid = filtered.Where(c => c.status is "Draft" or "Issued" or "Sent" or "Accepted").Sum(c => c.amount),
             accepted = filtered.Where(c => c.status == "Accepted").Sum(c => c.amount),
             converted = filtered.Where(c => c.status == "Converted").Sum(c => c.amount) });

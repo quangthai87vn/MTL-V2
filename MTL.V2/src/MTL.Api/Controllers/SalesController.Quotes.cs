@@ -67,18 +67,18 @@ public sealed partial class SalesController
             .Select(x => $"{x.i + 1}: {x.l.Price:0.##} / {x.l.Current:0.##}").ToList();
         return rows.Count == 0 ? null : string.Join(", ", rows);
     }
-    private bool Expired(SalesQuote q, QuoteVersion v) => q.Status is not ("Converted" or "Cancelled" or "Rejected") && v.Until < Today;
+    private bool Expired(SalesQuote q, QuoteVersion v) => q.Status is not ("Deleted" or "Converted" or "Cancelled" or "Rejected") && v.Until < Today;
     private void Record(SalesQuote q, string action, string? reason = null, Guid? version = null)
     {
         db.QuoteEvents.Add(new QuoteEvent { CompanyId = Tenant, QuoteId = q.Id, RevisionId = version ?? q.Current,
             Actor = Actor, Agent = Agent, Action = action, Reason = Clean(reason) });
     }
-    private void Change(SalesQuote q, string status, string? reason = null)
+    private void Change(SalesQuote q, string status, string? reason = null, string? action = null)
     {
         q.Status = status;
         q.Token = Guid.NewGuid();
         q.Updated = DateTimeOffset.UtcNow;
-        Record(q, status, reason);
+        Record(q, action ?? status, reason);
     }
     private Task<SalesQuote?> Locked(Guid id, CancellationToken ct) =>
         db.Quotes.FromSqlInterpolated($"SELECT * FROM \"Quotes\" WHERE \"Id\" = {id} AND \"CompanyId\" = {Tenant} FOR UPDATE")
@@ -99,7 +99,7 @@ public sealed partial class SalesController
     {
         if (!QuotesOn) return Forbid();
         var q = await db.Quotes.AsNoTracking().SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (q == null) return NotFound();
+        if (q == null || q.Status == "Deleted") return NotFound();
         var versions = db.QuoteVersions.Where(x => x.QuoteId == id);
         var v = await versions.SingleOrDefaultAsync(x => x.Id == (revision ?? q.Current), ct);
         if (v == null) return NotFound();
@@ -204,7 +204,6 @@ public sealed partial class SalesController
             if (selected == null || NormalizePhone(selected.Phone ?? "") != NormalizePhone(form.Phone))
                 return Conflict(new { message = "Chọn lại đúng hồ sơ khách và số điện thoại." });
         }
-        if (form.OriginId is Guid source && !await db.Quotes.AnyAsync(q => q.Id == source, ct)) return NotFound();
         Quoted data;
         try { data = await Price(form with { Token = null, Reason = null }, ct); }
         catch (InvalidDataException e) { return BadRequest(new { message = e.Message }); }
@@ -223,7 +222,7 @@ public sealed partial class SalesController
         {
             var q = await Locked(key, ct);
             if (q == null) return NotFound();
-            if (q.Token != form.Token || q.Status == "Converted") return Conflict(new { message = "Báo giá đã thay đổi. Mở lại trước khi sửa." });
+            if (q.Token != form.Token || q.Status is "Converted" or "Deleted") return Conflict(new { message = "Báo giá đã thay đổi. Mở lại trước khi sửa." });
             root = q;
             var old = await db.QuoteVersions.SingleAsync(r => r.Id == q.Current, ct);
             if (HttpMethods.IsPut(Request.Method))
@@ -241,6 +240,8 @@ public sealed partial class SalesController
         }
         else
         {
+            if (form.OriginId is Guid source && await Locked(source, ct) is not { Status: not "Deleted" })
+                return NotFound();
             var prefix = $"BG{day:yyyyMMdd}-";
             await LockSalesKey($"quote:{Tenant}:{prefix}", ct);
             var next = await db.Quotes.CountAsync(q => q.Number.StartsWith(prefix), ct) + 1;
@@ -257,7 +258,7 @@ public sealed partial class SalesController
         v.Phone = NormalizePhone(form.Phone);
         v.Total = data.Total;
         v.Items = string.Join(" • ", form.Lines.Select(l => $"{l.Name} {l.Sku}"));
-        v.Snapshot = JsonSerializer.Serialize(data);
+        v.Snapshot = JsonSerializer.Serialize(data with { Form = data.Form with { OriginId = root.OriginId } });
         try { _ = Printing.QuoteRenderer.Render(root.Number, v, data, true); }
         catch (InvalidDataException e) { return BadRequest(new { message = e.Message }); }
         root.CustomerId = form.CustomerId;
@@ -274,26 +275,57 @@ public sealed partial class SalesController
         Change(q, "Issued");
     }
 
+    // Status only moves forward within one revision. Revising always creates a new Draft.
+    // Use the revision's recorded transitions so expiry is still derived from its original end date.
+    private static readonly string[] QuoteStatesBeforeDeletion = ["Draft", "Issued", "Sent", "Accepted", "Rejected", "Cancelled"];
+
     [Authorize(Policy = Permissions.QuotesManage), HttpPost("/api/quotes/{id:guid}/status/{target}")]
     public async Task<IActionResult> QuoteStatus(Guid id, string target, QuoteStep step, CancellationToken ct)
     {
-        if (!QuotesOn) return Forbid();
+        if (!QuotesOn || !Has(Permissions.QuotesManage)) return Forbid();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var q = await Locked(id, ct);
         if (q == null) return NotFound();
-        var v = await db.QuoteVersions.SingleAsync(r => r.Id == q.Current, ct);
-        if (q.Token != step.Token || q.Current != step.RevisionId || Expired(q, v) || !(target switch {
-            "Issued" => q.Status == "Draft",
-            "Sent" => q.Status == "Issued",
-            "Accepted" => q.Status is "Draft" or "Issued" or "Sent",
-            "Rejected" => q.Status is "Sent" or "Issued",
-            "Cancelled" => q.Status is "Draft" or "Issued" or "Sent" or "Accepted",
-            _ => false
-        })) return Conflict(new { message = "Trạng thái, phiên bản hoặc hiệu lực đã thay đổi." });
-        if (target != "Issued" && (Clean(step.Reason) == null || step.Reason?.Length > 300))
-            return BadRequest(new { message = "Ghi rõ kênh xác nhận hoặc lý do." });
-        if (q.Status == "Draft" && target is "Issued" or "Accepted") Issue(q, v);
-        if (target != "Issued") Change(q, target, step.Reason);
+        if (q.Token != step.Token || q.Current != step.RevisionId)
+            return Conflict(new { message = "Báo giá đã thay đổi. Mở lại trước khi thao tác." });
+        if (target is "Deleted" or "Restored")
+        {
+            if (q.Status == "Converted" || await db.QuoteConversions.AnyAsync(c => c.QuoteId == id, ct))
+                return Conflict(new { message = "Không thể xóa báo giá đã chuyển thành hóa đơn." });
+            if (target == "Deleted")
+            {
+                if (!QuoteStatesBeforeDeletion.Contains(q.Status))
+                    return Conflict(new { message = "Báo giá không còn ở trạng thái có thể xóa." });
+                Change(q, target);
+            }
+            else
+            {
+                if (q.Status != "Deleted")
+                    return Conflict(new { message = "Báo giá không còn trong thùng rác." });
+                var actions = await db.QuoteEvents.Where(e => e.QuoteId == id && e.RevisionId == q.Current)
+                    .Select(e => e.Action).Distinct().ToListAsync(ct);
+                var previous = QuoteStatesBeforeDeletion.LastOrDefault(actions.Contains);
+                if (previous == null)
+                    return Conflict(new { message = "Không xác định được trạng thái trước khi xóa." });
+                Change(q, previous, action: target);
+            }
+        }
+        else
+        {
+            var v = await db.QuoteVersions.SingleAsync(r => r.Id == q.Current, ct);
+            if (Expired(q, v) || !(target switch {
+                "Issued" => q.Status == "Draft",
+                "Sent" => q.Status == "Issued",
+                "Accepted" => q.Status is "Draft" or "Issued" or "Sent",
+                "Rejected" => q.Status is "Sent" or "Issued",
+                "Cancelled" => q.Status is "Draft" or "Issued" or "Sent" or "Accepted",
+                _ => false
+            })) return Conflict(new { message = "Trạng thái, phiên bản hoặc hiệu lực đã thay đổi." });
+            if (target != "Issued" && (Clean(step.Reason) == null || step.Reason?.Length > 300))
+                return BadRequest(new { message = "Ghi rõ kênh xác nhận hoặc lý do." });
+            if (q.Status == "Draft" && target is "Issued" or "Accepted") Issue(q, v);
+            if (target != "Issued") Change(q, target, step.Reason);
+        }
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return Ok(new { q.Token, q.Status });
@@ -306,7 +338,7 @@ public sealed partial class SalesController
         if (!QuotesOn) return Forbid();
         var q = await db.Quotes.SingleOrDefaultAsync(x => x.Id == id, ct);
         var v = await db.QuoteVersions.SingleOrDefaultAsync(x => x.QuoteId == id && x.Id == revisionId, ct);
-        if (q == null || v == null) return NotFound();
+        if (q == null || q.Status == "Deleted" || v == null) return NotFound();
         return File(v.Pdf ?? Printing.QuoteRenderer.Render(q.Number, v, ContentOf(v), true), "application/pdf");
     }
 
@@ -314,11 +346,13 @@ public sealed partial class SalesController
     public async Task<IActionResult> QuotePdfEvent(Guid id, string kind, QuoteStep step, CancellationToken ct)
     {
         if (!QuotesOn) return Forbid();
-        var q = await db.Quotes.SingleOrDefaultAsync(x => x.Id == id, ct);
-        if (q == null || kind is not ("Print" or "Download" or "Share") ||
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var q = await Locked(id, ct);
+        if (q == null || q.Status == "Deleted" || kind is not ("Print" or "Download" or "Share") ||
             !await db.QuoteVersions.AnyAsync(v => v.QuoteId == id && v.Id == step.RevisionId, ct)) return NotFound();
         Record(q, kind, version: step.RevisionId);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return NoContent();
     }
 

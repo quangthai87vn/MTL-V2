@@ -658,8 +658,96 @@ def t24():
     Path("split.pdf").write_bytes(pdf(simple(lines=[longline])))
 
 
+def t25():
+    v = simple()
+    v.update(step(v, "Issued"))
+    original = pdf(v)
+    v.update(step(v, "Sent"))
+    before = counts()
+    number = rewind(v)["number"]
+    query = "quotes?search=" + number
+    assert api(query)["total"] == 1
+    path = route(v) + "/status/"
+    limited(path + "Deleted", v, want=403)
+    other(path + "Deleted", v, want=404)
+    api(path + "Deleted", dict(v, revisionId=uid()), want=409)
+    stale = v.copy()
+    v.update(step(v, "Deleted"))
+    api(path + "Deleted", stale, want=409)
+    api(path + "Restored", stale, want=409)
+    api(route(v), want=404)
+    api(pdfpath(v), want=404)
+    api(route(v) + "/pdf-event/Print", v, want=404)
+    api(route(v) + "/conversion-preview", v, want=409)
+    conv(v, want=409)
+    api(path + "Accepted", dict(v, reason="Test"), want=409)
+    api(route(v) + "/revisions", dict(form, token=v["token"], reason="Test"), want=409)
+    api(route(v), dict(form, token=v["token"]), method="PUT", want=409)
+    api("quotes", dict(form, originId=v["id"]), want=404)
+    result = api(query)
+    assert result["total"] == result["valid"] == 0 and not result["counts"]
+    trash = query + "&status=Deleted"
+    assert api(trash)["items"][0]["id"] == v["id"]
+    assert other(trash)["total"] == 0
+    limited(trash, want=403)
+    limited(path + "Restored", v, want=403)
+    next_quote = simple()
+    assert rewind(next_quote)["number"] != number
+    v.update(step(v, "Restored"))
+    current = rewind(v)
+    assert current["status"] == "Sent" and current["number"] == number
+    assert current["revisionId"] == v["revisionId"] and pdf(v) == original
+    assert [e["action"] for e in current["history"][:2]] == ["Restored", "Deleted"]
+    assert api(query)["valid"] == v["total"] and api(trash)["total"] == 0
+    assert counts() == before
+
+
+def t26():
+    v = simple()
+    first = v.copy()
+    v.update(step(v, "Accepted"))
+    original = pdf(v)
+    for target in ["Deleted", "Restored"]:
+        v.update(step(v, target))
+    assert rewind(v)["status"] == "Accepted"
+    v = api(route(v) + "/revisions", dict(form, token=v["token"], reason="Thay đổi"))
+    copy = save(dict(form, originId=v["id"]))
+    for target in ["Deleted", "Restored"]:
+        v.update(step(v, target))
+    assert rewind(v)["status"] == "Draft" and pdf(first) == original
+    sql('update "QuoteVersions" set "Until"=current_date-1 where "Id"=\'' + v["revisionId"] + "'")
+    for target in ["Deleted", "Restored"]:
+        v.update(step(v, target))
+    assert rewind(v)["status"] == "Expired"
+    v.update(step(v, "Deleted"))
+    api(route(copy), dict(form, originId=v["id"], token=copy["token"]), method="PUT")
+    assert rewind(copy)["originId"] == v["id"]
+    current = rewind(copy)
+    for target in ["Cancelled", "Deleted", "Restored"]:
+        current.update(step(current, target))
+    assert rewind(copy)["status"] == "Cancelled"
+
+
+def t27():
+    v = simple()
+    inv = conv(v)["invoiceId"]
+    before = counts()
+    api(route(v) + "/status/Deleted", rewind(v), want=409)
+    assert rewind(v)["invoiceId"] == inv and linked(v) == "1" and counts() == before
+    v = simple()
+    a, b = race(
+        lambda: api(route(v) + "/status/Deleted", v, want=[200, 409]),
+        lambda: conv(v, call=second, want=[200, 409]),
+    )
+    assert (a == 409) != (b == 409)
+    if a == 409:
+        assert linked(v) == "1" and rewind(v)["status"] == "Converted"
+    else:
+        assert linked(v) == "0" and api(route(v), want=404) == 404
+
+
 failed = []
-for i in sys.argv[1:] or range(1, 25):
+for i in sys.argv[1:] or range(1, 28):
     try:
         globals()[f"t{int(i):02}"]()
         print(i, "OK", flush=True)
