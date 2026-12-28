@@ -103,6 +103,7 @@ public sealed partial class SalesController
         var invoice = await db.SalesInvoices.FromSqlInterpolated($"SELECT * FROM \"SalesInvoices\" WHERE \"Id\" = {id} FOR UPDATE")
             .Include(x => x.Lines).Include(x => x.Discounts).Include(x => x.ServiceTypes).AsSplitQuery().SingleOrDefaultAsync(ct);
         if (invoice == null) return NotFound();
+        if (ContactError(request, invoice) is { } contactIssue) return BadRequest(new { message = contactIssue });
         if (invoice.Type != SalesInvoiceType.Sale || invoice.CustomerId != request.CustomerId ||
             invoice.ConcurrencyToken != request.RepairEditToken || invoice.SalesOrderStatus != request.SalesOrderStatus ||
             invoice.InvoiceDateUtc != request.InvoiceDateUtc || await ArchivedInvoiceIds().ContainsAsync(id.ToString(), ct))

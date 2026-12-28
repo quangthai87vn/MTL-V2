@@ -91,6 +91,8 @@ public sealed partial class SalesController
             if (lineError != null) return Conflict(new { message = lineError });
             var metadataError = await AdjustPostedMetadataAsync(invoice, request, previous, ct);
             if (metadataError != null) return Conflict(new { message = metadataError });
+            if (recognized && MissingContact(invoice) && invoice.TotalAmount > state.SettledAmount && invoice.TotalAmount > previous)
+                return BadRequest(new { message = "Bổ sung SĐT trước khi tăng công nợ." });
             if (invoice.TotalAmount != request.ExpectedRepairTotal)
                 return Conflict(new { message = "Tổng tiền sau điều chỉnh chưa khớp. Kiểm tra đơn giá và giảm giá." });
             if (invoice.TotalAmount < state.SettledAmount && invoice.TotalAmount != previous && request.ConfirmedExcess != state.SettledAmount - invoice.TotalAmount)

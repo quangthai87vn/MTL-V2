@@ -38,6 +38,7 @@ public sealed partial class SalesController(
         return key switch
         {
             "sale" => q.Where(x => x.Type == SalesInvoiceType.Sale),
+            "missing-phone" => q.Where(x => x.CustomerPhone == null || x.CustomerPhone.Trim() == ""),
             "repair" => repair,
             "received" => repair.Where(x => x.Repairs.Any(m => m.Status == RepairStatus.Received) || (!x.Repairs.Any() && x.RepairStatus == RepairStatus.Received)),
             "late" => repair.Where(x => x.ExpectedReturnAtUtc < start &&
@@ -79,7 +80,7 @@ public sealed partial class SalesController(
         var active = all.Where(x => !ids.Contains(x.Id.ToString()));
         var counts = new Dictionary<string, int>();
         foreach (var key in new[] { "all", "sale", "repair", "received", "working", "pickup", "late", "closed",
-            "completed", "done", "paid", "debt", "busy" })
+            "completed", "done", "paid", "debt", "busy", "missing-phone" })
             counts[key] = await FilterQuick(active, key).CountAsync(ct);
         counts["archived"] = await all.CountAsync(x => ids.Contains(x.Id.ToString()), ct);
         var machines = FilterQuick(active, "repair").SelectMany(x => x.Repairs);
@@ -797,6 +798,7 @@ public sealed partial class SalesController(
     private async Task<ActionResult<SalesInvoiceDetails>> CreateSaleDocument(
         CreateSalesInvoiceRequest request, CancellationToken cancellationToken, QuoteConversion? conversion = null)
     {
+        if (ContactError(request) is { } contactIssue) return BadRequest(new { message = contactIssue });
         if (request.RepairStatus == RepairStatus.Stopped || GetRepairRequests(request).Any(r => r.Status == RepairStatus.Stopped))
             return BadRequest(new { message = "Dùng chức năng ngừng sửa để xử lý tiền và ghi lịch sử." });
         var companyId = currentUser.CompanyId ?? throw new UnauthorizedAccessException();
@@ -815,7 +817,7 @@ public sealed partial class SalesController(
         }
 
         var financialIdempotencyKey = conversion is null ? GetFinancialIdempotencyKey() : $"quote-{conversion.Id:N}";
-        if (financialPayments.IsFinancialCoreWriter && financialIdempotencyKey is null)
+        if ((financialPayments.IsFinancialCoreWriter || request.DeferContact) && financialIdempotencyKey is null)
         {
             return BadRequest(new
             {
@@ -832,11 +834,11 @@ public sealed partial class SalesController(
             .Select(x => x.DefaultRepairTurnaroundDays)
             .SingleAsync(cancellationToken);
         var selectedInvoiceServiceTypeIds = new HashSet<Guid>();
-        if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
+        if (!request.DeferContact && (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone)))
             return BadRequest(new { message = "Tên và số điện thoại khách hàng là bắt buộc." });
 
-        var normalizedPhone = NormalizePhone(request.CustomerPhone);
-        if (normalizedPhone.Length < 8)
+        var normalizedPhone = request.DeferContact ? "" : NormalizePhone(request.CustomerPhone);
+        if (!request.DeferContact && normalizedPhone.Length < 8)
             return BadRequest(new { message = "Số điện thoại khách hàng không hợp lệ." });
 
         var installmentProviderName = Clean(request.InstallmentProvider);
@@ -858,16 +860,16 @@ public sealed partial class SalesController(
             var machines = GetRepairRequests(request);
             if (machines.Any(m => m.Id is null || m.Id == Guid.Empty) || machines.Select(m => m.Id).Distinct().Count() != machines.Count)
                 return BadRequest(new { message = "Mã máy tiếp nhận không hợp lệ." });
-            if (!request.CustomerId.HasValue && !User.HasClaim("permission", Permissions.CustomersManage)) return Forbid();
+            if (!request.DeferContact && !request.CustomerId.HasValue && !User.HasClaim("permission", Permissions.CustomersManage)) return Forbid();
         }
-        var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
+        var (customer, customerError) = request.DeferContact ? ((Customer?)null, (string?)null) : await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = conversion is null ? await db.Database.BeginTransactionAsync(cancellationToken) : null;
         if (conversion == null && request.Type == SalesInvoiceType.Sale && db.Database.IsNpgsql())
             await LockSalesKey($"sale-create:{companyId}", cancellationToken);
         Guid? legacyIntakeId = null;
-        if (intake && !financialPayments.IsFinancialCoreWriter)
+        if ((intake || request.DeferContact) && !financialPayments.IsFinancialCoreWriter)
         {
             legacyIntakeId = Guid.NewGuid();
             var replay = await ClaimLegacyIntake(request, financialIdempotencyKey!, companyId, legacyIntakeId.Value, cancellationToken);
@@ -889,7 +891,7 @@ public sealed partial class SalesController(
                 return await GetById(documentClaim.ResourceId!.Value, cancellationToken);
             }
         }
-        if (intake && !request.CustomerId.HasValue)
+        if (intake && !request.DeferContact && !request.CustomerId.HasValue)
         {
             // Two counters may finish intake for the same new phone at the same time.
             var phoneLock = $"{companyId:N}:intake-customer:{normalizedPhone}";
@@ -897,7 +899,7 @@ public sealed partial class SalesController(
             if (customer is not null || await db.Customers.AnyAsync(c => c.Phone == normalizedPhone, cancellationToken))
                 return Conflict(new { message = "Số điện thoại đã có hồ sơ. Hãy quay lại bước Khách hàng và chọn đúng người." });
         }
-        if (customer is null)
+        if (!request.DeferContact && customer is null)
         {
             await CustomerProfiles.Lock(db, companyId, cancellationToken);
             if (await CustomerProfiles.Matches(db,normalizedPhone).AnyAsync(cancellationToken))
@@ -924,7 +926,7 @@ public sealed partial class SalesController(
             return BadRequest(new { message = "Hóa đơn mới không thể bắt đầu ở trạng thái đã hủy hoặc đã trả hàng." });
         if (request.SaleWizard)
         {
-            if (request.Type != SalesInvoiceType.Sale || request.SalesOrderStatus == null || request.CustomerId == null ||
+            if (request.Type != SalesInvoiceType.Sale || request.SalesOrderStatus == null || (!request.DeferContact && request.CustomerId == null) ||
                 request.Lines.Count == 0 || request.Lines.Any(x => x.LineId != null || x.SerialNumbers?.Count > 0))
                 return BadRequest(new { message = "Kiểm tra khách, giỏ hàng và trạng thái giao." });
             if (request.ReserveInventory && !CanPerform(Permissions.SalesReserve, Permissions.InventoryManage)) return Forbid();
@@ -937,11 +939,11 @@ public sealed partial class SalesController(
             CompanyId = companyId,
             Number = await NextInvoiceNumber(request.Type, now, cancellationToken),
             Type = request.Type,
-            CustomerId = customer.Id,
-            CustomerName = request.CustomerName.Trim(),
-            CustomerPhone = customer.Phone,
-            CustomerEmail = Clean(request.CustomerEmail) ?? customer.Email,
-            CustomerAddress = Clean(request.CustomerAddress) ?? customer.Address,
+            CustomerId = customer?.Id,
+            CustomerName = ContactName(request),
+            CustomerPhone = customer?.Phone,
+            CustomerEmail = Clean(request.CustomerEmail) ?? customer?.Email,
+            CustomerAddress = Clean(request.CustomerAddress) ?? customer?.Address,
             InvoiceDateUtc = invoiceDate,
             SalesOrderStatus = requestedSalesOrderStatus,
             ConfirmedAtUtc = requestedSalesOrderStatus is SalesOrderStatus.Confirmed or SalesOrderStatus.AwaitingDelivery or SalesOrderStatus.Delivered ? invoiceDate : null,
@@ -1154,6 +1156,8 @@ public sealed partial class SalesController(
             return BadRequest(new { message = "Hình thức thanh toán sau không được kèm khoản thu tại thời điểm tạo hóa đơn." });
         if (request.SettlementMode is SalesSettlementMode.Deposit or SalesSettlementMode.PartialPayment && immediatePaymentTotal <= 0m)
             return BadRequest(new { message = "Hãy nhập số tiền thực nhận cho khoản cọc hoặc thanh toán một phần." });
+        if (request.DeferContact && saleDeliveredWithOutstanding)
+            return BadRequest(new { message = "Bổ sung SĐT trước khi giao hàng còn nợ." });
         if (saleDeliveredWithOutstanding && !invoice.IsInstallment)
         {
             if (!CanDeliverWithDebt())
@@ -1200,7 +1204,7 @@ public sealed partial class SalesController(
         }
         invoice.Status = ResolveStatus(invoice.TotalAmount, immediatePaymentTotal);
 
-        if (IsRevenueEligible(invoice))
+        if (customer != null && IsRevenueEligible(invoice))
         {
             customer.TotalSpent += invoice.TotalAmount;
             customer.LastPurchaseAtUtc = invoice.DeliveredAtUtc ?? invoice.InvoiceDateUtc;
@@ -1476,6 +1480,8 @@ public sealed partial class SalesController(
         var outstanding = invoice.SalesOrderStatus == SalesOrderStatus.Returned
             ? 0m
             : Math.Max(0m, invoice.TotalAmount - paymentState.SettledAmount);
+        if (outstanding > 0 && MissingContact(invoice))
+            return BadRequest(new { message = "Cần bổ sung SĐT trước khi giao hàng còn nợ." });
         if (outstanding > 0m)
         {
             if (!CanDeliverWithDebt()) return Forbid();
@@ -1644,6 +1650,7 @@ public sealed partial class SalesController(
             .Include(x => x.ServiceTypes)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (invoice is null) return NotFound();
+        if (ContactError(request, invoice) is { } contactIssue) return BadRequest(new { message = contactIssue });
         if (await ArchivedInvoiceIds().ContainsAsync(id.ToString(), cancellationToken))
             return Conflict(new { message = "Không sửa phiếu đã lưu trữ." });
         var previousPaidForBot = invoice.PaidAmount;
@@ -1692,10 +1699,10 @@ public sealed partial class SalesController(
         }
         if (request.Type != invoice.Type)
             return BadRequest(new { message = "Không thể đổi loại hóa đơn sau khi đã tạo." });
-        if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
+        if (!request.DeferContact && (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone)))
             return BadRequest(new { message = "Tên và số điện thoại khách hàng là bắt buộc." });
-        var normalizedPhone = NormalizePhone(request.CustomerPhone);
-        if (normalizedPhone.Length < 8) return BadRequest(new { message = "Số điện thoại khách hàng không hợp lệ." });
+        var normalizedPhone = request.DeferContact ? "" : NormalizePhone(request.CustomerPhone);
+        if (!request.DeferContact && normalizedPhone.Length < 8) return BadRequest(new { message = "Số điện thoại khách hàng không hợp lệ." });
 
         var installmentProviderName = Clean(request.InstallmentProvider);
         if (request.IsInstallment)
@@ -1710,7 +1717,7 @@ public sealed partial class SalesController(
                 return BadRequest(new { message = "Đơn vị trả góp không tồn tại hoặc đã bị tắt." });
         }
 
-        var (customer, customerError) = await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
+        var (customer, customerError) = request.DeferContact ? ((Customer?)null, (string?)null) : await ResolveCustomerAsync(request.CustomerId, normalizedPhone, cancellationToken);
         if (customerError is not null) return BadRequest(new { message = customerError });
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -1738,7 +1745,7 @@ public sealed partial class SalesController(
         var oldCustomer = invoice.CustomerId.HasValue
             ? await db.Customers.SingleOrDefaultAsync(x => x.Id == invoice.CustomerId.Value, cancellationToken)
             : null;
-        if (customer is null)
+        if (!request.DeferContact && customer is null)
         {
             await CustomerProfiles.Lock(db, companyId, cancellationToken);
             if (await CustomerProfiles.Matches(db,normalizedPhone).AnyAsync(cancellationToken))
@@ -1785,7 +1792,7 @@ public sealed partial class SalesController(
                 serial.SalesInvoiceLineId = null;
             }
         }
-        var customerId = customer.Id;
+        var customerId = customer?.Id;
         var oldCustomerId = oldCustomer?.Id;
         db.StockMovements.RemoveRange(oldMovements);
         db.SalesInvoiceLines.RemoveRange(invoice.Lines);
@@ -1808,18 +1815,18 @@ public sealed partial class SalesController(
         // links as orphans because the previous required children were removed in the same tracked graph.
         db.ChangeTracker.Clear();
         invoice = await db.SalesInvoices.SingleAsync(x => x.Id == id, cancellationToken);
-        customer = await db.Customers.SingleAsync(x => x.Id == customerId, cancellationToken);
+        customer = customerId == null ? null : await db.Customers.SingleAsync(x => x.Id == customerId, cancellationToken);
         oldCustomer = oldCustomerId switch
         {
             null => null,
             var value when value == customerId => customer,
             var value => await db.Customers.SingleOrDefaultAsync(x => x.Id == value, cancellationToken)
         };
-        invoice.CustomerId = customer.Id;
-        invoice.CustomerName = request.CustomerName.Trim();
-        invoice.CustomerPhone = customer.Phone;
-        invoice.CustomerEmail = Clean(request.CustomerEmail) ?? customer.Email;
-        invoice.CustomerAddress = Clean(request.CustomerAddress) ?? customer.Address;
+        invoice.CustomerId = customer?.Id;
+        invoice.CustomerName = ContactName(request);
+        invoice.CustomerPhone = customer?.Phone;
+        invoice.CustomerEmail = Clean(request.CustomerEmail) ?? customer?.Email;
+        invoice.CustomerAddress = Clean(request.CustomerAddress) ?? customer?.Address;
         invoice.InvoiceDateUtc = (request.InvoiceDateUtc ?? invoice.InvoiceDateUtc).ToUniversalTime();
         invoice.ExpectedReturnAtUtc = request.Type == SalesInvoiceType.Repair
             ? request.ExpectedReturnAtUtc?.ToUniversalTime() ?? invoice.ExpectedReturnAtUtc ?? invoice.InvoiceDateUtc.AddDays(defaultRepairTurnaroundDays)
@@ -2026,6 +2033,8 @@ public sealed partial class SalesController(
         invoice.PaidAmount = financialPayments.IsFinancialCoreWriter ? 0m : immediatePaymentTotal;
         if (immediatePaymentTotal > invoice.TotalAmount)
             return BadRequest(new { message = "Số tiền đã nhận không được lớn hơn tổng hóa đơn." });
+        if (request.DeferContact && IsRevenueEligible(invoice) && immediatePaymentTotal < invoice.TotalAmount)
+            return BadRequest(new { message = "Cần bổ sung SĐT trước khi ghi nợ." });
         var requiresImmediateSettlement = (invoice.Type == SalesInvoiceType.Sale &&
                 (invoice.SalesOrderStatus is null or SalesOrderStatus.Delivered) &&
                 request.SettlementMode == SalesSettlementMode.FullPayment) ||
@@ -2072,14 +2081,14 @@ public sealed partial class SalesController(
 
         var newContribution = IsRevenueEligible(invoice) ? invoice.TotalAmount : 0;
         var oldContribution = oldWasProcessed ? oldTotal : 0;
-        if (oldCustomer?.Id == customer.Id)
+        if (customer != null && oldCustomer?.Id == customer.Id)
             customer.TotalSpent = Math.Max(0, customer.TotalSpent - oldContribution) + newContribution;
         else
         {
             if (oldCustomer is not null) oldCustomer.TotalSpent = Math.Max(0, oldCustomer.TotalSpent - oldContribution);
-            customer.TotalSpent += newContribution;
+            if (customer != null) customer.TotalSpent += newContribution;
         }
-        if (IsRevenueEligible(invoice)) customer.LastPurchaseAtUtc = invoice.DeliveredAtUtc ?? invoice.InvoiceDateUtc;
+        if (customer != null && IsRevenueEligible(invoice)) customer.LastPurchaseAtUtc = invoice.DeliveredAtUtc ?? invoice.InvoiceDateUtc;
         invoice.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
         if (financialPayments.IsFinancialCoreWriter)
@@ -2501,6 +2510,20 @@ public sealed partial class SalesController(
         if (paymentAmount > 0 && paymentState.SettledAmount + paymentAmount > netTotal)
             return BadRequest(new { message = "Khoản thu vượt số tiền còn phải thu của phiếu sửa chữa." });
         var remaining = netTotal - paymentState.SettledAmount - paymentAmount;
+        if (MissingContact(invoice))
+        {
+            if (invoice.Repairs.Count > 1 && ids == null)
+                return BadRequest(new { message = "Chọn rõ các máy cần bàn giao." });
+            if (!request.RecipientVerified || request.ConcurrencyToken == null)
+                return BadRequest(new { message = "Bổ sung SĐT hoặc xác nhận đã đối chiếu người nhận, máy và phiếu." });
+            if (finalDelivery && remaining > 0)
+                return BadRequest(new { message = "Không thể ghi nợ khi chưa có SĐT." });
+            db.AuditLogs.Add(new MTL.Domain.Auditing.AuditLog {
+                CompanyId = invoice.CompanyId, EntityType = nameof(SalesInvoice), EntityId = id.ToString(),
+                UserId = currentUser.UserId, Action = "PickupWithoutPhone",
+                ChangesJson = JsonSerializer.Serialize(new { request.RecipientVerified, machines = selected.Select(x => x.Id) })
+            });
+        }
         if (finalDelivery)
         {
             var error = await IssueRepairProductsAsync(invoice, request, cancellationToken);
@@ -2534,7 +2557,9 @@ public sealed partial class SalesController(
         foreach (var repair in selected)
         {
             var target = repair.Status == RepairStatus.Stopped ? RepairStatus.Returned : RepairStatus.Delivered;
-            TransitionRepairStatus(repair, target, deliveredAtUtc, Clean(request.Reason) ?? "Bàn giao thiết bị cho khách", currentUser.UserId);
+            TransitionRepairStatus(repair, target, deliveredAtUtc, MissingContact(invoice)
+                ? Clean(request.Reason) ?? "Đã đối chiếu người nhận, máy và phiếu khi thiếu SĐT."
+                : Clean(request.Reason) ?? "Bàn giao thiết bị cho khách", currentUser.UserId);
         }
         invoice.RepairStatus = ResolveAggregateRepairStatus(invoice.Repairs);
         invoice.ConcurrencyToken = Guid.NewGuid();
@@ -4818,6 +4843,8 @@ public sealed record InvoiceIssuerItem(Guid? Id, string Name, string? Email);
 
 public sealed record CreateSalesInvoiceRequest(SalesInvoiceType Type, string CustomerName, string CustomerPhone, string? CustomerEmail, string? CustomerAddress, string? CustomerNotes, DateTimeOffset? InvoiceDateUtc, IReadOnlyList<CreateSalesInvoiceLineRequest> Lines, Guid? PromotionId, string? ManualDiscountName, decimal ManualDiscountAmount, string? VoucherCode, IReadOnlyList<CreateSalesPaymentRequest> Payments, bool IsInstallment, string? InstallmentProvider, string? InstallmentReference, DateTimeOffset? PaymentDueDateUtc, CreateRepairOrderRequest? Repair, string? Notes)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DeferContact { get; init; }
     public Guid? CustomerId { get; init; }
     public IReadOnlyList<CreateSalesDiscountRequest>? Discounts { get; init; }
     public Guid? InstallmentPaymentAccountId { get; init; }
@@ -4901,7 +4928,11 @@ public sealed record DeliverRepairRequest(
     string? Reason,
     IReadOnlyList<Guid>? RepairOrderIds = null,
     Guid? ConcurrencyToken = null,
-    IReadOnlyList<DeliverSalesLineRequest>? ProductLines = null);
+    IReadOnlyList<DeliverSalesLineRequest>? ProductLines = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecipientVerified { get; init; }
+}
 public sealed record CancelSalesInvoiceRequest(DateTimeOffset? CancelledAtUtc, string? Reason);
 public sealed record StopRepairRequest(decimal Fee, decimal ExpectedPaid, string Reason, PaymentMethod Method,
     Guid? PaymentAccountId, string? BankReference, Guid ConcurrencyToken, bool Cancel = false);

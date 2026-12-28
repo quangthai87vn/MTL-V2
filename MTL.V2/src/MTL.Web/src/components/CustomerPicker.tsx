@@ -1,3 +1,4 @@
+import { PhonePhoto } from './PhonePhoto'
 import { customerSearch, lookupCustomer, type Candidate } from '../lib/customerSearch'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiFetch } from '../lib/api'
@@ -23,6 +24,7 @@ export function Initials({ name }: { name: string }) {
 type Results = { items: Candidate[] }
 type DirectoryProps = {
   initial?: string
+  scanPhone?: boolean
   seller?: boolean
   busy?: boolean
   change?: (phone: string) => void
@@ -32,7 +34,7 @@ type DirectoryProps = {
   | { select?: never; resolve: (customer: CustomerDetails) => void; seller?: false }
 )
 
-export function CustomerPicker({ initial = '', seller, busy, change, select, resolve, add }: DirectoryProps) {
+export function CustomerPicker({ initial = '', seller, scanPhone, busy, change, select, resolve, add }: DirectoryProps) {
   const lookup = useRef<AbortController | null>(null)
   const [picking, pick] = useState<Candidate>()
   const [rejected, reject] = useState<Candidate>()
@@ -174,6 +176,7 @@ export function CustomerPicker({ initial = '', seller, busy, change, select, res
           />
         </span>
       </label>
+      {scanPhone && <PhonePhoto disabled={busy || !!picking} use={input}/>}
       {picking && <small role="status">Đang kiểm tra hồ sơ…</small>}
       {rejected && (
         <div role="alert">

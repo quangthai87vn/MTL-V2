@@ -29,7 +29,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
 
-  if (init.body && !(init.body instanceof FormData)) {
+  if (init.body && !(init.body instanceof FormData) && !(init.body instanceof Blob)) {
     headers.set('Content-Type', 'application/json')
   }
 
@@ -101,4 +101,3 @@ export const api = {
     apiFetch<T>(path, { method: 'PUT', headers: mutationHeaders(options), body: JSON.stringify(body) }),
   delete: <T>(path: string, options?: ApiMutationOptions) => apiFetch<T>(path, { method: 'DELETE', headers: mutationHeaders(options) }),
 }
-

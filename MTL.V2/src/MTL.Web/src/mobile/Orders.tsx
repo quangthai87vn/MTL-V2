@@ -20,6 +20,7 @@ function Contact({ row, icon = false }: { row: SalesInvoice; icon?: boolean }) {
   return <div className="bill-contact">
     <strong>{row.customerName || 'Khách lẻ'}</strong>
     {row.customerPhone && <CustomerPhone number={row.customerPhone} icon={icon}/>}
+    {!row.customerPhone && <span className="bill-missing-tag">Chưa có SĐT</span>}
   </div>
 }
 

@@ -1,3 +1,5 @@
+import { AttachPhone, LaterChoice } from './BillContact'
+import { PhonePhoto } from './PhonePhoto'
 import { InvoiceCollection } from './InvoiceCollection'
 import {customerSearch} from '../lib/customerSearch'
 import { composeRepairNote, manualRepairNote, repairSummary } from '../lib/repairNotes'
@@ -162,6 +164,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
   const [savedProfile,rememberProfile]=useState<CustomerDetails>()
   const [customerHistory, setCustomerHistory] = useState<CustomerLookup | null>(preset ?? null)
   const [customerId, setCustomerId] = useState<string | undefined>(preset?.id)
+  const [deferContact, defer] = useState(false)
   const [showCustomerEditor, setShowCustomerEditor] = useState(false)
   const [customerSuggestionOpen, setCustomerSuggestionOpen] = useState(false)
   const [invoiceDate, setInvoiceDate] = useState(toDateTimeLocal(new Date()))
@@ -318,6 +321,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     editToken.current = invoice.concurrencyToken
     const retainLines = !copyFrom && (saleWizard || invoice.type === 'Repair' || invoice.salesOrderStatus === 'Delivered')
     setInvoiceType(invoice.type)
+    defer(!copyFrom && !invoice.customerPhone?.trim() && !invoice.customerId)
     setCustomerId(invoice.customerId)
     setCustomerName(invoice.customerName)
     setCustomerPhone(invoice.customerPhone ?? '')
@@ -702,6 +706,24 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     setPayments([{ ...cash, amount: receiptOutstanding, reference: '' }])
   }
 
+  function changeContactMode(next:boolean){
+    defer(next)
+    latestLookup.current=''
+    setCustomerId(undefined);setCustomerHistory(null);rememberProfile(undefined)
+    setCustomerName('');setCustomerPhone('');setCustomerEmail('');setCustomerAddress('');setCustomerNotes('')
+    setCustomerSuggestionOpen(false);setOrdersFor('');lookupMutation.reset()
+    if(next){
+      setVoucherCode('')
+      if(isInstallment){
+        changeSaleMode(false)
+        setInstallmentProvider('')
+        setInstallmentReference('')
+      }
+      setDiscounts(rows=>rows.filter(item=>item.source!=='Voucher'))
+    }
+  }
+  const later = {checked:deferContact,change:changeContactMode,name:customerName,rename:setCustomerName}
+
   function changeSettlementMode(mode: SalesSettlementMode) {
     setSettlementMode(mode)
     if (mode === 'PayLater') {
@@ -762,12 +784,13 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
       type: invoiceType,
       intakeEdit: editingIntake || undefined,
       saleWizard: saleWizard || undefined,
-      customerId,
+      deferContact: deferContact || undefined,
+      customerId: deferContact ? undefined : customerId,
       customerName,
-      customerPhone,
-      customerEmail: customerEmail || null,
-      customerAddress: customerAddress || null,
-      customerNotes: customerNotes || null,
+      customerPhone: deferContact ? '' : customerPhone,
+      customerEmail: deferContact ? null : customerEmail || null,
+      customerAddress: deferContact ? null : customerAddress || null,
+      customerNotes: deferContact ? null : customerNotes || null,
       invoiceDateUtc: (posted || editingIntake || editingSale) && saved && invoiceDate === toDateTimeLocal(new Date(saved.invoiceDateUtc))
         ? saved.invoiceDateUtc : fromDateTimeLocal(invoiceDate),
       lines: cart.map((line) => ({
@@ -875,8 +898,10 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     if (invoiceType === 'Repair' && savedMachines.some(machine => !repairDevices.some(device => device.id === machine.id))) {
       return 'Danh sách máy đã thay đổi. Hãy mở lại phiếu trước khi lưu.'
     }
-    if (((!posted && !editingIntake) || customerId !== saved?.customerId) && customerPhone.replace(/\D/g, '').length < 8) return 'Hãy nhập số điện thoại khách hàng hợp lệ.'
-    if (((!posted && !editingIntake) || customerId !== saved?.customerId) && ((!customerId && !intake) || !customerName.trim())) {
+    if (deferContact && (isInstallment || discounts.some(d=>d.source==='Voucher') || (!invoiceId && invoiceType==='Sale' && salesOrderStatus==='Delivered' && outstanding>0)))
+      return 'Bổ sung SĐT trước khi ghi nợ, trả góp hoặc dùng voucher.'
+    if (!deferContact && ((!posted && !editingIntake) || customerId !== saved?.customerId) && customerPhone.replace(/\D/g, '').length < 8) return 'Hãy nhập số điện thoại khách hàng hợp lệ.'
+    if (!deferContact && ((!posted && !editingIntake) || customerId !== saved?.customerId) && ((!customerId && !intake) || !customerName.trim())) {
       if (exactCustomers.length > 1) return `Số điện thoại này có ${exactCustomers.length} hồ sơ khách hàng. Hãy chọn đúng một hồ sơ trong danh sách.`
       if (exactCustomer) return `Hãy chọn hồ sơ ${exactCustomer.fullName} trước khi lưu.`
       return 'Hãy chọn khách hàng đã có hoặc tạo hồ sơ khách hàng mới trước khi lưu.'
@@ -979,7 +1004,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     <div className="sales-section-title"><span><Percent size={19} /></span><div><h3>KHUYẾN MÃI & VOUCHER</h3></div></div>
     <div className="sales-discount-grid">
       <label><span>Chương trình khuyến mãi</span><div className="discount-add-control"><span className="select-shell"><select value={promotionId} onChange={(event) => setPromotionId(event.target.value)}><option value="">Chọn chương trình…</option>{promotionsQuery.data?.filter((item) => item.isActive).map((item) => <option key={item.id} value={item.id}>{item.name} ({discountText(item.value, item.discountType)})</option>)}</select><ChevronDown size={15} /></span><button type="button" className="secondary-button" disabled={!selectedPromotion || subtotal < selectedPromotion.minimumOrderAmount || discounts.some((item) => item.source === 'Promotion' && item.promotionId === promotionId)} onClick={addPromotionDiscount}><Plus size={16} /> Thêm</button><button type="button" className="secondary-button manual-discount-button" onClick={() => setShowManualDiscount((current) => !current)}><Plus size={16} /> Thêm khuyến mãi nhập tay</button></div></label>
-      <label><span>Mã voucher</span><div className="voucher-input"><input value={voucherCode} onChange={(event) => setVoucherCode(event.target.value.toUpperCase())} placeholder="Nhập mã…" /><button type="button" className="secondary-button" disabled={!voucherCode.trim() || subtotal <= 0 || voucherMutation.isPending || discounts.some((item) => item.source === 'Voucher' && item.voucherCode === voucherCode.trim())} onClick={() => voucherMutation.mutate()}>{voucherMutation.isPending ? 'Đang kiểm tra…' : 'Thêm voucher'}</button></div></label>
+      {deferContact ? <small>Chọn khách có SĐT để dùng voucher.</small> : <label><span>Mã voucher</span><div className="voucher-input"><input value={voucherCode} onChange={(event) => setVoucherCode(event.target.value.toUpperCase())} placeholder="Nhập mã…" /><button type="button" className="secondary-button" disabled={!voucherCode.trim() || subtotal <= 0 || voucherMutation.isPending || discounts.some((item) => item.source === 'Voucher' && item.voucherCode === voucherCode.trim())} onClick={() => voucherMutation.mutate()}>{voucherMutation.isPending ? 'Đang kiểm tra…' : 'Thêm voucher'}</button></div></label>}
       {(intake || saleWizard) && selectedPromotion && subtotal < selectedPromotion.minimumOrderAmount &&
         <p role="alert">Đơn tối thiểu {currency.format(selectedPromotion.minimumOrderAmount)}</p>}
     </div>
@@ -1017,7 +1042,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
       </div>
       {salesOrderStatus !== 'Delivered' && <label className="reservation-toggle"><input type="checkbox" checked={reserveInventory} onChange={(event) => setReserveInventory(event.target.checked)} /><span><strong>Giữ hàng cho đơn này</strong><small>Chỉ giảm số lượng khả dụng; tồn kho thực tế chưa thay đổi.</small></span></label>}
     </div>}
-    {invoiceType === 'Sale' && <div className="sale-mode-options sale-mode-first"><button type="button" className={!isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(false)}><CheckCircle2 size={17} /><span><strong>Bán trực tiếp</strong></span></button><button type="button" className={isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(true)}><Clock3 size={17} /><span><strong>Bán trả góp</strong></span></button></div>}
+    {invoiceType === 'Sale' && <div className="sale-mode-options sale-mode-first"><button type="button" className={!isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(false)}><CheckCircle2 size={17} /><span><strong>Bán trực tiếp</strong></span></button><button type="button" disabled={deferContact} title={deferContact?'Trả góp cần khách hàng có SĐT':undefined} className={isInstallment ? 'is-active' : ''} onClick={() => changeSaleMode(true)}><Clock3 size={17} /><span><strong>Bán trả góp</strong></span></button></div>}
 
     {!isInstallment && <div className="settlement-control">
       <strong>Thanh toán lần này</strong>
@@ -1103,7 +1128,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     <SaleWizard adminRevision={administrator && original && !original.archived ? () => showRevision(true) : undefined}
       cardProps={cardProps} original={original} copy={!!copyFrom} readonly={!!readonly} notesOnly={notesOnly}
       canSearch={hasPermission('products.read')} canManageCustomer={hasPermission('customers.manage')}
-      customer={{id:customerId,name:customerName,phone:customerPhone}}
+      customer={{id:customerId,name:customerName,phone:customerPhone,deferred:deferContact}} later={later}
       customerExtra={customerId && hasPermission('customers.read') && <>
         <button onClick={()=>setOrdersFor(ordersFor ? '' : customerId)}>Lịch sử mua hàng</button>
         {ordersFor===customerId && <CustomerOrders key={customerId} customerId={customerId}/>}</>}
@@ -1131,10 +1156,11 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
           if(v.discountAmount!==d.amount) throw new Error('Giá trị voucher đã thay đổi. Hãy áp dụng lại.')
         }
       }}
-      snapshot={JSON.stringify([customerId,customerName,customerPhone,cart,discounts,invoiceDate,notes,printNotes,salesOrderStatus,
+      snapshot={JSON.stringify([deferContact,customerId,customerName,customerPhone,cart,discounts,invoiceDate,notes,printNotes,salesOrderStatus,
         reserveInventory,settlementMode,receiptAmount,paymentMode,payments.map(({method,amount,paymentAccountId,notes})=>[method,amount,paymentAccountId,notes]),
         paymentReceivedAt,isInstallment,installmentProvider,installmentReference,installmentPaymentAccountId,paymentDueDate,deliveryDebtReason])}
       restore={()=>{
+        defer(deferContact)
         setCustomerId(customerId);setCustomerName(customerName);setCustomerPhone(customerPhone);setCustomerEmail(customerEmail)
         setCustomerAddress(customerAddress);setCustomerNotes(customerNotes);setCustomerHistory(customerHistory)
         setCart(cart);setDiscounts(discounts);setPromotionId(promotionId);setVoucherCode(voucherCode);voucherMutation.reset()
@@ -1229,7 +1255,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
     lockedMachines={adjusting ? [] : savedMachines.filter(m => deliveredIds.has(m.id) || m.status === 'Stopped' || m.status === 'Cancelled').map(m => m.id)}
     canAddMachine={!quoteLocked && !allHandedOver}
     initialPhotos={original ? savedPhotos(original.id, slots.data ?? []) : {}}
-    canChangeCustomer={!original || adjusting} canSearch={hasPermission('products.read')}
+    canChangeCustomer={!original || (adjusting && !!original.customerPhone)} canSearch={hasPermission('products.read')}
     adminRevision={administrator && original && !original.archived ? () => showRevision(true) : undefined}
     extra={changed => <>
       {customerId && hasPermission('customers.read') && <>
@@ -1243,6 +1269,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
       {changed && original && <small>Lưu thay đổi trước khi chuyển nghiệp vụ.</small>}
     </>}
     restore={() => {
+      defer(deferContact)
       setCustomerId(customerId); setCustomerName(customerName); setCustomerPhone(customerPhone)
       setCustomerEmail(customerEmail); setCustomerAddress(customerAddress); setCustomerNotes(customerNotes); setCustomerHistory(customerHistory)
       setRepairDevices(repairDevices); setInvoiceDate(invoiceDate); setExpectedReturnAt(expectedReturnAt)
@@ -1262,7 +1289,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
       setCart(rows => [...rows, ...additions])
       if (!original) setDiscounts(rows => rows.filter(d => d.source !== 'Voucher'))
     }}
-    customer={{ id: customerId, phone: customerPhone, name: customerName }}
+    customer={{ id: customerId, phone: customerPhone, name: customerName, deferred:deferContact }} later={later}
     selectCustomer={value => {
       setCustomerId(value.id)
       setCustomerName(value.fullName)
@@ -1391,7 +1418,10 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
         <aside className="sales-editor-summary" inert={reviewing}>
           <div className="sales-summary-card">
             <div className="sales-section-title"><span><ClipboardPenLine size={19} /></span><div><h3>THÔNG TIN HOÁ ĐƠN</h3></div></div>
-            <div inert={fieldsLocked} className="invoice-customer-block">
+            {!invoiceId && <LaterChoice {...later} repair={invoiceType==='Repair'} disabled={fieldsLocked}/>}
+            {saved && <AttachPhone invoice={saved} done={onClose}/>}
+            {!deferContact && <div inert={fieldsLocked} className="invoice-customer-block">
+              {!invoiceId && <PhonePhoto use={number=>{changeContactMode(false);setCustomerPhone(number);setCustomerSuggestionOpen(true)}}/>}
               <div className="customer-lookup-row">
                 <label><span>Số điện thoại khách hàng *</span><div className="customer-phone-field"><Phone size={17} /><input type="tel" inputMode="numeric" value={customerPhone} onFocus={() => setCustomerSuggestionOpen(true)} onBlur={() => window.setTimeout(() => setCustomerSuggestionOpen(false), 150)} onChange={(event) => { setCustomerPhone(normalizePhone(event.target.value)); setCustomerId(undefined); setCustomerHistory(null); setCustomerEmail(''); setCustomerAddress(''); setCustomerNotes(''); setCustomerSuggestionOpen(true); lookupMutation.reset() }} placeholder="Gõ từ 3 số để tìm khách hàng…" autoComplete="off" required />
                   {customerSuggestionOpen && typedPhone.length >= 3 && <div className="customer-phone-suggestions">
@@ -1416,7 +1446,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
                   onClick={() => setOrdersFor(ordersFor === customerId ? '' : customerId)}><History size={17} /> Đơn đã mua</button>
                 </div>}
               {customerId && ordersFor === customerId && <CustomerOrders key={customerId} customerId={customerId} />}
-            </div>
+            </div>}
             <div className="summary-invoice-code"><span>Mã phiếu</span><strong>{invoiceQuery.data?.number ?? 'Tự động khi lưu'}</strong></div>
             <div inert={fieldsLocked} className="summary-invoice-meta">
               <label><span>Người lập phiếu</span><input value={invoiceQuery.data?.issuer.name ?? user?.fullName ?? 'Nhân viên'} readOnly /></label>

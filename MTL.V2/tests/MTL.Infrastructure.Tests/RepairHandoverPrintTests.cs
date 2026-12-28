@@ -123,6 +123,54 @@ public class RepairHandoverPrintTests
         Assert.Equal("ĐÃ TRẢ MÁY", PrintForms.Invoice(delivered, "a4").SaleA4!.Status);
     }
 
+    [Theory]
+    [InlineData("sale", "HD20261217-002")]
+    [InlineData("intake", "SC20261217-001")]
+    [InlineData("handover", "SC20261217-001")]
+    [InlineData("long", "SC20261217-12345")]
+    public void Bill_reference_is_printed_on_an_intact_page_for_both_paths(string kind, string number)
+    {
+        var data = Example() with { Number = number };
+        if (kind == "sale")
+            data = data with { Type = SalesInvoiceType.Sale, Repair = null, RepairStatus = null, Repairs = [],
+                CustomerName = "Khách lẻ", ExpectedReturnAtUtc = null, PrintNotes = null, Status = InvoiceStatus.Paid,
+                PaymentStatus = DocumentPaymentStatus.Paid,
+                PaidAmount = data.TotalAmount, OutstandingAmount = 0, SalesOrderStatus = SalesOrderStatus.Delivered,
+                Lines = [data.Lines[0] with { ProductName = "Laptop thử nghiệm", Sku = "SP001", UnitName = "Máy" }] };
+        else if (kind is "intake" or "handover")
+        {
+            bool intake = kind == "intake";
+            var device = Device("HP 450 G5", 600000, intake ? RepairStatus.Received : RepairStatus.Delivered) with {
+                CustomerRequest = "Thay bàn phím", DeviceCondition = "Trầy nhẹ", Accessories = "Sạc",
+                SerialNumber = "TEST-123", CompletedAtUtc = intake ? null : Intake.AddHours(1),
+                Services = [new(Guid.NewGuid(), "Bàn phím", "KB", 600000, null, "3 tháng")]
+            };
+            data = data with { Repair = device, Repairs = [device], RepairStatus = device.Status,
+                CustomerName = intake ? "Chờ bổ sung SĐT" : "Khách kiểm thử", CustomerPhone = intake ? null : "0900001029",
+                Status = intake ? data.Status : InvoiceStatus.Paid, DeliveredAtUtc = device.DeliveredAtUtc,
+                TotalAmount = 600000, Subtotal = 600000, PaidAmount = intake ? 150000 : 600000,
+                OutstandingAmount = intake ? 450000 : 0 };
+        }
+        var doc = PrintForms.Invoice(data);
+        if (kind == "sale") Assert.Contains(doc.Lines, row => row.Text == "ĐÃ THANH TOÁN");
+        int height = kind == "long" ? BillRenderer.MinHeight : BillRenderer.DefaultHeight;
+        doc = doc with { Bill = doc.Bill! with { PageHeight = height } };
+        var browser = BillRenderer.Render(doc);
+        var store = new PrintWork(Guid.NewGuid(), "bill", "POS80", doc).ForDevice(false, height).BillPng!;
+        Assert.Equal(browser, store);
+        Assert.Equal(number, doc.Reference);
+        if (kind == "long") Assert.True(browser.Length > 1);
+        using var image = SkiaSharp.SKBitmap.Decode(browser[^1]);
+        Assert.InRange(image.Height, 180, height);
+        var folder = Environment.GetEnvironmentVariable("MTL_BILL_TEST_OUTPUT");
+        if (folder != null)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllBytes(Path.Combine(folder, $"{kind}-browser-{doc.Reference}.png"), browser[^1]);
+            File.WriteAllBytes(Path.Combine(folder, $"{kind}-store-{doc.Reference}.png"), store[^1]);
+        }
+    }
+
     [Fact]
     public void Bill_preview_and_station_share_pixels_without_requiring_a_pdf_capable_agent()
     {

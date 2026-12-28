@@ -686,6 +686,7 @@ public sealed class AppDbContext(
     }
 
     private static bool IsSensitive(string propertyName) =>
+        propertyName is "CustomerPhone" or "Phone" ||
         propertyName.Contains("Password", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Secret", StringComparison.OrdinalIgnoreCase) ||
         propertyName.Contains("Ciphertext", StringComparison.OrdinalIgnoreCase) ||
@@ -721,4 +722,3 @@ public sealed class AppDbContext(
         entity.Property("PaidAmount").HasPrecision(18, 2);
     }
 }
-

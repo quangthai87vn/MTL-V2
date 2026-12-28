@@ -1,0 +1,53 @@
+.bill-later,.bill-missing,.bill-missing-tag {
+  color:light-dark(#844209,#ffe0a0);background:light-dark(#fff6df,#433119);
+  border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.45
+}
+.bill-later { margin:8px 0 }
+.ri-root .bill-later {background:white;border:1px solid var(--line);padding:10px 14px;border-radius:14px}
+.ri-root .bill-later:has(:checked) {border-color:#da8792;background:#fff8f8}
+.ri-root .bill-later label+label {margin-top:8px}
+.ri-root .bill-later label:has([type=checkbox]) {display:flex;line-height:1.35}
+.ri-root button.bill-ocr-trigger {border:1px solid var(--line);background:white;color:var(--red)}
+.ri-root .bill-missing button {padding:8px 12px;color:var(--red);background:white}
+.ri-root .bill-missing strong {font-size:14px}
+.ri-root .bill-later input:focus:not(:focus-visible){outline:none}
+.bill-later label:has([type=checkbox]),.bill-missing,.bill-ocr-trigger,.bill-actions,.bill-dialog header {
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap
+}
+.bill-later label:has([type=checkbox]) {flex-direction:row;flex-wrap:nowrap;min-height:40px;cursor:pointer;font-weight:650}
+.bill-later label>input[type=checkbox], .ri-root .bill-later label>input[type=checkbox] {flex:0 0 20px;max-width:20px;width:20px;height:20px;min-height:0;padding:0;margin:0;accent-color:#bf1531}
+.bill-later input:not([type]),.bill-dialog input:not([hidden]) {width:100%;min-height:44px;font-size:16px;min-width:0;padding:8px;border-radius:9px;border:1px solid #a2aab6}
+.bill-missing,.bill-dialog header {justify-content:space-between}
+.bill-missing-tag {border:0;padding:3px 7px;font-size:12px;font-weight:650;display:inline-block}
+.bill-dialog {width:min(470px,94vw);max-height:90dvh;overflow:auto;overscroll-behavior:contain;border:1px solid #8e96a550;
+  padding:16px;border-radius:16px;background:light-dark(white,#18202b);color:light-dark(#182638,#eff4fc);box-shadow:0 20px 65px #0c193844}
+.bill-dialog[open] {display:flex;flex-direction:column;gap:12px}
+.bill-dialog[open]>* {flex-shrink:0;min-width:0}
+.bill-dialog::backdrop {background:#0e1a2d99}
+.bill-dialog header {font-size:17px}
+.bill-dialog p {margin:0}
+.bill-dialog [role=alert] {color:light-dark(#bd1230,#ff9baf)}
+.bill-dialog button,.bill-actions label,.bill-missing button,.bill-ocr-trigger {
+  padding:8px 12px;min-height:44px;border-radius:10px;cursor:pointer;font-weight:650
+}
+.bill-dialog button:not(.primary-button),.bill-actions label,.bill-missing button,.bill-ocr-trigger {
+  border:1px solid #9ba8b758;background:light-dark(#fff,#232d3a);color:light-dark(#ac1230,#ffabbf)
+}
+.bill-ocr-trigger {justify-content:center;width:100%;margin-block:6px}
+.bill-actions>* {flex:1;text-align:center;align-content:center}
+.bill-dialog .ri-lookup {display:grid;gap:6px}
+.bill-dialog .ri-input>svg {display:none}
+.bill-dialog .ri-result {display:flex;gap:10px;text-align:left;width:100%;align-items:center}
+.bill-dialog .ri-result small {display:block}
+.bill-dialog [role=listbox] {overflow-y:auto;max-height:32dvh}
+.bill-dialog [role=option] {width:100%;justify-content:space-between}
+.bill-dialog [role=option]>span:nth-child(2) {flex:1}
+.bill-dialog video,.bill-dialog canvas {width:100%;border-radius:10px;display:block}
+.bill-dialog canvas {touch-action:none;cursor:move;border:2px solid #25a58a}
+.bill-viewfinder {position:relative;overflow:hidden;border-radius:10px}
+.bill-viewfinder:after {content:"";position:absolute;top:50%;left:5%;width:90%;aspect-ratio:3;transform:translateY(-50%);border:2px solid white;box-shadow:0 0 0 100vh #0006}
+.bill-dialog input[type=tel] {font-size:25px;letter-spacing:.05em;text-align:center}
+.bill-dialog input[type=range] {accent-color:#bf1531}
+.bill-dialog button:disabled,.bill-missing button:disabled {opacity:.55;cursor:default}
+.sales-toolbar .bill-scan {white-space:nowrap;min-height:42px;display:inline-flex;gap:6px;align-items:center}
+.phone-search .bill-scan {flex:none;width:42px;padding:0;display:grid;place-items:center;color:var(--accent-text)}
