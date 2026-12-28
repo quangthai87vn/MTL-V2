@@ -1,3 +1,6 @@
+import '../components/billContact.css'
+import { ScanBarcode } from 'lucide-react'
+import { ScanDialog } from '../components/SaleScanner'
 import { ListPagination } from '../components/ListPagination'
 import { ExcelButton } from '../components/Excel'
 import { dialHref } from '../mobile/dial'
@@ -49,7 +52,7 @@ import type { PagedResult, RepairStatus, SalesFilterOptions, SalesInvoice, Sales
 
 
 const invoiceRanges: Record<string,string> = { today:'Hôm nay', yesterday:'Hôm qua', week:'7 ngày qua', month:'Tháng này', custom:'Tùy chọn' }
-const tabs = { all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', completed:'Đã hoàn thành', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
+const tabs = { 'missing-phone':'Chưa có SĐT', all:'Tất cả', sale:'Bán hàng', repair:'Sửa chữa', received:'Tiếp nhận', working:'Đang sửa', pickup:'Chờ nhận', completed:'Đã hoàn thành', late:'Quá hạn', debt:'Còn nợ', closed:'Hủy / Trả hàng', archived:'Lưu trữ' }
 const desktopWidths:Record<string,number>={customer:203,completed:145,picked:145,status:224,total:132,paid:132,debt:128,method:156,creator:132,updated:146}
 const columns = {customer:'Khách hàng', purpose:'Nội dung', status:'Trạng thái', completed:'Hoàn thành sửa', picked:'Khách nhận máy', total:'Tổng tiền', paid:'Đã ghi nhận', debt:'Còn nợ', method:'Thanh toán', creator:'Người lập', updated:'Cập nhật'}
 const vnDate = (date = new Date()) => new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ho_Chi_Minh'}).format(date)
@@ -151,6 +154,43 @@ export function SalesPage() {
   }
   const [partialTime,setPartialTime]=useState<PickupDraft>()
   const [receipt,setReceipt] = useState('')
+  const [scanBill,showScanner] = useState(false)
+  const [scanError,reportScan] = useState('')
+  const scanRequest = useRef<AbortController | null>(null)
+  useEffect(()=>()=>scanRequest.current?.abort(),[])
+  function stopScanning(){
+    scanRequest.current?.abort()
+    scanRequest.current=null
+    showScanner(false)
+  }
+  async function openBill(raw:string){
+    if(scanRequest.current)return
+    const request = new AbortController()
+    scanRequest.current=request
+    try {
+      const code=raw.trim()
+      if(!code || code.length>80 || /[\r\n]|:\/\//.test(code))throw new Error('Mã phiếu không hợp lệ.')
+      const result=await api.get<{invoiceId?:string;ambiguous:boolean;product:boolean}>(
+        '/api/print/lookup?code='+encodeURIComponent(code),request.signal)
+      if(result.invoiceId && result.product)throw new Error('Mã trùng SKU sản phẩm. Hãy tìm phiếu theo số và đối chiếu khách.')
+      if(result.ambiguous)throw new Error('Mã khớp nhiều phiếu. Hãy đối chiếu lại số in trên bill.')
+      if(!result.invoiceId)throw new Error(result.product?'Đây là mã sản phẩm. Hãy quét mã phiếu.':'Không tìm thấy đúng mã phiếu.')
+      const row=await api.get<SalesInvoiceDetails>('/api/sales/'+result.invoiceId,request.signal)
+      if(request.signal.aborted)return
+      queryClient.setQueryData(['sales-invoice',row.id],row)
+      if(row.archived || row.status==='Cancelled' || row.repairStatus==='Cancelled' || row.salesOrderStatus==='Cancelled'){
+        reportScan(row.number+(row.archived?' đã lưu trữ.':' đã hủy.'))
+      }else if(canStartPickup(row,canDeliver,false))startPickup(row)
+      else{
+        if(row.type==='Repair' && (row.deliveredAtUtc || ['Delivered','Returned'].includes(row.repairStatus??'')))
+          setReceipt(row.number+' đã trả máy.')
+        inspect(row,'details')
+      }
+    }catch(e){if(!request.signal.aborted)reportScan(e instanceof Error && !(e instanceof TypeError) ? e.message : 'Không thể tra phiếu. Hãy kiểm tra kết nối và thử lại.')}
+    finally{if(!request.signal.aborted)stopScanning()}
+  }
+  const billButton=<button type="button" aria-label="Quét bill" title="Quét bill" className="secondary-button bill-scan"
+    onClick={()=>{reportScan('');showScanner(true)}}><ScanBarcode size={20}/>{!phone && 'Quét bill'}</button>
   useEffect(()=>{
     if (!receipt) return
     const timer = window.setTimeout(()=>setReceipt(''),4000)
@@ -485,9 +525,11 @@ export function SalesPage() {
   )
 
   return <>
+    {scanBill && <ScanDialog title="Quét bill" bill onCode={openBill} onClose={stopScanning}/>}
+    {scanError && <div className="bill-missing" role="alert">{scanError}<button type="button" onClick={()=>reportScan('')}>Đóng</button></div>}
     <PageHeader
       phoneTools={{
-        scanner: excel, filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
+        scanner: <>{billButton}{excel}</>, filterLabel: 'Bộ lọc hóa đơn', count: activeFilterCount + Number(outstandingOnly) + Number(quick !== 'all' && quick !== 'archived'),
         segments: <div style={quotes?.enabled ? {gridTemplateColumns:'repeat(4,minmax(0,1fr))'} : undefined} className="bill-segments"  role="group" aria-label="Loại phiếu">
           {([['','Tất cả'],['Sale','Bán hàng'],['Repair','Sửa chữa']] as const).map(([key,label]) =>
             <button type="button" key={key} aria-pressed={type === key} onClick={() => selectType(key)}>{label}</button>)}
@@ -526,15 +568,16 @@ export function SalesPage() {
           {(['working','pickup','late','debt'] as const).map(key=><button key={key}
             aria-pressed={key==='debt'?outstandingOnly:quick===key} onClick={()=>choose(key)}>
             {tabs[key]} <small>{counts.data?.[key]}</small></button>)}
-          <select aria-label="Trạng thái khác" value={['received','completed','closed','archived'].includes(quick)?quick:''}
+          <select aria-label="Trạng thái khác" value={['missing-phone','received','completed','closed','archived'].includes(quick)?quick:''}
             onChange={e=>choose(e.target.value||'all')}>
             <option value="">Trạng thái khác</option>
-            {(['received','completed','closed','archived'] as const).map(key=><option key={key} value={key}>{tabs[key]} · {counts.data?.[key]??'…'}</option>)}
+            {(['missing-phone','received','completed','closed','archived'] as const).map(key=><option key={key} value={key}>{tabs[key]} · {counts.data?.[key]??'…'}</option>)}
           </select>
         </div>
       </div>
       <div className="sales-toolbar">
         <label className="search-box sales-search">{waitingForSearch || invoicesQuery.isFetching ? <span className="search-spinner" aria-hidden="true" /> : <Search size={21} />}<input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} aria-keyshortcuts="/" placeholder="Tìm mã phiếu, tên, SĐT, ngày lập (14/12, 12/2026), sản phẩm…" aria-label="Tìm mã phiếu, tên, SĐT, sản phẩm hoặc ngày lập" title="Nhập ngày/tháng, ngày/tháng/năm hoặc tháng/năm. Có thể kết hợp với tên, SĐT hoặc sản phẩm." /></label>
+        {billButton}
         {toolbarOptions}
         {excel}
         <button type="button" className={`secondary-button sales-filter-toggle ${showFilters ? 'is-open' : ''}`} onClick={() => setShowFilters((value) => !value)} aria-expanded={showFilters} aria-label="Bộ lọc hóa đơn" aria-controls="sales-filter-panel"><Settings2 size={16} /><span>Bộ lọc</span>{activeFilterCount > 0 && <b>{activeFilterCount}</b>}<ChevronDown className="sales-filter-toggle-chevron" size={15} /></button>
@@ -565,7 +608,7 @@ export function SalesPage() {
         <div className="phone-invoice-quick">
         <select aria-label="Lọc nhanh" value={quick} onChange={e => choose(e.target.value)}>
           <option value="all">Trạng thái</option>
-          {(['received','working','pickup','late','completed','closed','archived'] as const).map(k =>
+          {(['missing-phone','received','working','pickup','late','completed','closed','archived'] as const).map(k =>
             <option key={k} value={k}>{tabs[k]} · {counts.data?.[k] ?? '…'}</option>)}
           {quick === 'done' && <option value="done">Doanh thu hôm nay</option>}
           {quick === 'paid' && <option value="paid">Thực thu hôm nay</option>}
@@ -653,8 +696,9 @@ export function SalesPage() {
                 {pickup && !show('status') && <button className="pickup-link" onClick={()=>startPickup(invoice)}>Trả máy</button>}
               </td>
               <td><button className="ic-link" title={manage?"Chỉnh sửa":"Xem"} onClick={()=>openInvoice(invoice)}>{repair?<Wrench style={{color:'#b45309'}} size={14}/>:<FileText style={{color:'#2563eb'}} size={14}/>} {invoice.number}<small>{formatDateTime(invoice.invoiceDateUtc)}{invoice.isInstallment?' · Trả góp':''}</small></button></td>
-              {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,'customer')}>{invoice.customerName}</button>
+              {show('customer')&&<td className="client-cell"><button className="ic-link" onClick={()=>inspect(invoice,invoice.customerId?'customer':'details')}>{invoice.customerName}</button>
                 {invoice.customerId&&<button className="client-count" onClick={()=>inspect(invoice,'customer')}>{invoice.customerInvoiceCount} phiếu</button>}
+                {!invoice.customerPhone && <button className="bill-missing-tag" onClick={()=>inspect(invoice,'details')}>Chưa có SĐT</button>}
                 {invoice.customerPhone && <CustomerPhone number={invoice.customerPhone}>
                   <a className="phone-history" href={dialHref(invoice.customerPhone) || undefined}>{invoice.customerPhone}</a>
                 </CustomerPhone>}</td>}
@@ -751,7 +795,7 @@ export function SalesPage() {
               <button onClick={()=>inspect(panel.row,'date')}>Đổi ngày hẹn</button>}
           </>}
         </>}
-        {hasPermission('sales.manage') &&
+        {hasPermission('sales.manage') && panel.row.customerPhone?.trim() &&
           <button onClick={()=>inspect(panel.row,'zalo')}>Gửi thông báo qua Zalo OA</button>}
         {canPickup(panel.row) && <button className="pickup-link" onClick={()=>startPickup(panel.row)}>Trả máy</button>}
         {panel.row.paidAmount>0 && canManageInvoices && <button onClick={()=>inspect(panel.row,'method')}>Nguồn tiền thanh toán</button>}

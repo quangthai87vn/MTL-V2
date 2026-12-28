@@ -1,3 +1,4 @@
+using MTL.PrintAgent;
 using SkiaSharp;
 
 namespace MTL.Api.Printing;
@@ -11,7 +12,7 @@ public static class BillRenderer
 {
     public const int Width = 575, DefaultHeight = 1678, MinHeight = 320, MaxHeight = 2350;
     // Change when altering layout, so an outstanding preview must be reopened.
-    public const int Version = 1;
+    public const int Version = 2;
     private const int Edge = 14, Right = Width - Edge, Inner = Width - Edge * 2;
 
     public static byte[][] Render(PrintDocument document)
@@ -142,6 +143,25 @@ public static class BillRenderer
             }
             if (line.Style == "bold" && i > layout.Items && i < layout.Payment) { Room(74); y += 6; }
             Row(line.Text, line.Style is "heading" or "bold" ? bold : normal, line.Amount, line.Style == "center");
+        }
+        if (!layout.TradeIn && Barcode.InvoicePattern(document.Reference) is { } pattern)
+        {
+            // POS80 at 203 dpi. Keep ten quiet modules at each edge, even on the longest code.
+            const int height = 104;
+            int modules = pattern.Sum(ch => ch - '0');
+            int unit = Math.Min(3, Inner / (modules + 20));
+            int x = (Width - modules * unit) / 2;
+            Room(height + 48 + 47);
+            y += 8;
+            using var bar = new SKPaint { Color = SKColors.Black, IsAntialias = false };
+            for (int i = 0; i < pattern.Length; i++)
+            {
+                int width = (pattern[i] - '0') * unit;
+                if (i % 2 == 0) c.DrawRect(x, y, width, height, bar);
+                x += width;
+            }
+            y += height + 6;
+            Row(document.Reference, bold, center: true);
         }
         Rule(32);
         Row("HỆ THỐNG PHẦN MỀM MTL TECHNOLOGY", small, center: true, gap: 0);

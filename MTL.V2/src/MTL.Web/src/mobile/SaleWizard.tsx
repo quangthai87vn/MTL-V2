@@ -1,3 +1,4 @@
+import { AttachPhone, LaterChoice } from '../components/BillContact'
 import { lookupCustomer, type Candidate } from '../lib/customerSearch'
 import { usePhoneLayout } from './layout'
 import { useRef, useState, type ReactNode } from 'react'
@@ -24,6 +25,7 @@ type Props = {
   cardProps:React.ComponentProps<typeof CustomerCard>
   original?:SalesInvoiceDetails; copy:boolean; readonly:boolean; notesOnly:boolean; canSearch:boolean; canManageCustomer:boolean
   customer:Client; customerExtra:ReactNode; selectCustomer:(c:CustomerDetails)=>void
+  later:React.ComponentProps<typeof LaterChoice>
   products:CartLine[]; setProducts:(lines:CartLine[])=>void; productLine:(p:Product)=>CartLine
   serviceTypes:ServiceType[]; warrantyOptions:string[]; unitOptions:string[]
   offers:ReactNode; discounts:DiscountDraft[]; voucherBusy:boolean; offerError:string; resetVouchers:()=>void
@@ -65,7 +67,7 @@ function LineSheet({initial,p,cancel,save}:{initial:CartLine;p:Props;cancel:()=>
 
 export function SaleWizard(p:Props) {
   const {customer:c,original,products,discounts}=p
-  const valid=canUseCustomer(c.id,c.name,c.phone)
+  const valid=c.deferred || canUseCustomer(c.id,c.name,c.phone)
   const [initial]=useState(p.snapshot)
   const [step,go]=useState<number>(()=>initialSaleStep(!!original,p.copy,valid))
   const [confirm,review]=useState(false)
@@ -220,7 +222,7 @@ export function SaleWizard(p:Props) {
       }
     }finally{lock.current=false;wait(false)}
   }
-  const contact=<CustomerCard {...p.cardProps} source="sale" save={(row,old)=>{p.cardProps.save(row,old);search(row.phone??'')}} change={original?undefined:()=>{start(1);search('')}}/>
+  const contact=c.deferred ? <p className="bill-later">{c.name || 'Khách lẻ'} · Chưa có SĐT</p> : <CustomerCard {...p.cardProps} source="sale" save={(row,old)=>{p.cardProps.save(row,old);search(row.phone??'')}} change={original?undefined:()=>{start(1);search('')}}/>
   const more=<details className="ri-card"><summary>Thông tin khác</summary><div className="ri-group">
     <fieldset disabled={p.readonly} className="ri-group">{p.info}</fieldset>{p.customerExtra}
   </div></details>
@@ -236,7 +238,9 @@ export function SaleWizard(p:Props) {
     {original && restricted && <p className="sw-info">{p.readonly?'Phiếu đã khóa. Chỉ có thể xem thông tin.':'Phiếu đã ghi sổ. Bạn chỉ có thể sửa ghi chú trong Thông tin khác.'}</p>}
     <section className="ri-card"><div className="ri-row"><h2>1 · Khách hàng</h2>
       {!original && <button onClick={()=>start(1)}>Sửa</button>}</div>
-      <strong>{c.name} · {c.phone}</strong></section>
+      <strong>{c.name || 'Khách lẻ'}{c.phone && ' · '+c.phone}</strong>
+      {original ? <AttachPhone invoice={original} disabled={changed||working} done={p.onClose}/> :
+        c.deferred && <span className="bill-missing-tag">Chưa có SĐT</span>}</section>
     <section className="ri-card"><div className="ri-row"><h2>2 · Giỏ hàng & ưu đãi</h2>
       {!restricted && <button onClick={()=>start(2)}>Sửa</button>}</div>
       {goods}{offers}<div className="ri-row sw-total"><strong>Tổng cộng</strong><b>{money(p.total)}</b></div>
@@ -287,9 +291,10 @@ export function SaleWizard(p:Props) {
               {step===0 && summary}
               <div className="ri-left ri-stage"><h2>Khách hàng</h2>
               {step===1 && (original ? <>{contact}{p.customerExtra}</> : <>
-                {valid && !group && contact}
-                <IntakeCustomer key={group?'change':'search'} phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
-                  select={row=>{if(row)void choose(row)}} create={p.canManageCustomer?editProfile:undefined}/>
+                <LaterChoice {...p.later} disabled={working} change={next=>{p.later.change(next);search('');fail('')}}/>
+                {valid && !group && !c.deferred && contact}
+                {!c.deferred && <IntakeCustomer key={group?'change':'search'} phone={phone} name="" setPhone={search} setName={()=>{}} footer={null} busy={working}
+                  select={row=>{if(row)void choose(row)}} create={p.canManageCustomer?editProfile:undefined}/>}
               </>)}
               {step>1 && contact}
               {notice && <p role="status">{notice}</p>}

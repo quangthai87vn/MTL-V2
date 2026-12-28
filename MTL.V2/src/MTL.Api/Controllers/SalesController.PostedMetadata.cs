@@ -26,6 +26,14 @@ public sealed partial class SalesController
     private async Task<string?> AdjustPostedMetadataAsync(
         SalesInvoice invoice, CreateSalesInvoiceRequest request, decimal previousTotal, CancellationToken ct)
     {
+        if (ContactError(request, invoice) is { } issue) return issue;
+        if (request.DeferContact)
+        {
+            if (request.InvoiceDateUtc is { } when && when != invoice.InvoiceDateUtc)
+                return "Bổ sung SĐT trước khi đổi ngày phiếu đã ghi sổ.";
+            if (!SameDiscounts(invoice, request)) return await ReplaceDiscountsAsync(invoice, request, DateTimeOffset.UtcNow, ct);
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(request.CustomerName) || string.IsNullOrWhiteSpace(request.CustomerPhone))
             return "Tên và số điện thoại khách hàng là bắt buộc.";
         var phone = NormalizePhone(request.CustomerPhone);

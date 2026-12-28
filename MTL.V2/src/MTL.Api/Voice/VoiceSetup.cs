@@ -24,6 +24,7 @@ public static class VoiceSetup
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false })
           .RemoveAllLoggers();
         services.AddScoped<VoiceService>();
+        services.AddScoped<IPhoneRecognizer>(provider => provider.GetRequiredService<VoiceService>());
         services.AddSingleton<Wake>();
         services.AddHostedService<VoiceWorker>();
     }
@@ -70,7 +71,7 @@ public sealed class VoiceErrorsAttribute : ExceptionFilterAttribute
 
 public sealed record VoiceOptions(bool Pwa=false, bool ZaloText=false, bool ZaloVoice=false, bool DirectPrint=false,
     string Speech="gpt-transcribe", string Extract="gpt-6-luna", int MaxSeconds=60, decimal Budget=5m,
-    decimal PerMinute=0.0045m, decimal PerMillionIn=0.10m, decimal PerMillionOut=0.50m, bool Hints=true)
+    decimal PerMinute=0.0045m, decimal PerMillionIn=0.10m, decimal PerMillionOut=0.50m, bool Hints=true, bool PhoneOcr=false)
 {
     public void Check()
     {

@@ -1,3 +1,4 @@
+import { AttachPhone, LaterChoice } from '../components/BillContact'
 import { lookupCustomer, type Candidate } from '../lib/customerSearch'
 import { usePhoneLayout } from './layout'
 import { useWizardBack } from './useWizardBack'
@@ -32,6 +33,7 @@ type Props = {
   update:()=>Promise<SalesInvoiceDetails>
   repairSubtotal:number; saleSubtotal:number; reduction:number
   customer: Client
+  later:React.ComponentProps<typeof LaterChoice>
   selectCustomer: (value: Selected) => void
   devices: Device[]
   setDevices: (devices: Device[]) => void
@@ -188,7 +190,9 @@ function Review({p, photos, edit, changes, zoom}: {
     {p.original && <div className="ri-state">{processingLabel(p.original.repairStatus)} · {p.devices.length} máy
       {p.readOnly ? ' · Chỉ xem' : p.notesOnly ? ' · Chỉ sửa ghi chú' : ''}</div>}
     <section>{title(1,'1 · Khách hàng',undefined,p.canChangeCustomer ? 'Sửa' : 'Xem')}
-      <CustomerCard {...p.cardProps} source="repair" change={p.canChangeCustomer?()=>edit(1):undefined}/>
+      {p.customer.deferred ? <strong>{p.customer.name || 'Chờ bổ sung SĐT'}</strong> :
+      <CustomerCard {...p.cardProps} source="repair" change={p.canChangeCustomer?()=>edit(1):undefined}/> }
+      {p.original && <AttachPhone invoice={p.original} disabled={changes.some(Boolean)} done={p.onClose}/>}
     </section>
     <section>
       {title(2, '2 · Hẹn trả · ' + (p.due ? date(p.due) : 'Chưa hẹn'), undefined, p.notesOnly ? 'Ghi chú' : 'Sửa')}
@@ -279,14 +283,14 @@ export function RepairIntake(p: Props) {
   const hasOffers = p.discounts.length > 0
   const voucherNotice = !updating && p.discounts.some(d => d.voucherCode)
     ? 'Khi đổi số tiền hoặc giỏ hàng, cần nhập lại voucher ở bước 4.' : ''
-  const voiceAvailable=!updating && p.voiceAllowed && step===1 && p.paymentMode==='PayLater' && !hasItems && !files.length && p.devices.length===1 &&
+  const voiceAvailable=!p.customer.deferred && !updating && p.voiceAllowed && step===1 && p.paymentMode==='PayLater' && !hasItems && !files.length && p.devices.length===1 &&
     !current.deviceModel && !current.serialNumber && !current.customerRequest && !current.deviceCondition &&
     !accessoryText(current) && !requestText(current) && !current.services.length && !p.notes && !p.printNotes && !p.paid && !p.pendingLine && !p.pendingOffer
-  const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
+  const changed = updating ? changes.some(Boolean) || p.pendingLine || p.pendingOffer : p.customer.deferred || dirty || !!phone || !!name || p.devices.length > 1 || !!files.length || hasItems
 
   const wide = !usePhoneLayout() && !editing && !saved && !review && !(voiceAvailable && voice)
   const show = (n:number) => step === n || wide
-  const contactReady = Boolean(p.customer.phone && p.customer.name && phone === p.customer.phone && !changing)
+  const contactReady = Boolean(p.customer.deferred || p.customer.phone && p.customer.name && phone === p.customer.phone && !changing)
   const direct = wide && step !== 1 && contactReady
 
   function visit(value: number, key?: string) {
@@ -531,7 +535,11 @@ export function RepairIntake(p: Props) {
           </section> : <>
           <div className="ri-left">
           <div className="ri-stage"><h2>Khách hàng</h2>
-          {(step>1 || (step===1&&!changing&&p.customer.id)) && <CustomerCard {...p.cardProps} source="repair"
+          {step===1 && !updating && !(voiceAvailable && voice) && <LaterChoice {...p.later} repair disabled={waiting} change={next=>{
+            p.later.change(next);setPhone('');setName('');changeCustomer(false);setError('')
+          }}/>}
+          {p.customer.deferred && (step>1 || updating) && <p className="bill-later">{p.customer.name || 'Chờ bổ sung SĐT'} · Chưa có SĐT</p>}
+          {!p.customer.deferred && (step>1 || (step===1&&!changing&&p.customer.id)) && <CustomerCard {...p.cardProps} source="repair"
             save={(row,old)=>{p.cardProps.save(row,old);setPhone(row.phone??'')}}
             change={p.canChangeCustomer?()=>{visit(1);changeCustomer(true);setPhone('');setName('')}:undefined}/>}
           {step === 1 && updating && !changing && <section className="ri-card">
@@ -553,7 +561,7 @@ export function RepairIntake(p: Props) {
               if(devices.length)p.setDevices(devices)
               if(value.fullName&&value.phone){p.selectCustomer(value);visit(2,devices[0]?.key)}
             }}/>}
-          {step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer key={changing?'change':'search'} footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
+          {!p.customer.deferred && step === 1 && (!voiceAvailable||!voice) && (!updating || changing) && <IntakeCustomer key={changing?'change':'search'} footer={customerFooter} phone={phone} name={name} setName={setName} busy={busy} select={select}
             setPhone={s => { setPhone(s); setError(''); if (p.customer.id) setName('') }}/>}
           </div>
           {show(2) && <div className="ri-stage"><h2>Thông tin máy</h2>
@@ -635,6 +643,7 @@ export function RepairIntake(p: Props) {
         </div>
         {!saved && <footer className="ri-foot">
           {step === 1 && <div ref={setCustomerFooter}>
+            {p.customer.deferred && !updating && <button className="ri-primary" disabled={waiting} onClick={()=>editing?summary():visit(2)}>{editing?'Xong':'Tiếp tục'}</button>}
             {wide && !updating && !contactReady && <small>Chọn khách hoặc nhập số điện thoại và tên để tiếp tục.</small>}
           </div>}
           {error && <p role="alert">{error}</p>}

@@ -1,3 +1,4 @@
+import { AttachPhone, RecipientCheck } from './BillContact'
 import { awaitsPickup } from '../lib/invoiceStatus'
 import { RepairPickupTime, ReceiptReason } from './RepairPickupTime'
 import { CustomerPhone } from '../mobile/CustomerPhone'
@@ -43,11 +44,12 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   const machines = invoice?.repairs?.length ? invoice.repairs : invoice?.repair ? [invoice.repair] : []
   const [serials,setSerials] = useState<Record<string,string>>({})
   const products = invoice?.lines?.filter(line=>line.productId) ?? []
+  const [verifiedToken,verify]=useState<string>()
   const [selection, setSelection] = useState<string[] | null>(null)
   const remaining = machines.filter(item => !['Delivered', 'Returned', 'Cancelled'].includes(item.status))
   const eligible = remaining.filter(item => awaitsPickup(item.status))
   const ready = invoice?.type === 'Repair' && invoice.repairWorkflowEnabled && !invoice.archived && !invoice.deliveredAtUtc && eligible.length > 0
-  const ids = eligible.map(item => item.id).filter(id => selection === null || selection.includes(id))
+  const ids = eligible.map(item => item.id).filter(id => selection === null ? machines.length === 1 : selection.includes(id))
   const finalPickup = ids.length > 0 && ids.length === remaining.length
   const balance=invoice?.outstandingAmount ?? 0
   const amount=finalPickup ? balance : skip || !balance ? 0 : Number(partial)
@@ -67,9 +69,11 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
   function validationMessage() {
     if (!ready) return 'Phiếu không còn máy chờ bàn giao. Vui lòng kiểm tra lại trạng thái.'
     if (!ids.length) return 'Chọn ít nhất một máy để bàn giao.'
+    if (!invoice?.customerPhone && (!verifiedToken || verifiedToken!==invoice?.concurrencyToken)) return 'Bổ sung SĐT hoặc đối chiếu người nhận trước khi giao.'
     const timeError = pickupTimeError(pickupTime, selected)
     if (timeError || !collecting) return timeError
     if (amount <= 0 || amount > balance || !Number.isSafeInteger(amount)) return 'Kiểm tra số tiền thực thu.'
+    if (!method && finalPickup && !invoice?.customerPhone) return 'Chọn cách nhận tiền để thu đủ ' + money.format(amount) + '.'
     if (!method) return finalPickup
       ? 'Chọn cách nhận tiền để thu ' + money.format(amount) + ' hoặc chọn “Thu một phần hoặc ghi nợ”.'
       : 'Chọn cách nhận tiền hoặc chọn “Chưa thu”.'
@@ -98,6 +102,7 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
           salesInvoiceLineId:line.id, serialNumbers:(serials[line.id]??'').split(',').map(x=>x.trim()).filter(Boolean)
         })) : [],
         repairOrderIds: ids, concurrencyToken: invoice?.concurrencyToken,
+        recipientVerified: !invoice?.customerPhone && verifiedToken===invoice?.concurrencyToken,
         deliveredAtUtc: pickupUtc(pickupTime),
         payments,
         reason: note.trim() || 'Bàn giao thiết bị cho khách',
@@ -132,6 +137,9 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
     {details.isError ? <p role="alert">{details.error.message}</p> : !invoice || details.isFetching ? <p>Đang kiểm tra phiếu…</p> : <>
       <small>{invoice.number} · <CustomerPhone number={invoice.customerPhone}/></small>
       <strong>{invoice.customerName}</strong>
+      <AttachPhone invoice={invoice} disabled={submit.isPending}/>
+      {!invoice.customerPhone && ids.length>0 && <RecipientCheck checked={!!verifiedToken && verifiedToken===invoice.concurrencyToken}
+        change={yes=>verify(yes?invoice.concurrencyToken:undefined)}/>}
       <div className="pickup-grid"><div>
       <fieldset disabled={submit.isPending}>
         <legend>Máy bàn giao lần này ({ids.length}/{remaining.length} máy còn lại)</legend>
@@ -139,10 +147,11 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
           <input type="checkbox" disabled={!awaitsPickup(item.status)} checked={ids.includes(item.id)}
             onChange={event=>{
               setSelection(event.target.checked ? [...ids, item.id] : ids.filter(id=>id!==item.id))
+              verify(undefined)
               setSkip(false);setPartial('');setMixedCash(0);setMethod(null)
               setAccountId('')
             }}/>
-          <span>{index+1}. {item.deviceModel} {item.serialNumber} · {repairStatusLabel(item.status)}</span>
+          <span>{index+1}. {item.deviceModel} {item.serialNumber}{item.accessories && ' · '+item.accessories} · {repairStatusLabel(item.status)}</span>
         </label>)}
       </fieldset>
         {finalPickup && products.map(line=><label key={line.id}>
@@ -204,6 +213,6 @@ export function RepairPickupDialog({ invoiceId, onClose, onDetails, onDone }: Pr
     {submit.error && <p role="alert">{checking
       ? 'Chưa xác nhận được lần bàn giao trước hoặc phiếu đã thay đổi. Đóng và mở lại phiếu để kiểm tra máy và tiền đã thu.'
       : submit.error.message}</p>}
-    {!checking && ready && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails({ pickupTime, paidTime, receiptReason, note })}>Thu một phần hoặc ghi nợ</button>}
+    {!checking && ready && invoice?.customerPhone && finalPickup && amount>0 && <button className="pickup-more" disabled={submit.isPending} onClick={()=>onDetails({ pickupTime, paidTime, receiptReason, note })}>Thu một phần hoặc ghi nợ</button>}
   </dialog>
 }

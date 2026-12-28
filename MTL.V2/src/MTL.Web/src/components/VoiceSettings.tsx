@@ -5,7 +5,7 @@ import { api, apiFetch } from '../lib/api'
 import { ZaloKeyboardGuide } from './ZaloKeyboardGuide'
 import './voice.css'
 
-type Options={pwa:boolean;zaloText:boolean;zaloVoice:boolean;directPrint:boolean;hints:boolean;speech:string;extract:string;
+type Options={phoneOcr?:boolean;pwa:boolean;zaloText:boolean;zaloVoice:boolean;directPrint:boolean;hints:boolean;speech:string;extract:string;
   maxSeconds:number;budget:number;perMinute:number;perMillionIn:number;perMillionOut:number}
 type Config={options:Options;awaiting:number;group?:string|null;hasKey:boolean;hasSavedKey:boolean;hasServerKey:boolean;hasCdn:boolean;spent:number;warning:boolean;
   tests:{state:string;model:string;elapsedMs:number}[]
@@ -84,6 +84,9 @@ export function VoiceSettings({dirty}:{dirty:(value:boolean)=>void}){
           <input type="checkbox" checked={o[k]} onChange={e=>update({[k]:e.target.checked})}/>
           {['Ghi âm và nhập chữ trên PWA/Web','Nhận chữ Zalo','Nhận thoại Zalo','Cho phép in trực tiếp sau xác nhận','Gợi ý tiếng Việt và thuật ngữ'][i]}</label>)}
       </div>
+      <label className="voice-row"><input type="checkbox" checked={!!o.phoneOcr}
+        onChange={e=>update({phoneOcr:e.target.checked})}/>Đọc SĐT viết tay bằng OpenAI</label>
+      <p>Chỉ gửi vùng ảnh nhân viên đã chọn và đồng ý gửi. Dùng model phân tích có hỗ trợ ảnh và ngân sách AI chung.</p>
       <article className="zalo-keyboard">
         <strong>Micro bàn phím Zalo</strong>
         <p>{data.group?'Nhóm nhận tin · '+data.group:'Kiểm tra kết nối nhóm và bật thông báo trong Cấu hình → Zalo Bot.'}</p>

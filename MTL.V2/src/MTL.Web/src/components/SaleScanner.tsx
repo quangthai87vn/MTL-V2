@@ -33,14 +33,14 @@ export function SaleScanner({ onAdd, cart }: { onAdd: (product: Product) => void
 type ScanTarget = { onMatch: (p: Product) => void; onCode?: never }
   | { onCode: (code: string) => void; onMatch?: never }
 
-export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = false, cart, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; quote?: boolean; cart?: CartLine[]; title?: string }) {
+export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = false, bill = false, cart, title = 'Quét mã sản phẩm' }: ScanTarget & { onClose: () => void; sale?: boolean; quote?: boolean; cart?: CartLine[]; title?: string; bill?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const photo = useRef<HTMLInputElement>(null)
   const skuInput = useRef<HTMLInputElement>(null)
   const [attempt, setAttempt] = useState(0)
   // null uses camera/photo, an empty string waits for the keyboard or USB scanner.
-  const [manual, setManual] = useState<string | null>(null)
+  const [manual, setManual] = useState<string | null>(bill?'':null)
   const [file, setFile] = useState<File>()
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -59,8 +59,9 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
   useEffect(() => {
     const modal = dialog.current!
     modal.showModal()
+    if(bill)skuInput.current?.focus()
     return () => modal.close()
-  }, [])
+  }, [bill])
 
   useEffect(() => {
     if (choosing || manual === '') return
@@ -83,6 +84,10 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
     }
     async function lookup(code: string) {
       stop()
+      if (bill) {
+        setLooking(true)
+        setMessage('Đang tìm phiếu…')
+      }
       if (lookupInCatalog(code)) return
       setLooking(true)
       setMessage('Đang tìm sản phẩm…')
@@ -119,10 +124,10 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
           if (signal.aborted) return
           const code = readProductCode(canvas, image)
           if (code) return lookup(code)
-          return fail('Không đọc được mã. Chọn ảnh rõ, chỉ có một tem ở giữa ảnh.')
+          return fail('Không đọc được mã. Hãy chọn ảnh rõ, chỉ có một mã vạch.')
         } finally { URL.revokeObjectURL(image.src) }
       }
-      if (!navigator.mediaDevices?.getUserMedia) return fail('Camera chưa khả dụng. Hãy mở ứng dụng qua HTTPS hoặc chọn ảnh tem.')
+      if (!navigator.mediaDevices?.getUserMedia) return fail('Camera chưa khả dụng. Hãy mở ứng dụng qua HTTPS hoặc chọn ảnh.')
       const camera = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
       })
@@ -139,21 +144,21 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
           const code = player.readyState >= 2 && readProductCode(canvas, player)
           if (code) { void lookup(code); return }
           timer = window.setTimeout(scan, 140)
-        } catch { fail('Không đọc được hình từ camera. Hãy thử lại hoặc chọn ảnh tem.') }
+        } catch { fail('Không đọc được hình từ camera. Hãy thử lại hoặc chọn ảnh.') }
       }
       scan()
     }
     function hide() { if (document.hidden && !file) close() }
     document.addEventListener('visibilitychange', hide)
-    void start().catch(e => fail(file ? 'Không mở được ảnh tem.' : e?.name === 'NotAllowedError'
-      ? 'Hãy cho phép ứng dụng dùng camera trong cài đặt của thiết bị hoặc chọn ảnh tem.'
-      : 'Không mở được camera. Hãy thử lại hoặc chọn ảnh tem.'))
+    void start().catch(e => fail(file ? 'Không mở được ảnh.' : e?.name === 'NotAllowedError'
+      ? 'Hãy cho phép ứng dụng dùng camera trong cài đặt của thiết bị hoặc chọn ảnh.'
+      : 'Không mở được camera. Hãy thử lại hoặc chọn ảnh.'))
     return () => {
       controller.abort()
       stop()
       document.removeEventListener('visibilitychange', hide)
     }
-  }, [attempt, file, choosing, sale, quote, manual])
+  }, [attempt, file, choosing, sale, quote, manual, bill])
 
   function restart(image?: File, sku: string | null = null) {
     setLooking(false)
@@ -179,11 +184,11 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
       <video ref={video} muted playsInline autoPlay/>
     </div>
     {error ? <p role="alert">{error}</p> : <p role="status">{message || (entering
-      ? 'Quét bằng đầu đọc USB/Bluetooth hoặc nhập SKU rồi nhấn Enter.'
+      ? bill ? 'Quét bill bằng USB/Bluetooth hoặc nhập mã phiếu và nhấn Enter.' : 'Quét bằng đầu đọc USB/Bluetooth hoặc nhập SKU rồi nhấn Enter.'
       : file ? 'Đang đọc ảnh…' : 'Đang mở camera…')}</p>}
     {/* The desktop invoice already has a form. Never let a scanner's Enter submit it. */}
-    {onMatch && (manual === '' || error) && !choosing && <div className="sw-manual">
-      <input ref={skuInput} form="" aria-label="Nhập SKU" placeholder="Nhập SKU" autoFocus={entering}
+    {(onMatch || bill) && (manual === '' || error) && !choosing && <div className="sw-manual">
+      <input ref={skuInput} form="" aria-label={bill?'Mã phiếu':'Nhập SKU'} placeholder={bill?'SC… / HD… / R:…':'Nhập SKU'} autoFocus={entering}
         autoComplete="off" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
@@ -194,10 +199,10 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
       <button className="primary-button" type="button" onClick={submitSku}>Tìm mã</button>
     </div>}
     <footer>
-      {(error || candidate || choosing || entering) && !looking && <button type="button" className="secondary-button" onClick={() => restart()}>Quét lại</button>}
-      {onMatch && !entering && !error && !candidate && !looking &&
+      {(error || candidate || choosing || entering) && !looking && <button type="button" className="secondary-button" onClick={() => restart()}>{bill?'Dùng camera':'Quét lại'}</button>}
+      {(onMatch || bill) && !entering && !error && !candidate && !looking &&
         <button type="button" className="secondary-button" onClick={() => restart(undefined, '')}>
-          <Keyboard size={18}/> Nhập SKU
+          <Keyboard size={18}/> {bill?'Nhập mã phiếu':'Nhập SKU'}
         </button>}
       {candidate && onMatch && <button type="button" className="primary-button" onClick={() => onMatch(candidate)}>Thêm vào phiếu</button>}
       {!candidate && <button type="button" className="secondary-button" disabled={looking} onClick={() => {
@@ -206,7 +211,7 @@ export function ScanDialog({ onClose, onMatch, onCode, sale = false, quote = fal
         setMessage('Chọn ảnh rõ, chỉ có một tem ở giữa ảnh.')
         photo.current?.click()
       }}>
-        <ImagePlus size={18}/> Chọn ảnh tem
+        <ImagePlus size={18}/> {bill?'Chọn ảnh bill':'Chọn ảnh tem'}
       </button>}
       <input ref={photo} hidden type="file" accept="image/*" onChange={e => {
         const image = e.target.files?.[0]

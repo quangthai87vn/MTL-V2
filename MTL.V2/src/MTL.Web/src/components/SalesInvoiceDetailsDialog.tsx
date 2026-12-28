@@ -1,3 +1,4 @@
+import { AttachPhone, RecipientCheck } from './BillContact'
 import { InvoiceCollection } from './InvoiceCollection'
 import { canEditExistingInvoice } from '../mobile/invoiceAction'
 import { SaleActions } from '../mobile/SaleActions'
@@ -26,6 +27,8 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
   const [collectionMethod, setCollectionMethod] = useState<PaymentMethod>('Cash')
   const [collectionAccountId, setCollectionAccountId] = useState('')
   const [collectionAmount, setCollectionAmount] = useState(0)
+  const [verifiedToken,verify]=useState<string>()
+  const [checkedMachines,checkMachines]=useState<string>()
   const [pickupTime,setPickupTime]=useState(()=>initialPickup?.pickupTime ?? pickupNow())
   const [collectionDate, setCollectionDate] = useState(() => initialPickup?.paidTime ?? (drawer === 'partial' ? pickupNow() : toDateTimeLocal(new Date())))
   const [receiptReason, setReceiptReason] = useState(initialPickup?.receiptReason ?? '')
@@ -60,6 +63,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
   const handedOver = machines.filter(machine => ['Delivered','Returned'].includes(machine.status))
   const remaining = machines.filter(machine => !['Delivered','Returned','Cancelled'].includes(machine.status))
   const ready = remaining.filter(machine => awaitsPickup(machine.status))
+  const requireMachineCheck = machines.length>1 && (!checkedMachines || checkedMachines!==invoice?.concurrencyToken)
   const isRepairDelivered = machines.length > 0 && handedOver.length === machines.length
   const [fee, setFee] = useState(0)
   const [stopReason, setStopReason] = useState('Khách không đồng ý báo giá')
@@ -126,9 +130,10 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
       } : null
       if (action === 'collect') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/payments`, payment, options)
       if (action === 'deliverRepair' && (pickupTimeError(pickupTime, ready) || paymentError)) throw new Error('Kiểm tra ngày giờ trả máy và thu tiền.')
-      if (action === 'deliverRepair' && !isRepairAwaitingPickup) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
+      if (action === 'deliverRepair' && (!isRepairAwaitingPickup || requireMachineCheck)) throw new Error('Kiểm tra lại danh sách máy bàn giao.')
       if (action === 'deliverRepair') return api.post<SalesInvoiceDetails>(`/api/sales/${invoiceId}/repairs/deliver`, {
         repairOrderIds: ready.map(machine=>machine.id), concurrencyToken: invoice?.concurrencyToken,
+        recipientVerified: !invoice?.customerPhone && !!verifiedToken && verifiedToken===invoice?.concurrencyToken,
         deliveredAtUtc: pickupUtc(pickupTime),
         payments: payment ? [payment] : [],
         paymentDueDateUtc: collectionRemaining > 0 && debtDueDate ? new Date(debtDueDate).toISOString() : null,
@@ -296,6 +301,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
       <header><h2>{repairStatusLabel(machineStatus)}</h2>
         <button className="secondary-button" disabled={workflowMutation.isPending} onClick={onClose}>Đóng</button></header>
       <small>{invoice.number} · {invoice.customerName}</small>
+      <AttachPhone invoice={invoice} disabled={workflowMutation.isPending}/>
       {selectedMachine && machines.length > 1 ? <label>Chọn máy cập nhật
         <select disabled={workflowMutation.isPending} value={selectedMachine.id} onChange={e=>selectMachine(e.target.value)}>
           {machines.map((m,i)=><option key={m.id} value={m.id}>{i+1}. {m.deviceModel} {m.serialNumber} · {repairStatusLabel(m.status)}</option>)}
@@ -333,6 +339,7 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
       {invoiceQuery.isError && <div className="form-alert">{invoiceQuery.error.message}</div>}
       {invoiceQuery.isLoading && <div className="sales-details-loading">Đang tải hóa đơn…</div>}
       {invoice && <>
+        <AttachPhone invoice={invoice} disabled={workflowMutation.isPending}/>
         {drawer && <div className="ic-summary"><strong>{invoice.customerName} · <CustomerPhone number={invoice.customerPhone}/></strong>
           {invoice.lines.map(line=><div key={line.id}><span>{line.quantity} × {line.productName}</span><b>{currency.format(line.lineTotal)}</b></div>)}
           <div>Tổng cộng <b>{currency.format(invoice.totalAmount)}</b></div>
@@ -359,6 +366,10 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
           ? 'Bàn giao toàn bộ máy còn lại: '+ready.map(m=>m.deviceModel).join(' · ')
           : 'Danh sách máy đã thay đổi. Đóng phiếu và chọn lại máy bàn giao.'}</p>}
         {!quickPickup && invoice.type === 'Repair' && invoice.repairWorkflowEnabled && isRepairAwaitingPickup && !isRepairDelivered && !locked && <section className="sales-details-section repair-workflow-panel no-print">
+          {machines.length>1 && <div className="bill-later"><label><input type="checkbox" checked={!requireMachineCheck}
+            onChange={e=>checkMachines(e.target.checked?invoice.concurrencyToken:undefined)}/>
+            Tôi đã đối chiếu toàn bộ máy còn lại · {ready.map(m=>[m.deviceModel,m.serialNumber].filter(Boolean).join(' ')).join(' · ')}</label></div>}
+          {!invoice.customerPhone && <RecipientCheck checked={!!verifiedToken && verifiedToken===invoice.concurrencyToken} change={yes=>verify(yes?invoice.concurrencyToken:undefined)}/>}
           <RepairPickupTime value={pickupTime} onChange={setPickupTime} machines={ready} disabled={workflowMutation.isPending} />
           {isRepairAwaitingPickup && <label className="repair-reason-field">Ghi chú bàn giao<textarea rows={2} value={repairReason} onChange={e => setRepairReason(e.target.value)} /></label>}
 
@@ -374,15 +385,15 @@ export function SalesInvoiceDetailsDialog({ initialPickup, onPickup, drawer, onP
             {earlierReceipt && <ReceiptReason value={receiptReason} onChange={setReceiptReason} disabled={workflowMutation.isPending}/>}
           </div>
           {paymentError && <small role="alert">{paymentError}</small>}
-          {((invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered') || (invoice.type === 'Repair' && isRepairAwaitingPickup)) && collectionRemaining > 0 && <div className="delivery-debt-approval">
+          {((invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered') || (invoice.type === 'Repair' && isRepairAwaitingPickup)) && collectionRemaining > 0 && (!invoice.customerPhone ? <p role="alert">Bổ sung SĐT trước khi ghi nợ.</p> : <div className="delivery-debt-approval">
             <label><span>Hạn thanh toán phần còn lại</span><input type="datetime-local" value={debtDueDate} onChange={(event) => setDebtDueDate(event.target.value)} /></label>
             <label><span>Lý do giao hàng còn nợ</span><textarea rows={2} value={debtReason} onChange={(event) => setDebtReason(event.target.value)} placeholder="Bắt buộc có quyền phê duyệt công nợ" /></label>
-          </div>}
+          </div>)}
           <div className="sales-workflow-actions">
             {canAct && invoice.type === 'Sale' && invoice.salesOrderStatus !== 'Delivered'
-              ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliver', 'Bàn giao' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Bàn giao {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
+              ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || (!invoice.customerPhone && collectionRemaining>0) || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliver', 'Bàn giao' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Bàn giao {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
               : invoice.type === 'Repair' && isRepairAwaitingPickup
-                ? <button type="button" className="primary-button" disabled={workflowMutation.isPending || !!pickupTimeError(pickupTime, ready) || !!paymentError || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliverRepair', 'Trả máy' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Trả máy {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
+                ? <button type="button" className="primary-button" disabled={requireMachineCheck || (!invoice.customerPhone && (!verifiedToken || verifiedToken!==invoice.concurrencyToken || collectionRemaining>0)) || workflowMutation.isPending || !!pickupTimeError(pickupTime, ready) || !!paymentError || (collectionMethod === 'BankTransfer' && collectionAmount > 0 && !collectionAccountId) || (collectionRemaining > 0 && (!debtDueDate || !debtReason.trim()))} onClick={() => confirmAction('deliverRepair', 'Trả máy' + ' · '+currency.format(collectionAmount))}><PackageCheck size={16} /> Trả máy {collectionAmount > 0 ? 'và thu tiền' : ''}</button>
                 : <button type="button" className="primary-button" disabled={workflowMutation.isPending || collectionAmount <= 0 || (collectionMethod === 'BankTransfer' && !collectionAccountId)} onClick={() => confirmAction('collect', 'Thu tiền' + ' · '+currency.format(collectionAmount))}><Banknote size={16} /> Ghi nhận thu tiền</button>}
           </div>
         </details></section>}
