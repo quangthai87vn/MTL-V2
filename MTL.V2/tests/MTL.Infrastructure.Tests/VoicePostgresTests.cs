@@ -27,18 +27,8 @@ public sealed partial class FinancialServicesPostgresTests
             var body=await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
             Assert.False(body.GetProperty("store").GetBoolean());
             Assert.True(body.GetProperty("text").GetProperty("format").GetProperty("strict").GetBoolean());
-            if(body.GetProperty("input").ValueKind==JsonValueKind.Array)
-            {
-                Assert.Equal("/v1/responses",request.RequestUri!.AbsolutePath);
-                var crop=body.GetProperty("input")[0].GetProperty("content")[0];
-                Assert.Equal("input_image",crop.GetProperty("type").GetString());
-                Assert.StartsWith("data:image/jpeg;base64,",crop.GetProperty("image_url").GetString());
-                var phones=JsonSerializer.Serialize(new{phones=new[]{"+84 900 001 029","400k","0900001029"}});
-                return new(HttpStatusCode.OK){Content=JsonContent.Create(new{
-                    status="completed",usage=new{input_tokens=501,output_tokens=24},
-                    output=new[]{new{type="message",role="assistant",content=new[]{new{type="output_text",text=phones}}}}
-                })};
-            }
+            Assert.Equal("/v1/responses",request.RequestUri!.AbsolutePath);
+            Assert.Equal(JsonValueKind.String,body.GetProperty("input").ValueKind);
             Assert.DoesNotContain("0900000000",body.GetProperty("input").GetString());
             var file=Path.Combine(AppContext.BaseDirectory,"../../../../../src/MTL.Api/Voice/Contract/cases.vi.json");
             using var cases=JsonDocument.Parse(await File.ReadAllTextAsync(file,ct));
@@ -48,38 +38,6 @@ public sealed partial class FinancialServicesPostgresTests
                 output=new[]{new{type="message",role="assistant",content=new[]{new{type="output_text",text=sample.GetRawText()}}}}
             })};
         }
-    }
-
-    [PostgresFact]
-    public async Task PhoneOcr_off_by_default_metered_and_never_stores_a_draft()
-    {
-        var seed=await ResetDatabaseAsync();
-        using var provider=new VoiceProvider();
-        using var container=new ServiceCollection().BuildServiceProvider();
-        var config=new ConfigurationBuilder().AddInMemoryCollection().Build();
-        config["OPENAI_API_KEY"]=Guid.NewGuid().ToString();
-        await using var db=CreateContext(seed);
-        var service=new VoiceService(db,new TestCurrentUser(seed.CompanyId,seed.ActorUserId),
-            new EphemeralDataProtectionProvider(),provider,config,new Wake(),container);
-        var crop=new byte[]{255,216,255,217};
-        var denied=await Assert.ThrowsAsync<VoiceError>(()=>service.ReadPhones(crop,default));
-        Assert.Equal(403,denied.Status);
-        Assert.Equal(0,provider.Calls);
-        var settings=service.New("Settings","defaults");
-        settings.Payload=JsonSerializer.Serialize(new VoiceOptions(PhoneOcr:true));
-        db.Add(settings);
-        await db.SaveChangesAsync();
-        Assert.Equal(new[]{"0900001029"},await service.ReadPhones(crop,default));
-        var usage=Assert.Single(await db.VoiceRecords.Where(r=>r.Kind!="Settings").ToListAsync());
-        Assert.Equal("Usage",usage.Kind);
-        Assert.Equal("PhoneOCR",usage.Channel);
-        Assert.True(usage.Cost>0);
-        Assert.True(string.IsNullOrEmpty(usage.Payload));
-        settings.Payload=JsonSerializer.Serialize(new VoiceOptions(PhoneOcr:true,Budget:0));
-        await db.SaveChangesAsync();
-        var limit=await Assert.ThrowsAsync<VoiceError>(()=>service.ReadPhones(crop,default));
-        Assert.Equal(429,limit.Status);
-        Assert.Equal(1,provider.Calls);
     }
 
     [PostgresFact]
@@ -96,16 +54,23 @@ public sealed partial class FinancialServicesPostgresTests
         await using var writer=CreateContext(seed);
         var voice=Service(writer,seed);
         var settings=voice.New("Settings","defaults");
-        settings.Payload=JsonSerializer.Serialize(new VoiceOptions(Pwa:true));
+        settings.Payload="""{"PhoneOcr":true,"ZaloVoice":true,"Pwa":true,"ZaloText":true,"DirectPrint":true}""";
         writer.Add(settings);
         await writer.SaveChangesAsync();
         var count=await writer.SalesInvoices.CountAsync();
         var customers=await writer.Customers.CountAsync();
         var request=new Analysis(Guid.NewGuid(),"Nhận Asus A540L và Lenovo G40-70, máy chậm","0900000000");
+        var noAudio=await Assert.ThrowsAsync<VoiceError>(()=>voice.Analyze(request,"ZaloVoice",VoiceService.Now,default));
+        Assert.Equal(403,noAudio.Status);
+        Assert.Equal(0,provider.Calls);
+        Assert.False(await writer.VoiceRecords.AnyAsync(r=>r.Kind=="Draft" || r.Kind=="Usage"));
         var draft=await voice.Analyze(request,"PWA",VoiceService.Now,default);
         Assert.Equal(draft.Id,(await voice.Analyze(request,"PWA",VoiceService.Now,default)).Id);
         Assert.Equal(1,provider.Calls);
         var entity=await voice.Owned(draft.Id,default);
+        var spoken=new Approval(draft.Id,draft.Version,true,Spoken:true);
+        await Assert.ThrowsAsync<VoiceError>(()=>voice.Confirm(spoken,new Microsoft.AspNetCore.Http.DefaultHttpContext(),false,default));
+        Assert.Null(entity.InvoiceId);
         Assert.DoesNotContain("0900000000",entity.Payload);
         Assert.DoesNotContain("Asus",entity.Payload);
         Assert.Equal(2,draft.Devices.Length);

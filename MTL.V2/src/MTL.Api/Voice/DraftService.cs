@@ -50,12 +50,11 @@ public sealed partial class VoiceService
         var days=await db.Companies.Where(c=>c.Id==Company).Select(c=>c.DefaultRepairTurnaroundDays).SingleAsync(ct);
         // Only the local directory and the authenticated employee can authorize customer creation.
         var create=!masked.Conflict && customers.Count==0 && !byCode && VoiceParser.GoodPhone(phone)
-            && name.Length is >=2 and <=100 && !VoiceParser.Sensitive(name) && channel!="Test"
+            && name.Length is >=2 and <=100 && !VoiceParser.Sensitive(name)
             && (await VoiceSetup.Principal(services,Company,Actor,ct))?.HasClaim("permission",Permissions.CustomersManage)==true;
         var draft=VoiceParser.Review(result,parsed.Text,at,days,customer,name,phone,create);
         draft=RepairDictation.Apply(draft,parsed) with {Text=masked.Safe};
         if(masked.Conflict) draft=draft with {Phone="",Name="",Questions=["Có nhiều mã hoặc số khác nhau. Chọn lại khách trong PWA.",..draft.Questions]};
-        if(channel=="Test") return draft;
         if(previous?.Expires<=Now)throw new VoiceError("Nháp đã hết hạn.");
         if(previous!=null)
         {
@@ -97,11 +96,11 @@ public sealed partial class VoiceService
         var o=await Require(row.Channel,ct);
         if(approval.Print&&!o.DirectPrint)throw new VoiceError("Chưa bật in trực tiếp. Chọn Lưu và xem trước trên MTL.");
         var d=Read<Draft>(row);
-        if((approval.Spoken || approval.PrintCommand!=null) &&
-           (zalo || !approval.Print || string.IsNullOrEmpty(d.PrintCode) || approval.PrintCommand is not string command ||
-            !(approval.Spoken ? RepairDictation.PrintCommand(command,d.PrintCode) :
-              string.Equals(command.Trim(),"IN "+d.PrintCode,StringComparison.OrdinalIgnoreCase))))
-            throw new VoiceError("Chưa lưu. Hãy nói “Xác nhận in” và đọc đúng từng chữ số trên nháp.");
+        // Reject stale clients sending a recorded command, even if it contains a valid code.
+        if(approval.Spoken || approval.PrintCommand is string command &&
+           (zalo || !approval.Print || string.IsNullOrEmpty(d.PrintCode) ||
+            !string.Equals(command.Trim(),"IN "+d.PrintCode,StringComparison.OrdinalIgnoreCase)))
+            throw new VoiceError("Chưa lưu. Gõ IN kèm mã trên nháp hoặc dùng nút Lưu và in bill.");
         if(d.State=="finance_review" || d.State!="review" && (zalo||!approval.Reviewed))
             throw new VoiceError("Kiểm tra thông tin trong PWA trước khi lưu.");
         var machines=zalo?d.Devices:approval.Devices??d.Devices;

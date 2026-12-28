@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace MTL.Api.Voice;
 
-// Only intake and correction bodies are dictation. Never infer a confirmation from their contents.
+// Only an explicit command can confirm an intake.
 public sealed record ZaloIntakeCommand(string Verb,string Code,string Body)
 {
     const RegexOptions Flags=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.Singleline;
@@ -39,11 +39,6 @@ public sealed record ZaloIntakeCommand(string Verb,string Code,string Body)
         return new(code==""?"NHẬN":"SỬA",code,body);
     }
 
-    public string? Channel(VoiceOptions o) => Verb switch
-    {
-        "VOICE" => o.ZaloVoice ? "ZaloVoice" : null,
-        "NHẬN" when Body=="" && o.ZaloVoice => "ZaloVoice",
-        "NHẬN" or "MẪU" => o.ZaloText ? "ZaloText" : null,
-        _ => o.ZaloText ? "ZaloText" : o.ZaloVoice ? "ZaloVoice" : null
-    };
+    public string? Channel(VoiceOptions o) => o.ZaloText && Verb is
+        "NHẬN" or "MẪU" or "SỬA" or "LIÊN KẾT" or "IN" or "LƯU" or "HỦY" ? "ZaloText" : null;
 }

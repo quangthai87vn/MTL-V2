@@ -13,10 +13,9 @@
 .voice-box .voice-row b{color:var(--brand)}
 .voice-box.voice-box button{display:inline-flex;align-items:center;justify-content:center;font-size:15px;gap:7px;font-weight:650;cursor:pointer;width:auto}
 .voice-box.voice-box button.accent{background:var(--brand);border-color:transparent;color:white}
-.voice-box.voice-box button.record{min-height:58px;font-size:17px}
 .voice-box.voice-box button:disabled{opacity:.52;cursor:default}
 .voice-box.voice-box :is(.voice-note,[role=alert]){background:var(--soft);border-left:3px solid var(--brand);padding:10px;border-radius:5px;color:var(--ink)}
-.voice-box :is(progress,audio){width:100%;accent-color:var(--brand)}
+.voice-box progress{width:100%;accent-color:var(--brand)}
 .voice-box input[type=checkbox]{width:20px;height:20px;accent-color:var(--brand)}
 .voice-box summary{cursor:pointer;padding:9px 0}
 .voice-box.voice-settings{gap:20px;padding:clamp(14px,3vw,28px)}

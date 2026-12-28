@@ -20,15 +20,6 @@ public static class RepairDictation
             return VoiceParser.GoodPhone(n)?n:m.Value;
         },I);
 
-    public static bool PrintCommand(string text,string? code)
-    {
-        if(code==null || !Regex.IsMatch(code,@"^[0-9]{5}$"))return false;
-        var m=Regex.Match(text.Trim().Normalize(),@"\Axác nhận in(?: mã)?[ ,:]+(?<n>(?:[0-9]|"+Digits+@")(?:[ .-]*(?:[0-9]|"+Digits+@")){4})[.!]?\z",I);
-        if(!m.Success)return false;
-        var n=Regex.Replace(m.Groups["n"].Value,@"\p{L}+",w=>Digit(w.Value));
-        return Regex.Replace(n,@"[ .-]","")==code;
-    }
-
     const string Ones=@"một|hai|ba|bốn|năm|sáu|bảy|tám|chín";
     const string Units=@"một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín";
     const string Tens=@"(?:mười|(?:"+Ones+@") mươi)(?: (?:"+Units+@"))?";

@@ -36,7 +36,7 @@ public sealed partial class VoiceService
     {
         var type=Field(body,"event_name");
         if(!bot.Enabled || !bot.Groups || !bot.Connected || !bot.Tested || string.IsNullOrEmpty(bot.Chat) ||
-            type is not ("message.text.received" or "message.voice.received") ||
+            type!="message.text.received" ||
             !body.TryGetProperty("message",out var m) || m.ValueKind!=JsonValueKind.Object ||
             !m.TryGetProperty("chat",out var chat) || Field(chat,"id")!=bot.Chat || Field(chat,"chat_type")!="GROUP" ||
             !m.TryGetProperty("from",out var from) || Field(from,"id").Length is 0 or >200 ||
@@ -46,10 +46,9 @@ public sealed partial class VoiceService
         if(stamp is >0 and <10000000000)stamp*=1000;
         if(stamp<Now.AddMinutes(-5).ToUnixTimeMilliseconds() || stamp>Now.AddSeconds(30).ToUnixTimeMilliseconds())return;
         var at=DateTimeOffset.FromUnixTimeMilliseconds(stamp);
-        var audio=type=="message.voice.received";
-        var raw=Field(m,audio?"voice_url":"text");
+        var raw=Field(m,"text");
         if(raw.Length is 0 or >3500)return;
-        var command=audio?new ZaloIntakeCommand("VOICE","",raw):ZaloIntakeCommand.Parse(raw,bot.Name);
+        var command=ZaloIntakeCommand.Parse(raw,bot.Name);
         if(command==null)return;
         var (verb,code,data)=command;
         var rows=context.VoiceRecords.IgnoreQueryFilters().Where(r=>r.CompanyId==bot.CompanyId);
@@ -58,7 +57,7 @@ public sealed partial class VoiceService
         var o=JsonSerializer.Deserialize<VoiceOptions>(settings.Payload)!;
         var channel=command.Channel(o);
         if(channel==null)return;
-        if(verb=="NHẬN" && data=="" && channel=="ZaloText")verb="MẪU";
+        if(verb=="NHẬN" && data=="")verb="MẪU";
         var hash=VoiceSetup.Hash(bot.Destination+":"+Field(from,"id"));
         var key=VoiceSetup.Hash(bot.BotId+":"+bot.Chat+":"+Field(m,"message_id"));
         if(await rows.AnyAsync(r=>r.Kind=="Event" && r.Key==key,ct))return;
@@ -79,24 +78,6 @@ public sealed partial class VoiceService
         {
             if(link?.State!="Active" || link.Destination!=bot.Destination || at<link.Created.AddSeconds(-1) ||
                 await VoiceSetup.Principal(sp,bot.CompanyId,link.Actor,ct)==null)return;
-            if(audio)
-            {
-                var session=await rows.SingleOrDefaultAsync(x=>x.Kind=="Session"&&x.Key==link.Version.ToString(),ct);
-                if(session==null || session.Expires<=Now || at<session.Created.AddSeconds(-1))return;
-                if(session.Model!="")
-                {
-                    // A second voice note is a confirmation only after the matching preview was sent.
-                    var draft=await rows.AsNoTracking().SingleOrDefaultAsync(x=>x.Kind=="Draft" && x.Actor==link.Actor &&
-                        x.Destination==bot.Destination && x.State=="Review" && x.LinkVersion==link.Version &&
-                        x.Model==session.Model && x.Expires>Now,ct);
-                    if(draft==null || !Guid.TryParseExact(draft.Key,"N",out var preview) ||
-                        !await context.BotMessages.IgnoreQueryFilters().AnyAsync(x=>x.CompanyId==bot.CompanyId &&
-                            x.Destination==bot.Destination && x.Kind=="Assistant" && x.DocumentId==preview &&
-                            x.Status=="Sent" && x.Sent!=null && x.Sent<=at,ct))return;
-                    code=session.Model;
-                }
-                context.Remove(session);
-            }
             ev.Actor=link.Actor;ev.State="Ready";ev.LinkVersion=link.Version;
             ev.Payload=Protector(secrets,ev).Protect(JsonSerializer.Serialize(new Incoming(verb,code,data,link.Version)));
         }
@@ -116,10 +97,10 @@ public sealed partial class VoiceService
     static string KeyboardHelp(VoiceOptions o) =>
         "Nhắc Bot và gửi tin CHỮ theo mẫu bên dưới.\n"+
         "NHẬN [mã KH] Dell 5490 mất nguồn, có sạc. Hẹn mai 16 giờ.\n"+
-        "Gõ mã khách thật rồi dùng micro trên bàn phím để đọc phần còn lại. Kiểm tra chữ trước khi gửi.\n"+
+        "Thay [mã KH] bằng mã khách thật rồi kiểm tra nội dung trước khi gửi.\n"+
         "Xem nháp, trả lời trong 5 phút bằng mã Bot cấp. "+
         (o.DirectPrint?"IN để lưu và in bill 80 mm, ":"")+"LƯU để lưu, SỬA để đính chính, HỦY để bỏ nháp.";
-    const string Alternate="Dùng micro bàn phím với NHẬN … hoặc mở https://admin.mtl.vn/mobile/#/sales?voice=new";
+    const string Alternate="Gửi MẪU để xem cách nhập hoặc mở https://admin.mtl.vn/mobile/#/sales";
     static string ShortField(string text)
     {
         var safe=Regex.Replace(Regex.Replace(text,@"[^\p{L}\p{M}\d /.,+-]"," "),@"(?:\d[ ./+-]*){6,}","…");
@@ -127,39 +108,16 @@ public sealed partial class VoiceService
     }
     async Task<string?> Handle(VoiceRecord ev,HttpContext http,CancellationToken ct)
     {
+        if(ev.Channel!="ZaloText")return null; // Ignore pending audio from previous releases.
         var msg=Read<Incoming>(ev);
         var dest=ev.Destination;
         if(!await Linked(dest,ct,msg.Link))return null;
         var o=await Require(ev.Channel,ct);
-        if(msg.Command=="MẪU")return KeyboardHelp(o);
+        if(msg.Command=="MẪU" || msg.Command=="NHẬN" && msg.Body=="")return KeyboardHelp(o);
         string text=msg.Body;
         VoiceRecord? old=null;
         string? phone=null;
-        async Task Listen(string confirmation)
-        {
-            var session=await db.VoiceRecords.SingleOrDefaultAsync(x=>x.Kind=="Session"&&x.Key==msg.Link.ToString(),ct);
-            if(session==null){session=New("Session",msg.Link.ToString());db.Add(session);}
-            session.Created=Now;session.Version=Guid.NewGuid();session.Expires=Now.AddSeconds(100);
-            session.Model=confirmation;
-        }
-        if(msg.Command=="NHẬN" && text=="")
-        {
-            await Listen("");
-            return "Trong 100 giây, trả lời tin này bằng ghi âm. Tránh nêu thông tin riêng tư."+
-                (o.ZaloText?" Gửi MẪU để xem cách dùng micro bàn phím.":"");
-        }
-        if(msg.Command=="VOICE")
-        {
-            var bytes=await VoiceAudio.Download(text,config["Voice:CdnHosts"],ct);
-            text=await Transcribe(bytes,o,ev.Channel,ev.Id,ct);
-            if(msg.Code!="")
-            {
-                if(!RepairDictation.PrintCommand(text,msg.Code))
-                    return $"Chưa lưu. Nếu muốn lưu và in, trả lời bằng chữ IN {msg.Code}.";
-                msg=msg with {Command="IN"};
-            }
-        }
-        if(msg.Command is not ("NHẬN" or "VOICE"))
+        if(msg.Command!="NHẬN")
         {
             var earliest=ev.Created.AddMinutes(-5);
             old=await db.VoiceRecords.SingleOrDefaultAsync(r=>r.Kind=="Draft"&&r.Actor==Actor&&r.Destination==dest &&
@@ -215,11 +173,6 @@ public sealed partial class VoiceService
                 missing?"Thiếu giá":showPrices?"Dự kiến "+Price(prices.Sum(p=>p.Amount!.Value))+" · Chưa thu":"Kiểm tra trên PWA";
             var customer=(draft.NewCustomer?"Khách mới":draft.CustomerId!=null?"Khách cũ":"Kiểm tra khách")+
                 (options.Customer&&draft.Name!=""?" · "+ShortField(draft.Name):"");
-            if(show&&o.DirectPrint&&o.ZaloVoice)
-            {
-                await Listen(code);
-                action+=$"\nHoặc trả lời bằng thoại trong 100 giây “Xác nhận in {code}”";
-            }
             return $"NHÁP {code} · 5 phút\n{customer}{last}\n{list}\nHẹn {(draft.DefaultDate?"mặc định ":"")}{due} · "+
                 total+$"\n{action}\nSỬA {code} … · HỦY {code}"+link;
         }

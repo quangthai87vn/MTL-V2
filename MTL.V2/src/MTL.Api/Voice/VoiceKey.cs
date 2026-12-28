@@ -39,7 +39,7 @@ public sealed partial class VoiceService
             throw new VoiceError("Dán khóa bí mật OpenAI bắt đầu bằng sk-.");
 
         // Authenticate the candidate before replacing a working key. No paid generation.
-        var response=await Call("models",null,false,ct,candidate);
+        var response=await Call("models",null,ct,candidate);
         if (response.ValueKind!=System.Text.Json.JsonValueKind.Object ||
             !response.TryGetProperty("data",out var models) || models.ValueKind!=System.Text.Json.JsonValueKind.Array ||
             models.GetArrayLength()==0)

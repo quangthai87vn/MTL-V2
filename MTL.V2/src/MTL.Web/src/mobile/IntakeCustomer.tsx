@@ -17,7 +17,7 @@ export function IntakeCustomer({ phone, name, setPhone, setName, select, busy, f
   const {hasPermission} = useAuth()
   const [adding, add] = useState(false)
   if (!hasPermission('customers.read')) return <p>Không có quyền tra cứu khách hàng.</p>
-  return <CustomerPicker scanPhone initial={phone} busy={busy} select={select}
+  return <CustomerPicker initial={phone} busy={busy} select={select}
     change={value=>{ setPhone(value); setName(''); add(false) }}
     add={digits=>!hasPermission('customers.manage') ? <p>Liên hệ người có quyền thêm khách hàng.</p>
       : create || !adding ? <button className="ri-primary" disabled={busy}

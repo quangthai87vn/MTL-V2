@@ -1,5 +1,4 @@
 import { AttachPhone, LaterChoice } from './BillContact'
-import { PhonePhoto } from './PhonePhoto'
 import { InvoiceCollection } from './InvoiceCollection'
 import {customerSearch} from '../lib/customerSearch'
 import { composeRepairNote, manualRepairNote, repairSummary } from '../lib/repairNotes'
@@ -1248,7 +1247,7 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
       !!original.revenueRecognizedAtUtc || !!original.deliveredAtUtc || original.payments.some(pay => pay.isRefund || pay.isScheduled))
     return <>
     <IntakeHistory.Provider value={{Editor:SalesInvoiceDialog, openIds:[...(parentIntake?.openIds ?? []), ...(original ? [original.id] : [])]}}>
-    <RepairIntake cardProps={cardProps} voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText||voiceFeatures.data?.zaloVoice))}
+    <RepairIntake cardProps={cardProps} voiceAllowed={!!(enableVoice && (voiceFeatures.data?.pwa||voiceFeatures.data?.zaloText))}
     startVoice={voice}
     setDue={value=>setExpectedReturnAt(toDateTimeLocal(new Date(value)))}
     original={original} readOnly={readOnly} notesOnly={notesOnly} quoteLocked={quoteLocked}
@@ -1421,7 +1420,6 @@ function InvoiceEditor({ voice, startNew, preset, onPickup, copyFrom, showAction
             {!invoiceId && <LaterChoice {...later} repair={invoiceType==='Repair'} disabled={fieldsLocked}/>}
             {saved && <AttachPhone invoice={saved} done={onClose}/>}
             {!deferContact && <div inert={fieldsLocked} className="invoice-customer-block">
-              {!invoiceId && <PhonePhoto use={number=>{changeContactMode(false);setCustomerPhone(number);setCustomerSuggestionOpen(true)}}/>}
               <div className="customer-lookup-row">
                 <label><span>Số điện thoại khách hàng *</span><div className="customer-phone-field"><Phone size={17} /><input type="tel" inputMode="numeric" value={customerPhone} onFocus={() => setCustomerSuggestionOpen(true)} onBlur={() => window.setTimeout(() => setCustomerSuggestionOpen(false), 150)} onChange={(event) => { setCustomerPhone(normalizePhone(event.target.value)); setCustomerId(undefined); setCustomerHistory(null); setCustomerEmail(''); setCustomerAddress(''); setCustomerNotes(''); setCustomerSuggestionOpen(true); lookupMutation.reset() }} placeholder="Gõ từ 3 số để tìm khách hàng…" autoComplete="off" required />
                   {customerSuggestionOpen && typedPhone.length >= 3 && <div className="customer-phone-suggestions">

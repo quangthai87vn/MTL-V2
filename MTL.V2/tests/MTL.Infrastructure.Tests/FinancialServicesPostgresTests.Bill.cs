@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using MTL.Api.Controllers;
-using MTL.Api.Voice;
 using MTL.Domain.Catalog;
 using MTL.Domain.Identity;
 using MTL.Domain.Sales;
@@ -12,14 +11,6 @@ namespace MTL.Infrastructure.Tests;
 
 public sealed partial class FinancialServicesPostgresTests
 {
-    [Fact]
-    public void PhoneOcr_candidates_require_complete_numbers_and_keep_leading_zero()
-    {
-        Assert.Equal(new[] {"0900001029","0360001022"},
-            PhoneOcrController.Candidates(["+84 900.001.029", "0900001029", "036-000-1022", "400k",
-                "HP450G5", "900001029", "S/N 0900001029", "090000102", "090O001029", "09000010299", null]));
-    }
-
     [PostgresFact]
     public async Task Bill_deferred_sale_links_once_without_reposting_stock_or_money()
     {

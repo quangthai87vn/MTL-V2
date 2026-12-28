@@ -18,7 +18,7 @@ public class ZaloKeyboardTests
     {
         var cmd=ZaloIntakeCommand.Parse(text.Normalize(System.Text.NormalizationForm.FormD),"Bot Ây Ai MTL");
         Assert.Equal(new ZaloIntakeCommand(verb,code,""),cmd);
-        Assert.Equal(verb=="NHẬN"?"ZaloVoice":"ZaloText",cmd!.Channel(new(ZaloText:true,ZaloVoice:true)));
+        Assert.Equal("ZaloText",cmd!.Channel(TextOnly));
     }
 
     [Theory]
@@ -39,8 +39,7 @@ public class ZaloKeyboardTests
         var cmd=ZaloIntakeCommand.Parse(text.Normalize(System.Text.NormalizationForm.FormD),"Mỹ Tho Laptop")!;
         Assert.Equal("NHẬN",cmd.Verb);
         Assert.Equal("ZaloText",cmd.Channel(TextOnly));
-        Assert.Equal("ZaloText",cmd.Channel(new(ZaloText:true,ZaloVoice:true)));
-        Assert.Null(cmd.Channel(new(ZaloVoice:true)));
+        Assert.Null(cmd.Channel(new()));
         var parsed=VoiceParser.Mask(cmd.Body,null);
         Assert.Equal("KH004142",parsed.Reference);
         Assert.Empty(parsed.Name);
@@ -62,15 +61,14 @@ public class ZaloKeyboardTests
         Assert.Null(ZaloIntakeCommand.Parse(raw,"Bot"));
 
     [Fact]
-    public void Commands_keep_voice_and_text_separate()
+    public void Empty_intake_and_help_commands_are_text_only()
     {
         var sample=ZaloIntakeCommand.Parse("@Bot Mẫu?","Bot")!;
         Assert.Equal("MẪU",sample.Verb);
-        Assert.Null(sample.Channel(new(ZaloVoice:true)));
+        Assert.Null(sample.Channel(new()));
         Assert.Equal("ZaloText",sample.Channel(TextOnly));
         var prompt=ZaloIntakeCommand.Parse("NHẬN","Bot")!;
         Assert.Equal("ZaloText",prompt.Channel(TextOnly));
-        Assert.Equal("ZaloVoice",prompt.Channel(new(ZaloText:true,ZaloVoice:true)));
         Assert.Null(new ZaloIntakeCommand("VOICE","","anything").Channel(TextOnly));
         Assert.Equal(new ZaloIntakeCommand("SỬA","12345","không có sạc"),
             ZaloIntakeCommand.Parse("@Bot Sửa 12345: không có sạc","Bot"));
