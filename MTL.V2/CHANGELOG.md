@@ -1,5 +1,9 @@
 # Lịch sử thay đổi MTL.V2
 
+## 0.1.61 · 28/12/2026
+
+- Bỏ đọc SĐT từ ảnh và nhận máy bằng giọng nói. Giữ tra cứu, bổ sung SĐT bằng tay, tiếp nhận từ văn bản trên Web/PWA và Zalo, quét mã bill và đọc căn cước khi thu hàng.
+
 ## 0.1.49 · 22/12/2026
 
 - Lập, quản lý phiên bản, xem trước và in báo giá A4 trên Web và PWA. Báo giá chưa chuyển không thu tiền hoặc giữ kho.

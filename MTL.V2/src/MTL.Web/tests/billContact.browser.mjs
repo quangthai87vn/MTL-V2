@@ -1,13 +1,12 @@
 // Build MTL.Web first and set MTL_BILL_TEST_OUTPUT when running RepairHandoverPrintTests.
 // This browser test intercepts every request. No production data, payments or AI calls.
-import {Buffer} from 'node:buffer'
 import {createRequire} from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import assert from 'node:assert/strict'
 const {chromium}=createRequire(import.meta.url)('playwright')
-const out=path.resolve('../../artifacts/bill-ui')
+const out=path.resolve('../../artifacts/text-intake-ui')
 const bills=path.resolve(process.env.MTL_BILL_TEST_OUTPUT || '../../artifacts/bills')
 fs.mkdirSync(out,{recursive:true})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
@@ -36,13 +35,13 @@ try{
     const req=r.request(),url=new URL(req.url()),k=url.pathname
     if(url.hostname!=='mtl.test')return r.abort()
     if(!k.startsWith('/api/')){
-      const file=path.resolve('dist',k==='/mobile/'?'mobile/index.html':k==='/sales'?'index.html':k.slice(1))
+      const file=path.resolve('dist',k==='/mobile/'?'mobile/index.html':['/sales','/settings'].includes(k)?'index.html':k.slice(1))
       if(!file.startsWith(path.resolve('dist')+path.sep)||!fs.existsSync(file))return r.abort()
       return r.fulfill({path:file})
     }
     let json=[]
     if(k==='/api/auth/me')json={id:'u',companyId:'co',email:'demo@example.test',fullName:'Nhân viên thử',roles:['Administrator'],
-      permissions:['sales.read','sales.manage','customers.read','customers.manage','tradeins.read','products.read','inventory.manage','sales.orders.deliver','repair.orders.deliver']}
+      permissions:['settings.manage','sales.read','sales.manage','customers.read','customers.manage','tradeins.read','products.read','inventory.manage','sales.orders.deliver','repair.orders.deliver']}
     if(k==='/api/auth/csrf')json={token:'fixture'}
     if(k==='/api/settings/invoice')json={defaultRepairTurnaroundDays:5,defaultWarrantyMonths:3}
     if(k==='/api/sales')json={items:[invoice],total:1,totalCount:1,page:1,pageSize:25,summary:{}}
@@ -55,14 +54,9 @@ try{
       created.push({saved,key:req.headers()['idempotency-key']})
       json={...invoice,...saved,id,number:saved.type==='Repair'?number:'HD20261217-002'}
     }
-    if(k==='/api/sales/phone-ocr'){
-      writes.push(k)
-      const data=req.postDataBuffer()
-      assert.equal(req.headers()['x-mtl-ocr-consent'],'crop-only')
-      assert.equal(req.headers()['content-type'],'image/jpeg')
-      assert(data && data[0]===255 && data[1]===216 && data.length<1048576)
-      return r.fulfill({status:403,json:{message:'Chưa bật OCR. Hãy nhập tay.'}})
-    }
+    // A rolling upgrade can still serve old feature flags. Do not offer retired inputs.
+    if(k==='/api/voice')json={pwa:true,zaloText:true,zaloVoice:true,hasKey:true,directPrint:true,linked:'Active'}
+    if(k==='/api/voice/settings')json={options:{pwa:true,zaloText:true,directPrint:true,phoneOcr:true,zaloVoice:true,budget:5,perMillionIn:.1,perMillionOut:.5,extract:'gpt-6-luna'},usage:[],links:[],hasKey:true,hasSavedKey:true,spent:0}
     if(k==='/api/customers/search')json={items:[customer],total:1}
     if(k==='/api/print/lookup'){
       const code=url.searchParams.get('code')
@@ -178,42 +172,30 @@ try{
     await shot('pickup')
     assert(!writes.some(x=>x.includes('/sales/')))
     await button('Bổ sung SĐT').click()
-    await button('Quét SĐT từ ảnh').click()
-    await shot('ocr')
-    // Exercise cropping, consent and provider refusal with an artificial test card.
-    const card=await p.evaluate(()=>{
-      const c=document.createElement('canvas')
-      c.width=1200;c.height=750
-      const ctx=c.getContext('2d')
-      ctx.fillStyle='#d4d7db';ctx.fillRect(0,0,c.width,c.height)
-      ctx.translate(600,375);ctx.rotate(-.07)
-      ctx.fillStyle='#fff8bb';ctx.fillRect(-495,-140,990,280)
-      ctx.fillStyle='#103681';ctx.font='italic bold 102px sans-serif'
-      ctx.textAlign='center';ctx.fillText('0900 001 029',0,35)
-      return c.toDataURL().split(',')[1]
-    })
-    await p.locator('.bill-dialog input[type=file]').setInputFiles({name:'test.png',mimeType:'image/png',buffer:Buffer.from(card,'base64')})
-    await p.locator('.bill-dialog canvas').waitFor()
-    assert(!writes.includes('/api/sales/phone-ocr'))
-    await shot('crop')
-    await button('Gửi vùng ảnh cho OpenAI và đọc số').click()
-    await p.locator('.bill-dialog [role=alert]').filter({hasText:'Chưa bật OCR'}).waitFor()
-    assert(await button('Dùng số này').isDisabled())
-    await p.locator('.bill-dialog input[type=tel]').fill('+84 900 001 029')
-    await button('Dùng số này').click()
+    await p.locator('.bill-dialog [role=combobox]').fill(customer.phone)
+    assert.equal(await button('Quét SĐT từ ảnh').count(),0)
     await p.locator('.bill-dialog [role=option]').first().click()
     await shot('contact')
     await button('Lưu liên hệ').click()
     await p.getByText(customer.fullName,{exact:true}).first().waitFor()
-    assert.deepEqual(writes.filter(k=>k.startsWith('/api/sales/')),['/api/sales/phone-ocr','/api/sales/'+id+'/contact'])
+    assert.deepEqual(writes.filter(k=>k.startsWith('/api/sales/')),['/api/sales/'+id+'/contact'])
     for(const repair of [true,false]){
       await p.reload()
-      if(mobile){await button('Tạo nhanh').click();await button(repair?'Tiếp nhận sửa chữa':'Lập hóa đơn bán hàng').click()}
+      if(mobile){await button('Tạo nhanh').click();assert.equal(await p.getByText(/giọng nói|ghi âm/i).count(),0);await button(repair?'Tiếp nhận sửa chữa':'Lập hóa đơn bán hàng').click()}
       else await p.locator('button.primary-button').filter({hasText:repair?'Sửa chữa':'Bán hàng'}).first().click()
       const defer=p.locator('.bill-later input[type=checkbox]').first()
       await defer.waitFor()
       assert(!await defer.isChecked())
-      await button('Quét SĐT từ ảnh').waitFor()
+      assert.equal(await button('Quét SĐT từ ảnh').count(),0)
+      if(repair){
+        await button('Điền phiếu từ văn bản').click()
+        await p.locator('.voice-box textarea').fill('Dell 5490 mất nguồn, có sạc')
+        await p.getByText('Liên kết nhân viên Zalo').waitFor()
+        assert.equal(await p.locator('.voice-box audio,.voice-box input[type=file]').count(),0)
+        assert.equal(await p.getByText(/giọng nói|ghi âm|micro|nhận thoại/i).count(),0)
+        await shot('text')
+        await button('Quay lại nhập tay').click()
+      }
       await defer.check()
       assert((await defer.boundingBox()).width<=26,'checkbox should fit its label')
       await shot(repair?'intake':'sale')
@@ -242,6 +224,16 @@ try{
       assert(key && saved.deferContact && !saved.customerId && !saved.customerPhone && !saved.customerEmail)
       assert.equal(saved.type,repair?'Repair':'Sale')
     }
+    if(!mobile){
+      await p.goto('https://mtl.test/settings')
+      await p.getByText('MTL AI Assistant',{exact:true}).first().click()
+      await p.getByText('Tiếp nhận từ văn bản',{exact:true}).waitFor()
+      await p.getByText('Nhận văn bản từ Zalo',{exact:true}).waitFor()
+      assert.equal(await p.locator('.voice-settings input[type=file],.voice-settings audio').count(),0)
+      assert.equal(await p.getByText(/giọng nói|ghi âm|micro|nhận thoại|viết tay|chép lời/i).count(),0)
+      await shot('settings')
+    }
+    assert(!writes.some(k=>['/api/sales/phone-ocr','/api/voice/speech','/api/voice/test'].includes(k)))
     assert.deepEqual(errors,[])
     console.log('OK',width)
   }catch(e){

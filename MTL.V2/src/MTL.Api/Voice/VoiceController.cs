@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -22,7 +21,7 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         var destination=group?.Destination;
         var linked=await db.VoiceRecords.Where(r=>r.Actor==voice.Actor && r.Kind=="Link" && r.Destination==destination)
             .OrderByDescending(x=>x.State=="Active").ThenByDescending(x=>x.Created).Select(x=>x.State).FirstOrDefaultAsync(ct);
-        return Ok(new {o.Pwa,o.ZaloText,o.ZaloVoice,o.MaxSeconds,o.DirectPrint,linked,voice.HasKey,botName=group?.Name});
+        return Ok(new {o.Pwa,o.ZaloText,o.DirectPrint,linked,voice.HasKey,botName=group?.Name});
     }
 
     [HttpGet("settings"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage)]
@@ -40,8 +39,7 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
         var spent=usage.Sum(r=>r.Cost);
         var group=await db.StaffBots.AsNoTracking().Where(b=>b.Enabled && b.Connected && b.Tested &&
             b.Groups && b.Chat!=null).Select(b=>b.GroupName??"Nhóm đã kết nối").SingleOrDefaultAsync(ct);
-        return Ok(new {options,group,voice.HasKey,voice.HasSavedKey,voice.HasServerKey,voice.HasCdn,links,awaiting,spent,warning=spent>=options.Budget*0.8m,
-            tests=usage.Where(u=>u.Channel=="Test").OrderByDescending(r=>r.Created).DistinctBy(r=>r.Model),
+        return Ok(new {options,group,voice.HasKey,voice.HasSavedKey,voice.HasServerKey,links,awaiting,spent,warning=spent>=options.Budget*0.8m,
             usage=usage.GroupBy(r=>new{day=DateOnly.FromDateTime(r.Created.AddHours(7).Date),r.Channel,r.Model})
                 .OrderByDescending(g=>g.Key.day).Select(g=>new{g.Key.day,g.Key.Channel,g.Key.Model,calls=g.Count(),
                     seconds=g.Sum(r=>r.Seconds),input=g.Sum(r=>r.InputTokens),output=g.Sum(r=>r.OutputTokens),
@@ -52,7 +50,6 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
     public async Task<IActionResult> Configure(VoiceOptions options,CancellationToken ct)
     {
         options.Check();
-        if(options.ZaloVoice && !voice.HasCdn)throw new VoiceError("Cần cấu hình VOICE_CDN_HOSTS đã xác minh trước khi bật thoại Zalo.");
         var r=await db.VoiceRecords.SingleOrDefaultAsync(x=>x.Kind=="Settings",ct);
         if(r==null){r=voice.New("Settings","defaults");db.Add(r);}
         r.Payload=JsonSerializer.Serialize(options);r.Actor=voice.Actor;r.Version=Guid.NewGuid();
@@ -79,32 +76,9 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
     public async Task<IActionResult> Check(CancellationToken ct)
     {
         var o=await voice.Options(ct);
-        return Ok(new {speech=await voice.CheckModel(o.Speech,ct),extract=await voice.CheckModel(o.Extract,ct)});
+        return Ok(new {extract=await voice.CheckModel(o.Extract,ct)});
     }
 
-    [HttpPost("test"),Authorize(Roles=Admin,Policy=Permissions.SettingsManage),RequestSizeLimit(8500000)]
-    public async Task<IActionResult> Test(IFormFile file,[FromForm] bool confirmed,[FromForm] Guid requestId,CancellationToken ct)
-    {
-        if(!confirmed || requestId==Guid.Empty)return BadRequest();
-        var timer=Stopwatch.StartNew();
-        var text=await Audio(file,requestId,"Test",ct);
-        var speechMs=timer.ElapsedMilliseconds;
-        var d=await voice.Analyze(new(requestId,text),"Test",VoiceService.Now,ct);
-        var key=requestId.ToString("N")+":";
-        var cost=await db.VoiceRecords.Where(r=>r.Kind=="Usage" && r.Key.StartsWith(key)).SumAsync(r=>r.Cost,ct);
-        return Ok(new {speechMs,totalMs=timer.ElapsedMilliseconds,cost,d.State,d.Devices});
-    }
-    private async Task<string> Audio(IFormFile file,Guid requestId,string channel,CancellationToken ct)
-    {
-        if(requestId==Guid.Empty||file.Length is <=0 or >VoiceAudio.Limit)throw new VoiceError("Tệp rỗng hoặc quá 8 MiB.");
-        var o=await voice.Require(channel,ct);
-        await using var stream=file.OpenReadStream();
-        return await voice.Transcribe(await VoiceAudio.Bounded(stream,VoiceAudio.Limit,ct),o,channel,requestId,ct);
-    }
-
-    [HttpPost("speech"),RequestSizeLimit(8500000)]
-    public async Task<IActionResult> Speech(IFormFile file,[FromForm] Guid requestId,CancellationToken ct) =>
-        Ok(new {text=await Audio(file,requestId,"PWA",ct)});
     [HttpPost("analyze")]
     public async Task<IActionResult> Analyze(Analysis input,CancellationToken ct) =>
         Ok(await voice.Analyze(input,"PWA",VoiceService.Now,ct));
@@ -181,7 +155,7 @@ public sealed class VoiceController(VoiceService voice,AppDbContext db) : Contro
     {
         var o=await voice.Options(ct);
         var b=await db.StaffBots.SingleOrDefaultAsync(x=>x.Enabled&&x.Connected&&x.Tested&&x.Chat!=null,ct);
-        if(b==null || !(o.ZaloText||o.ZaloVoice))throw new VoiceError("Kiểm tra nhóm và kênh Zalo.");
+        if(b==null || !o.ZaloText)throw new VoiceError("Kiểm tra nhóm và kênh Zalo.");
         var code=Convert.ToHexString(RandomNumberGenerator.GetBytes(6));
         var r=voice.New("Pair",VoiceSetup.Hash(code));
         r.Destination=b.Destination;r.Expires=VoiceService.Now.AddMinutes(5);

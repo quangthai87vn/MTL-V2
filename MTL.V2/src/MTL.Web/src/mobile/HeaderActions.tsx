@@ -2,10 +2,9 @@ import { useQuoteOptions } from '../lib/quoteOptions'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { Users, Mic, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
+import { Users, PackageOpen, Plus, ReceiptText, ScanBarcode, Wrench, X } from 'lucide-react'
 import { ScanDialog } from '../components/SaleScanner'
 import { api } from '../lib/api'
-import { useVoice } from '../components/useVoice'
 import type { Launch } from './layout'
 
 const actions = [
@@ -26,7 +25,6 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const canScan = permissions.includes('sales.read') || permissions.includes('products.read')
-  const voice=useVoice(['sales.manage','sales.read','customers.read'].every(p=>permissions.includes(p)))
   const options = actions.filter(([area]) => permissions.includes(area+'.read') && permissions.includes(area+'.manage'))
   useEffect(() => () => request.current?.abort(), [])
   useEffect(() => {
@@ -70,7 +68,6 @@ export function HeaderActions({ permissions }: { permissions: string[] }) {
       <section>
         <header><h3>{panel === 'create' ? 'Tạo nhanh' : 'Quét mã'}</h3><button aria-label="Đóng" onClick={close}><X/></button></header>
         {panel==='create' && quotes?.manage && <button onClick={()=>{close();navigate('/sales/quotes?new=1')}}><ReceiptText size={21}/>Lập báo giá</button>}
-        {panel==='create' && (voice.data?.pwa||voice.data?.zaloText||voice.data?.zaloVoice) && <button onClick={()=>go('/sales?voice=new',{create:'Repair'})}><Mic size={21}/>{voice.data?.pwa?'Nhận máy bằng giọng nói':'Nhận máy qua Zalo'}</button>}
         {panel === 'create' ? options.map(([area,create,label,Icon])=>
           <button key={create} onClick={()=>go(area === 'tradeins' ? '/trade-ins' : '/'+area, {create})}><Icon size={21}/>{label}</button>)
         : panel === 'loading' ? <p role="status">Đang tra cứu…</p>

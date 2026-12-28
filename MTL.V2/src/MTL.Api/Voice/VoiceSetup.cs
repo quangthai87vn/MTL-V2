@@ -24,7 +24,6 @@ public static class VoiceSetup
         }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect=false, UseCookies=false })
           .RemoveAllLoggers();
         services.AddScoped<VoiceService>();
-        services.AddScoped<IPhoneRecognizer>(provider => provider.GetRequiredService<VoiceService>());
         services.AddSingleton<Wake>();
         services.AddHostedService<VoiceWorker>();
     }
@@ -69,17 +68,16 @@ public sealed class VoiceErrorsAttribute : ExceptionFilterAttribute
     }
 }
 
-public sealed record VoiceOptions(bool Pwa=false, bool ZaloText=false, bool ZaloVoice=false, bool DirectPrint=false,
-    string Speech="gpt-transcribe", string Extract="gpt-6-luna", int MaxSeconds=60, decimal Budget=5m,
-    decimal PerMinute=0.0045m, decimal PerMillionIn=0.10m, decimal PerMillionOut=0.50m, bool Hints=true, bool PhoneOcr=false)
+public sealed record VoiceOptions(bool Pwa=false, bool ZaloText=false, bool DirectPrint=false,
+    string Extract="gpt-6-luna", decimal Budget=5m,
+    decimal PerMillionIn=0.10m, decimal PerMillionOut=0.50m)
 {
     public void Check()
     {
-        if (Speech is not ("gpt-transcribe" or "gpt-4o-mini-transcribe" or "gpt-4o-transcribe") ||
-            Extract is not ("gpt-6-luna" or "gpt-4.1-mini" or "gpt-4.1-nano" or "gpt-5-mini") ||
-            MaxSeconds is < 5 or > 60 || Budget is < 0 or > 10000 ||
-            new[]{PerMinute,PerMillionIn,PerMillionOut}.Any(x=>x is < 0.0001m or > 1000m))
-            throw new VoiceError("Kiểm tra model, đơn giá, ngân sách và giới hạn 5–60 giây.");
+        if (Extract is not ("gpt-6-luna" or "gpt-4.1-mini" or "gpt-4.1-nano" or "gpt-5-mini") ||
+            Budget is < 0 or > 10000 ||
+            new[]{PerMillionIn,PerMillionOut}.Any(x=>x is < 0.0001m or > 1000m))
+            throw new VoiceError("Kiểm tra model phân tích, đơn giá và ngân sách.");
     }
 }
 
@@ -88,7 +86,6 @@ public sealed partial class VoiceService(AppDbContext db, ICurrentUser user, IDa
 {
     public Guid Company => user.CompanyId ?? throw new UnauthorizedAccessException();
     public Guid Actor => user.UserId ?? throw new UnauthorizedAccessException();
-    public bool HasCdn => !string.IsNullOrWhiteSpace(config["Voice:CdnHosts"]);
     public static DateTimeOffset Now => DateTimeOffset.UtcNow;
     public static DateTimeOffset Month => new DateTimeOffset(Now.ToOffset(TimeSpan.FromHours(7)).Date.AddDays(
         1-Now.ToOffset(TimeSpan.FromHours(7)).Day), TimeSpan.FromHours(7)).ToUniversalTime();
@@ -105,7 +102,7 @@ public sealed partial class VoiceService(AppDbContext db, ICurrentUser user, IDa
     public async Task<VoiceOptions> Require(string channel,CancellationToken ct)
     {
         var o=await Options(ct);
-        if (!(channel switch { "PWA"=>o.Pwa, "ZaloText"=>o.ZaloText, "ZaloVoice"=>o.ZaloVoice, "Test"=>true, _=>false }))
+        if (!(channel switch { "PWA"=>o.Pwa, "ZaloText"=>o.ZaloText, _=>false }))
             throw new VoiceError("Kênh AI đang tắt. Có thể tiếp tục nhập tay.",403);
         return o;
     }

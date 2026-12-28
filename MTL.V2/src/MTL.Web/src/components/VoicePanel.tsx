@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Mic, Printer, Square, X, Laptop, ChevronRight } from 'lucide-react'
-import { api, apiFetch } from '../lib/api'
+import { FileText, Printer, X, Laptop, ChevronRight } from 'lucide-react'
+import { api } from '../lib/api'
 import type { SalesInvoiceDetails } from '../types'
 import { StoreInvoice } from './StorePrint'
 import { ZaloKeyboardGuide } from './ZaloKeyboardGuide'
@@ -34,8 +34,6 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
   const [busy,wait]=useState('')
   const [command,setCommand]=useState('')
   const [error,warn]=useState('')
-  const [seconds,tick]=useState<number>()
-  const [audio,play]=useState('')
   const [draft,set]=useState<IntakeDraft>()
   const [saved,save]=useState<Receipt>()
   const [editing,edit]=useState(false)
@@ -46,9 +44,6 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
   const [reviewed,check]=useState(false)
   const [preview,show]=useState(false)
   const [uncertain,lock]=useState(false)
-  const recorder=useRef<MediaRecorder|null>(null)
-  const generation=useRef(0)
-  const recording=seconds!==undefined
   const linked=link && /^[a-f\d-]{36}$/i.test(link)?link:null
   const job=useQuery({queryKey:['voice-job',saved?.printId],enabled:!!saved?.printId,
     queryFn:async()=>{
@@ -57,20 +52,6 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
       if(['queued','claimed'].includes(item.status))return (await api.get<{status:string}>('/api/print/jobs/'+item.printId)).status
       return item.status
     },refetchInterval:q=>!q.state.error && printActive(q.state.data??'Printing')?1500:false,gcTime:0,retry:1})
-  function cancel() {
-    generation.current++
-    const r=recorder.current
-    recorder.current=null
-    if(r?.state==='recording')r.stop()
-    r?.stream.getTracks().forEach(t=>t.stop())
-    tick(undefined)
-  }
-  useEffect(()=>{
-    function interrupt(){if(document.hidden){generation.current++;if(recorder.current){cancel();warn('Đã ngừng micro khi rời màn hình.')}}}
-    document.addEventListener('visibilitychange',interrupt)
-    return ()=>{document.removeEventListener('visibilitychange',interrupt);cancel()}
-  },[])
-  useEffect(()=>()=>{if(audio)URL.revokeObjectURL(audio)},[audio])
   async function run(task:()=>Promise<void>,label='Đang xử lý…') {
     warn('');wait(label)
     try{await task()}catch(e){warn(e instanceof Error?e.message:'Kiểm tra kết nối và thử lại.')}
@@ -81,62 +62,16 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
     const d=await api.post<IntakeDraft>('/api/voice/analyze',{requestId:id,text:value,customer:reference})
     set(d);find('');setCommand('');check(false);edit(d.state!=='review')
   }
-  async function start(printing=false){
-    const key=++generation.current
-    if(!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)throw Error('Cần HTTPS và trình duyệt hỗ trợ micro. Có thể nhập chữ ở dưới.')
-    let stream:MediaStream
-    try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}
-    catch{throw Error('Không mở được micro. Hãy cấp quyền hoặc nhập chữ.')}
-    const stopTracks=()=>stream.getTracks().forEach(t=>t.stop())
-    if(generation.current!==key||document.hidden){stopTracks();return}
-    try{
-      const mimeType=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(t=>MediaRecorder.isTypeSupported(t))
-      const r=new MediaRecorder(stream,mimeType?{mimeType}:undefined)
-      const chunks:Blob[]=[]
-      recorder.current=r
-      const at=Date.now()
-      r.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
-      r.onerror=()=>{cancel();warn('Ghi âm bị gián đoạn. Nhập tay hoặc thử lại.')}
-      const timer=window.setInterval(()=>{
-        if(recorder.current!==r){window.clearInterval(timer);return}
-        const elapsed=Math.floor((Date.now()-at)/1000)
-        tick(elapsed)
-        if(elapsed>=(printing?Math.min(f?.maxSeconds??60,10):f?.maxSeconds??60)-1 && r.state==='recording')r.stop()
-      },200)
-      r.onstop=()=>{
-        window.clearInterval(timer);stopTracks()
-        if(recorder.current!==r||generation.current!==key)return
-        recorder.current=null;tick(undefined)
-        const file=new Blob(chunks,{type:r.mimeType})
-        play(URL.createObjectURL(file))
-        void run(async()=>{
-          if(file.size>8388608||!file.size)throw Error('Tệp rỗng hoặc quá 8 MiB.')
-          const body=new FormData(),id=crypto.randomUUID()
-          body.append('file',file,'voice.'+(file.type.includes('mp4')?'m4a':file.type.includes('ogg')?'ogg':'webm'))
-          body.append('requestId',id)
-          const result=await apiFetch<{text:string}>('/api/voice/speech',{method:'POST',body})
-          if(generation.current!==key)return
-          if(printing){
-            if(!result.text.trim())throw Error('Chưa nghe rõ lệnh in.')
-            return confirm(true,result.text,true)
-          }
-          write(result.text)
-          await analyze(result.text,id)
-        },'Đang chuyển giọng nói thành chữ…')
-      }
-      r.start();tick(0)
-    } catch{cancel();stopTracks();throw Error('Không ghi được với định dạng này. Nhập tay để tiếp tục.')}
-  }
   async function take(){
     const d=await api.get<IntakeDraft|Receipt>('/api/voice/drafts/'+linked)
     if('invoiceId' in d){await finish(d.invoiceId);return}
     set(await api.post<IntakeDraft>('/api/voice/drafts/'+d.id+'/take',d.version));write(d.text);edit(d.state!=='review');check(false)
   }
-  async function confirm(print:boolean,printCommand?:string,spoken=false){
+  async function confirm(print:boolean,printCommand?:string){
     if(!draft||!f)return
     lock(true)
     try{
-      const result=await api.post<Receipt>('/api/voice/confirm',{...draft,reviewed,print:print&&f.directPrint,printCommand,spoken})
+      const result=await api.post<Receipt>('/api/voice/confirm',{...draft,reviewed,print:print&&f.directPrint,printCommand})
       save(result);show(print&&!f.directPrint)
     }catch(e){
       const result=await api.get<Receipt|IntakeDraft>('/api/voice/drafts/'+draft.id)
@@ -150,7 +85,7 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
     set(undefined);toggle(false);warn('')
   }
   if(!f)return null
-  if(!open)return f.pwa||f.zaloText||f.zaloVoice?<button type="button" className="ri-outline" onClick={()=>{ref(phone);toggle(true)}}><Mic size={18}/> Nhận máy bằng giọng nói</button>:null
+  if(!open)return f.pwa||f.zaloText?<button type="button" className="ri-outline" onClick={()=>{ref(phone);toggle(true)}}><FileText size={18}/> {f.pwa?'Điền phiếu từ văn bản':'Nhận máy qua Zalo'}</button>:null
   const prices=draft?.devices.flatMap(m=>m.services??[])??[]
   const missing=prices.some(p=>p.amount===null)
   const cost=missing?'Cần bổ sung giá':prices.length?'Dự kiến '+formatPrice(prices.reduce((sum,p)=>sum+(p.amount??0),0)):'Chưa báo giá'
@@ -158,36 +93,33 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
     (draft.state==='review'||reviewed)&&draft.devices.every(m=>m.model.trim()&&m.issue.trim())
   const state=job.isError?'unknown':job.data??saved?.status??''
   return <section className="voice-box">
-    <div className="voice-row"><strong><Mic size={17}/> MTL AI · NHẬN MÁY</strong>
-      {!saved&&!uncertain&&<button type="button" disabled={!!busy||recording} aria-label="Quay lại nhập tay" onClick={()=>{if(!draft||window.confirm('Hủy nháp AI và quay lại nhập tay?'))void run(()=>release())}}><X size={19}/></button>}</div>
+    <div className="voice-row"><strong><FileText size={17}/> MTL AI · NHẬP VĂN BẢN</strong>
+      {!saved&&!uncertain&&<button type="button" disabled={!!busy} aria-label="Quay lại nhập tay" onClick={()=>{if(!draft||window.confirm('Hủy nháp AI và quay lại nhập tay?'))void run(()=>release())}}><X size={19}/></button>}</div>
     {saved?<><h2>Đã lưu {saved.number}</h2><p role="status">{status[state]??status.unknown}</p>
       {!printActive(state)&&state!=='spooled'&&<button disabled={!!busy} onClick={()=>show(true)}>Xem trước bill 80 mm</button>}
       <button className="accent" disabled={!!busy} onClick={()=>void run(()=>finish(saved.invoiceId))}>Xem phiếu</button>
       {preview&&<StoreInvoice invoiceId={saved.invoiceId} mode="store-bill" onClose={()=>show(false)}/>}</>
-    :!draft?<>{linked&&<button className="accent" disabled={!!busy||recording} onClick={()=>void run(take)}>Tiếp tục nháp Zalo trên PWA</button>}
-      {f.pwa&&f.hasKey?<><label>SĐT hoặc mã KH riêng<input value={reference} placeholder="Có thể bổ sung sau" disabled={!!busy||recording} onChange={e=>ref(e.target.value)}/></label>
-        <p>Đọc từng số điện thoại, thêm tên nếu là khách mới. Nói từng máy, lỗi, phụ kiện, dịch vụ và giá, ví dụ “Dell 5490, vệ sinh 150 nghìn, thay loa 350 nghìn”. Âm thanh gửi tới OpenAI. Không đọc mật khẩu hoặc CCCD.</p>
-        {recording?<div className="voice-row"><button onClick={cancel}>Hủy</button><button className="accent" onClick={()=>recorder.current?.stop()}><Square size={16}/> Dừng · {seconds}s</button></div>
-        :<button className="accent record" disabled={!!busy} onClick={()=>void run(start,'Đang mở micro…')}><Mic size={22}/> Ghi âm · {f.maxSeconds} giây</button>}
-        <label>Hoặc nhập mô tả<textarea rows={4} disabled={!!busy||recording} value={text} maxLength={3500} placeholder="Dell 5490 mất nguồn, có sạc, vỏ xước. Hẹn mai 16 giờ." onChange={e=>write(e.target.value)}/></label>
-        <button disabled={!text.trim()||!!busy||recording} onClick={()=>void run(()=>analyze(text))}>Điền phiếu <ChevronRight size={17}/></button>
+    :!draft?<>{linked&&<button className="accent" disabled={!!busy} onClick={()=>void run(take)}>Tiếp tục nháp Zalo trên PWA</button>}
+      {f.pwa&&f.hasKey?<><label>SĐT hoặc mã KH riêng<input value={reference} placeholder="Có thể bổ sung sau" disabled={!!busy} onChange={e=>ref(e.target.value)}/></label>
+        <p>Nhập từng máy, lỗi, phụ kiện, dịch vụ và giá. Mô tả được gửi đến OpenAI. Không nhập mật khẩu hoặc CCCD.</p>
+        <label>Mô tả máy và dịch vụ<textarea rows={4} disabled={!!busy} value={text} maxLength={3500} placeholder="Dell 5490 mất nguồn, có sạc, vỏ xước. Hẹn mai 16 giờ." onChange={e=>write(e.target.value)}/></label>
+        <button disabled={!text.trim()||!!busy} onClick={()=>void run(()=>analyze(text))}>Điền phiếu <ChevronRight size={17}/></button>
       </>:!f.hasKey?<p>Quản trị viên cần cấu hình khóa OpenAI.</p>:null}
-      {(f.zaloText||f.zaloVoice)&&<article className="zalo-keyboard">
+      {f.zaloText&&<article className="zalo-keyboard">
         <strong>Nhận máy qua nhóm Zalo</strong>
         <p>{f.linked==='Active'?'Đã liên kết.':
           f.linked==='Pending'?'Đang chờ quản trị viên duyệt liên kết.':'Liên kết tài khoản nhân viên bên dưới trước khi gửi.'}</p>
-        {f.zaloVoice&&<p>Chọn Bot trong danh sách @ và gửi <b>NHẬN</b>. Trong 100 giây, trả lời tin của Bot bằng ghi âm tối đa {f.maxSeconds} giây. Kiểm tra nháp. {f.directPrint?'Để lưu và in, trả lời bằng thoại “Xác nhận in” kèm mã trong 100 giây hoặc gõ IN kèm mã trong 5 phút. ':''}Gõ LƯU kèm mã để chỉ lưu.</p>}
-        {f.zaloText&&<ZaloKeyboardGuide directPrint={f.directPrint}/>}
+        <ZaloKeyboardGuide directPrint={f.directPrint}/>
       </article>}
-      {(f.zaloText||f.zaloVoice)&&<details><summary>Liên kết nhân viên Zalo</summary>
+      {f.zaloText&&<details><summary>Liên kết nhân viên Zalo</summary>
         {f.linked==='Active'?'Đã liên kết':f.linked==='Pending'?'Chờ quản trị viên duyệt':pair?<div>
           <p>Gõ @ và chọn <b>{f.botName||'Bot'}</b> trong danh sách Zalo để tên hiện màu xanh. Sau đó gửi kèm lệnh sau.</p>
           <strong>LIÊN KẾT {pair.code}</strong>
           <p>Mã chỉ dùng một lần, hết hạn lúc {new Date(pair.expires).toLocaleTimeString('vi-VN')}. Đang chờ Bot nhận lệnh.</p>
-        </div>:<button disabled={!!busy||recording} onClick={()=>void run(async()=>code(await api.post<{code:string;expires:string}>('/api/voice/link',{})))}>Lấy mã liên kết</button>}
+        </div>:<button disabled={!!busy} onClick={()=>void run(async()=>code(await api.post<{code:string;expires:string}>('/api/voice/link',{})))}>Lấy mã liên kết</button>}
         {f.linked!=='Active'&&<button type="button" onClick={()=>void refreshLink()}>Kiểm tra liên kết</button>}
       </details>}
-      <button disabled={!!busy||recording} onClick={()=>toggle(false)}>Nhập tay</button>
+      <button disabled={!!busy} onClick={()=>toggle(false)}>Nhập tay</button>
     </>:<>
       <p className="voice-note">{draft.customerId?'Khách cũ':draft.newCustomer?'Khách mới · Tạo khi lưu':'Kiểm tra khách'} · {cost} · Chưa thu</p>
       {draft.questions.length>0&&editing&&<p>{draft.questions.join(' ')}</p>}
@@ -201,7 +133,7 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
         </article>)}
         <div className="voice-row"><span>Hẹn trả {draft.defaultDate?'mặc định':''}</span><strong>{draft.appointment&&new Date(draft.appointment).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',dateStyle:'short',timeStyle:'short'})}</strong></div>
         <div className="voice-row"><details><summary>Đọc lại mô tả</summary><p>{text||draft.text}</p></details>
-          <button disabled={!!busy||uncertain||recording} onClick={()=>edit(true)}>Sửa thông tin</button></div>
+          <button disabled={!!busy||uncertain} onClick={()=>edit(true)}>Sửa thông tin</button></div>
       </article>:<fieldset disabled={!!busy||uncertain}>
         <div className="voice-row">
           <label style={{flex:1}}>Tra hồ sơ<input value={lookup} placeholder="Mã KH / SĐT" onChange={e=>find(e.target.value)}/></label>
@@ -234,15 +166,13 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
         {draft.state==='clarify'&&<label className="voice-row"><input type="checkbox" checked={reviewed} onChange={e=>check(e.target.checked)}/> Đã kiểm tra khách, máy, giá dịch vụ và ngày hẹn</label>}
         {canSave&&<button onClick={()=>edit(false)}>Xem tóm tắt</button>}
       </fieldset>}
-      {recording?<div className="voice-row"><button onClick={cancel}>Hủy ghi âm</button>
-        <button className="accent" onClick={()=>recorder.current?.stop()}>Dừng · {seconds}s</button></div>:uncertain&&!busy?<button onClick={()=>void run(async()=>{
+      {uncertain&&!busy?<button onClick={()=>void run(async()=>{
           const result=await api.get<Receipt|IntakeDraft>('/api/voice/drafts/'+draft.id)
           if('invoiceId' in result)save(result);else lock(false)
         })}>Kiểm tra kết quả lưu</button>:<>
         {canSave&&!editing&&f.directPrint&&draft.printCode&&<article>
-          <strong>Xác nhận in {draft.printCode}</strong>
-          <p>Đọc đúng lệnh trên và từng chữ số để tạo phiếu, in bill 80 mm.</p>
-          <button disabled={!!busy} onClick={()=>void run(()=>start(true),'Đang mở micro…')}><Mic size={18}/> Nói lệnh in</button>
+          <strong>In bằng lệnh văn bản</strong>
+          <p>Gõ IN {draft.printCode} để lưu phiếu và in bill 80 mm.</p>
           <div className="voice-row">
             <input aria-label="Lệnh in" style={{minWidth:0,flex:1}} value={command} placeholder={'IN '+draft.printCode} onChange={e=>setCommand(e.target.value)}/>
             <button disabled={!!busy||command.trim().toUpperCase()!=='IN '+draft.printCode} onClick={()=>void run(()=>confirm(true,command),'Đang lưu và in…')}>Gửi</button>
@@ -255,7 +185,6 @@ export function VoicePanel({link,phone,open,toggle,apply,finish,saved:onSaved}:P
         <button disabled={!!busy} onClick={()=>void run(async()=>{await api.post('/api/voice/drafts/'+draft.id+'/cancel',draft.version);set(undefined)})}>Sửa mô tả hoặc đổi khách</button>
       </>}
     </>}
-    {audio&&!saved&&<audio controls src={audio}/>}
     {busy&&<p role="status">{busy}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>

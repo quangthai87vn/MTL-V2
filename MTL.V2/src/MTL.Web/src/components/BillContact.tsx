@@ -61,7 +61,7 @@ function ContactForm({invoice,close,done}:{invoice:SalesInvoiceDetails;close:()=
   }
   return <dialog className="bill-dialog" ref={dialog} aria-label="Bổ sung SĐT" onCancel={e=>{e.preventDefault();if(!busy)close()}}>
     <header><strong>Liên hệ · {invoice.number}</strong><button type="button" disabled={busy} aria-label="Đóng" onClick={close}><X size={18}/></button></header>
-    <CustomerPicker scanPhone busy={busy} change={reset} select={row=>{reset();setTarget(row)}}
+    <CustomerPicker busy={busy} change={reset} select={row=>{reset();setTarget(row)}}
       add={digits=>hasPermission('customers.manage') && !invoice.customerId && !creating &&
         <button type="button" disabled={busy} onClick={()=>{reset();create(digits)}}>Tạo hồ sơ mới · {digits}</button>}/>
     {creating && <label>Tên khách hàng<input maxLength={150} value={name} disabled={busy} onChange={e=>rename(e.target.value)}/></label>}

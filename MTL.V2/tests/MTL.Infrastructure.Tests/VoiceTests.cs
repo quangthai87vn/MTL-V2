@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-using System.Net;
 using System.Text.Json;
 using MTL.Api.Voice;
 using Xunit;
@@ -73,59 +71,15 @@ public class VoiceTests
     }
 
     [Theory]
-    [InlineData("Xác nhận in 12345.",true)]
-    [InlineData("Xác nhận in một hai ba bốn năm",true)]
-    [InlineData("Xác nhận in mã 12 345",true)]
-    [InlineData("Xác nhận in 12346",false)]
-    [InlineData("Không xác nhận in 12345",false)]
-    [InlineData("Nhận Dell, xác nhận in 12345",false)]
-    [InlineData("Xác nhận in 12345, thu 200k",false)]
-    [InlineData("Xác nhận in 123456",false)]
-    [InlineData("IN 12345",false)]
-    public void Spoken_confirmation_is_exact_and_separate(string speech,bool ok)=>
-        Assert.Equal(ok,RepairDictation.PrintCommand(speech,"12345"));
-
-    [Theory]
     [InlineData("Nhận khách mới tên Bảo An, số điện thoại không chín không một hai ba bốn năm sáu bảy, Dell mất nguồn")]
     [InlineData("Nhận khách Bảo An 0901 234 567, Dell mất nguồn")]
-    public void Spoken_customer_is_resolved_locally(string text)
+    public void Customer_from_text_is_resolved_locally(string text)
     {
         var data=VoiceParser.Mask(text,null);
         Assert.Equal("0901234567",data.Reference);
         Assert.Equal("Bảo An",data.Name);
         Assert.DoesNotContain("Bảo",data.Safe);
         Assert.DoesNotContain("0901",data.Safe);
-    }
-
-    [Fact]
-    public async Task Normalized_wav_declares_the_actual_pcm_size_and_round_trips()
-    {
-        // One second of mono audio starting at zero, as with a quiet mic at startup.
-        var fixture=new byte[44+32000];
-        "RIFF"u8.CopyTo(fixture);
-        "WAVEfmt "u8.CopyTo(fixture.AsSpan(8));
-        "data"u8.CopyTo(fixture.AsSpan(36));
-        void Field(int offset,int value) =>
-            BinaryPrimitives.WriteInt32LittleEndian(fixture.AsSpan(offset),value);
-        Field(4,fixture.Length-8);
-        Field(16,16);
-        Field(20,1 | (1<<16)); // PCM, one channel
-        Field(24,16000);
-        Field(28,32000);
-        Field(32,2 | (16<<16)); // block alignment and bits per sample
-        Field(40,32000);
-        for(int i=1600;i<16000;i++)
-            BinaryPrimitives.WriteInt16LittleEndian(fixture.AsSpan(44+2*i),
-                (short)(8000*Math.Sin(2*Math.PI*440*i/16000)));
-
-        var (wav,seconds)=await VoiceAudio.Decode(fixture,1,default);
-        Assert.Equal(1,seconds);
-        Assert.Equal(32000,BinaryPrimitives.ReadInt32LittleEndian(wav.AsSpan(40)));
-        Assert.Equal(fixture,wav);
-        Assert.Equal(wav,(await VoiceAudio.Decode(wav,1,default)).Wav);
-
-        Array.Clear(fixture,44,32000);
-        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Decode(fixture,1,default));
     }
 
     [Fact]
@@ -166,29 +120,24 @@ public class VoiceTests
         Assert.True(VoiceParser.Money("đặt cọc 300k"));
         Assert.Null(VoiceParser.Appointment("mai 4 giờ",DateTimeOffset.UtcNow));
         Assert.Throws<VoiceError>(()=>VoiceParser.Parse("{}"));
-        Assert.Throws<VoiceError>(()=>new VoiceOptions(Speech:"unknown").Check());
+        Assert.Throws<VoiceError>(()=>new VoiceOptions(Extract:"unknown").Check());
     }
-    [Theory]
-    [InlineData("127.0.0.1")]
-    [InlineData("10.0.0.2")]
-    [InlineData("169.254.169.254")]
-    [InlineData("::1")]
-    [InlineData("::ffff:192.168.1.1")]
-    [InlineData("fd00::1")]
-    [InlineData("100.64.0.1")]
-    public void Deny_private_networks(string ip)=>Assert.False(VoiceAudio.Public(IPAddress.Parse(ip)));
-    [Theory]
-    [InlineData("http://cdn.example/a")]
-    [InlineData("https://cdn.example.evil/a")]
-    [InlineData("https://x@cdn.example/a")]
-    [InlineData("https://127.0.0.1/a")]
-    public async Task Deny_untrusted_files(string address)=>
-        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Download(address,"cdn.example",default));
     [Fact]
-    public async Task Refuse_empty_fake_oversized()
+    public void Legacy_settings_preserve_text_and_cannot_enable_removed_inputs()
     {
-        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Decode([],60,default));
-        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Decode(new byte[64],60,default));
-        await Assert.ThrowsAsync<VoiceError>(()=>VoiceAudio.Bounded(new MemoryStream(new byte[64]),32,default));
+        var options=JsonSerializer.Deserialize<VoiceOptions>(
+            """{"PhoneOcr":true,"ZaloVoice":true,"Speech":"old","Pwa":true,"ZaloText":true,"DirectPrint":true,"Budget":4.25}""")!;
+        options.Check();
+        Assert.Equal(new VoiceOptions(Pwa:true,ZaloText:true,DirectPrint:true,Budget:4.25m),options);
+        var saved=JsonSerializer.Serialize(options);
+        foreach(var key in new[]{"PhoneOcr","ZaloVoice","Speech","Hints","PerMinute","MaxSeconds"})
+            Assert.DoesNotContain(key,saved);
+        Assert.Null(typeof(VoiceController).Assembly.GetType("MTL.Api.Voice.PhoneOcrController"));
+        var routes=typeof(VoiceController).GetMethods()
+            .SelectMany(m=>m.GetCustomAttributes(typeof(Microsoft.AspNetCore.Mvc.HttpPostAttribute),false))
+            .Cast<Microsoft.AspNetCore.Mvc.HttpPostAttribute>().Select(x=>x.Template).ToList();
+        Assert.Contains("analyze",routes);
+        Assert.DoesNotContain("speech",routes);
+        Assert.DoesNotContain("test",routes);
     }
 }
